@@ -611,13 +611,14 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
   // payment, it falls through to the retry block below instead of a
   // permanent spinner.
   const placing = status === 'INIT_SENT' || status === 'CONFIRM_SENT' ||
-    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing);
+    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing) ||
+    (status === 'AWAITING_PAYMENT' && transaction?.checkingPayment);
   const isPending = status === 'SELECT_SENT' || placing;
 
   const pendingLabel = status === 'SELECT_SENT'
     ? t('Requesting a quote from the seller…')
     : status === 'AWAITING_PAYMENT'
-      ? t('Redirecting you to payment…')
+      ? (transaction?.checkingPayment ? t('Checking your payment…') : t('Redirecting you to payment…'))
       : t('Placing your order…');
 
   return (
@@ -816,7 +817,8 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
     SUPPORT_SENT: 2,
   }[status] ?? 0;
   const placing = status === 'INIT_SENT' || status === 'CONFIRM_SENT' ||
-    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing);
+    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing) ||
+    (status === 'AWAITING_PAYMENT' && transaction?.checkingPayment);
 
   return (
     <div className="flex flex-col flex-grow overflow-hidden">
@@ -1030,7 +1032,9 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               <ShieldCheck className="absolute inset-0 m-auto w-5 h-5 text-emerald-400" />
             </div>
             <p className="text-sm text-slate-300">
-              {status === 'AWAITING_PAYMENT' ? t('Redirecting you to payment…') : t('Placing your order…')}
+              {status === 'AWAITING_PAYMENT'
+                ? (transaction?.checkingPayment ? t('Checking your payment…') : t('Redirecting you to payment…'))
+                : t('Placing your order…')}
             </p>
           </div>
         )}
@@ -2551,10 +2555,12 @@ export default function App() {
       try { txnId = localStorage.getItem(PENDING_PAYMENT_TXN_KEY); } catch { /* storage blocked */ }
       if (!txnId) txnId = new URLSearchParams(window.location.search).get('transaction_id');
       if (txnId) {
-        // placing: false -- this is a resume, not an active in-flight
-        // redirect, so if payment was never actually completed the buyer
-        // should see a retry button (below), not a permanent spinner.
-        setTransaction({ id: txnId, status: 'AWAITING_PAYMENT', placing: false });
+        // checkingPayment: poll bap (see "Transaction polling") until DOKU's
+        // notification moves the order past AWAITING_PAYMENT -- it may land
+        // before or a few seconds after this redirect. If it never does
+        // within POLL_TIMEOUT_MS, the flag is cleared and the buyer sees the
+        // retry button instead of a permanent spinner.
+        setTransaction({ id: txnId, status: 'AWAITING_PAYMENT', placing: false, checkingPayment: true });
         setCartCheckout(true);
         setIsCartOpen(true);
       }
@@ -2689,7 +2695,11 @@ export default function App() {
   // read an older status and stop early. The effect re-runs only when
   // waitingFor changes (a new request goes out, or the answer lands), not on
   // every tick, since the status stays the same while waiting.
-  const waitingFor = WAITING_STATUSES.includes(transaction?.status) ? transaction.status : null;
+  // Back from DOKU (checkingPayment), AWAITING_PAYMENT is waited on too:
+  // DOKU's notification, not the redirect, moves it to CONFIRM_SENT.
+  const waitingFor = WAITING_STATUSES.includes(transaction?.status) ||
+    (transaction?.status === 'AWAITING_PAYMENT' && transaction?.checkingPayment)
+    ? transaction.status : null;
   useEffect(() => {
     if (!transaction || !waitingFor) return;
     const startedAt = Date.now();
@@ -2698,8 +2708,10 @@ export default function App() {
       // zero): give up after POLL_TIMEOUT_MS and tell the buyer.
       if (Date.now() - startedAt > POLL_TIMEOUT_MS) {
         clearInterval(id);
-        setTransaction(p => (p ? { ...p, placing: false } : p));
-        alert(t('No reply from the seller yet. It may still arrive: check Orders before trying again.'));
+        setTransaction(p => (p ? { ...p, placing: false, checkingPayment: false } : p));
+        if (waitingFor !== 'AWAITING_PAYMENT') {
+          alert(t('No reply from the seller yet. It may still arrive: check Orders before trying again.'));
+        }
         return;
       }
       apiFetch(`/status/${transaction.id}`)

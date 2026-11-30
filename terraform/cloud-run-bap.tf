@@ -174,8 +174,9 @@ resource "google_cloud_run_v2_service" "bap" {
       }
       # DOKU Checkout (see variables.tf's doku_base_url/doku_notification_path
       # and secrets.tf's doku-client-id/doku-secret-key). DOKU_CALLBACK_BASE_URL
-      # is bap-frontend's own public domain -- the buyer's browser is
-      # redirected there by DOKU, not this Cloud Run service.
+      # is bap-frontend's public URL -- served by ion-landing-page at
+      # /tsp/remiges/cn/ (see gcs-frontends.tf). DOKU redirects the buyer's
+      # browser there, not to this Cloud Run service.
       env {
         name  = "PAYMENT_MODE"
         value = var.payment_mode
@@ -194,7 +195,7 @@ resource "google_cloud_run_v2_service" "bap" {
       }
       env {
         name  = "DOKU_CALLBACK_BASE_URL"
-        value = "https://${var.bap_frontend_domain}"
+        value = "https://${var.ion_landing_page_domain}/tsp/remiges/cn"
       }
       env {
         name = "DOKU_CLIENT_ID"
