@@ -7,11 +7,13 @@
 # templating pattern).
 
 # Canonical public URLs of landing-page, bap-frontend and bpp-frontend:
-# mounted under ion-landing-page's domain via its nginx proxy (see
-# ion-landing-page/nginx.conf.template). Their own custom domains stay
-# mapped too, but every link and the bpp CORS origin point here -- login
-# tokens live in this origin's localStorage, so links must all agree on one
-# URL or logout won't clear them.
+# mounted under ion-landing-page's domain via its nginx (see
+# ion-landing-page/nginx.conf.template). bap-frontend and bpp-frontend have
+# no other URL at all -- their files live in the frontends bucket
+# (gcs-frontends.tf). landing-page's own custom domain stays mapped, but
+# every link and the bpp CORS origin point here -- login tokens live in
+# this origin's localStorage, so links must all agree on one URL or logout
+# won't clear them.
 locals {
   landing_page_url    = "https://${var.ion_landing_page_domain}/tsp/remiges"
   landing_page_origin = "https://${var.ion_landing_page_domain}"
@@ -31,14 +33,12 @@ resource "google_cloud_run_v2_service" "landing_page" {
     service_account = google_service_account.cloud_run_sa.email
 
     scaling {
-      # 1, not 0: landing-page is the OIDC entry point every login goes
-      # through. At 0, the first login after any idle period pays a cold
-      # start plus onix's own cold-cache tax (extended schema / DeDi
-      # registry lookups, measured at 10-35s+ elsewhere in this project) on
-      # top of it -- long enough for a transient local network hiccup to
-      # abort the in-flight request client-side (net::ERR_NETWORK_CHANGED),
-      # which then looks fine again on the next click once everything's warm.
-      min_instance_count = 1
+      # 0: scale to zero when idle, so nothing is billed without traffic.
+      # Trade-off: the first request after an idle period pays a cold start
+      # (container boot plus any in-process cache warm-up -- measured at
+      # 10-35s+ for the onix modules), which a flaky client network can abort
+      # (net::ERR_NETWORK_CHANGED). Raise to 1 to keep an instance warm.
+      min_instance_count = 0
       max_instance_count = 3
     }
 
@@ -55,6 +55,7 @@ resource "google_cloud_run_v2_service" "landing_page" {
           cpu    = "1"
           memory = "512Mi"
         }
+        cpu_idle = true # request-based billing
       }
 
       env {
