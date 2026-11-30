@@ -101,3 +101,13 @@ region     = "asia-southeast1"
 # extra_catalog_index_urls = [
 #   "https://ion-integration.services.indociti.com/beckn/index/becknCatalogs.index.json",
 # ]
+
+# Payment (bap-application): "direct" = no gateway, mock payment, order
+# confirmed at once (default); "doku" = DOKU Checkout, order confirmed on
+# DOKU's payment notification. The doku-client-id/doku-secret-key secrets
+# must be seeded either way (scripts/seed-secrets.sh) -- dummy values are
+# fine for "direct". For "doku", set the Notification URL in the DOKU Back
+# Office to https://<bap_domain>/api/webhook/doku-notification.
+# payment_mode         = "doku"
+# doku_base_url        = "https://api-sandbox.doku.com" # https://api.doku.com in production
+# doku_hold_settlement = true

@@ -14,6 +14,13 @@ const (
 	// DiscoverMethodPost selects ClientService.Discover — the real async
 	// Beckn contract, routed through onix-bap like every other action.
 	DiscoverMethodPost = "POST"
+
+	// PaymentModeDirect is the stand-in payment: placing an order confirms
+	// it at once with a mock gateway reference, no real payment taken.
+	PaymentModeDirect = "direct"
+	// PaymentModeDoku sends the buyer to DOKU Checkout; confirm fires only
+	// once DOKU's notification reports the payment paid.
+	PaymentModeDoku = "doku"
 )
 
 // Config holds all runtime configuration for the BAP application.
@@ -133,6 +140,15 @@ type Config struct {
 	// the buyer's browser back to -- see internal/dokusvc.CheckoutRequest).
 	// Env: DOKU_CALLBACK_BASE_URL.
 	DokuCallbackBaseURL string
+
+	// DokuHoldSettlement sends additional_info.hold_settlement=true on every
+	// DOKU Checkout request, so DOKU holds the funds until they're released.
+	// On unless set to "false". Env: DOKU_HOLD_SETTLEMENT.
+	DokuHoldSettlement bool
+
+	// PaymentMode picks how an order is paid: PaymentModeDirect (default)
+	// or PaymentModeDoku. Env: PAYMENT_MODE.
+	PaymentMode string
 }
 
 // Load reads all config values from the environment and returns a validated Config.
@@ -177,6 +193,8 @@ func Load() (*Config, error) {
 		DokuBaseURL:          getEnv("DOKU_BASE_URL", "https://api-sandbox.doku.com"),
 		DokuNotificationPath: getEnv("DOKU_NOTIFICATION_PATH", "/api/webhook/doku-notification"),
 		DokuCallbackBaseURL:  os.Getenv("DOKU_CALLBACK_BASE_URL"),
+		DokuHoldSettlement:   !strings.EqualFold(os.Getenv("DOKU_HOLD_SETTLEMENT"), "false"),
+		PaymentMode:          strings.ToLower(strings.TrimSpace(getEnv("PAYMENT_MODE", PaymentModeDirect))),
 	}
 
 	if cfg.SettlementAccountName == "" {
@@ -241,7 +259,16 @@ func (c *Config) validate() error {
 	if c.DiscoverMethod != DiscoverMethodGet && c.DiscoverMethod != DiscoverMethodPost {
 		return fmt.Errorf("DISCOVER_METHOD must be %q or %q, got %q", DiscoverMethodGet, DiscoverMethodPost, c.DiscoverMethod)
 	}
+	if c.PaymentMode != PaymentModeDirect && c.PaymentMode != PaymentModeDoku {
+		return fmt.Errorf("PAYMENT_MODE must be %q or %q, got %q", PaymentModeDirect, PaymentModeDoku, c.PaymentMode)
+	}
 	return nil
+}
+
+// UsesDoku reports whether orders are paid through DOKU Checkout rather
+// than the direct (mock) payment.
+func (c *Config) UsesDoku() bool {
+	return c.PaymentMode == PaymentModeDoku
 }
 
 func getEnv(key, fallback string) string {

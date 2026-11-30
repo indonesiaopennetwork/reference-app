@@ -176,6 +176,14 @@ resource "google_cloud_run_v2_service" "bap" {
       # is bap-frontend's own public domain -- the buyer's browser is
       # redirected there by DOKU, not this Cloud Run service.
       env {
+        name  = "PAYMENT_MODE"
+        value = var.payment_mode
+      }
+      env {
+        name  = "DOKU_HOLD_SETTLEMENT"
+        value = tostring(var.doku_hold_settlement)
+      }
+      env {
         name  = "DOKU_BASE_URL"
         value = var.doku_base_url
       }

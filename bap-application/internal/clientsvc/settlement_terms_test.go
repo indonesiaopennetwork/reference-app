@@ -1,6 +1,7 @@
 package clientsvc
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +93,21 @@ func TestConfirmPaysTheSettlementKeepingTheAgreedTerms(t *testing.T) {
 	}
 	if len(asSlice(paid["settlementAccounts"])) != 2 {
 		t.Errorf("accounts agreed in init/on_init must be kept: %v", paid)
+	}
+}
+
+// Direct mode (PAYMENT_MODE=direct) passes no payment session: the payment
+// is mocked with a mock-gateway reference, as before DOKU was integrated.
+func TestConfirmWithoutPaymentSessionUsesMockGateway(t *testing.T) {
+	c := pricedContract()
+	_ = declareSettlement(c, termsConfig())
+	if err := attachSettlement(c, termsConfig(), nil); err != nil {
+		t.Fatal(err)
+	}
+	st := asObj(asSlice(c["settlements"])[0])
+	paid := asObj(st["settlementAttributes"])
+	ref, _ := paid["gatewayRef"].(string)
+	if st["status"] != "COMMITTED" || paid["status"] != "PAID" || paid["paidAt"] == nil || !strings.HasPrefix(ref, mockGatewayName+"-") {
+		t.Errorf("mock-paid settlement = %v", st)
 	}
 }

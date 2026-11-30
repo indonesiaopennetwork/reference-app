@@ -3,6 +3,7 @@
 bap-application/cmd/server/.env
 bpp-application/cmd/server/.env
 dedi-onboarding-files/.env.local
+dedi-onboarding-files/remiges-identity-files/.env.local
 scripts/seed-secrets.env
 .zitadel-machinekey/
 

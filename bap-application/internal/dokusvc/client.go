@@ -84,6 +84,11 @@ type CheckoutRequest struct {
 	CustomerName  string
 	CustomerEmail string
 	CustomerPhone string
+	// HoldSettlement asks DOKU to hold this payment's settlement until it
+	// is explicitly released (additional_info.hold_settlement). Requires
+	// the feature to be enabled on the DOKU merchant account. Omitted from
+	// the request when false.
+	HoldSettlement bool
 }
 
 // CheckoutResponse is the subset of DOKU's success response this app uses.
@@ -115,6 +120,9 @@ type checkoutRequestBody struct {
 		Email string `json:"email,omitempty"`
 		Phone string `json:"phone,omitempty"`
 	} `json:"customer,omitempty"`
+	AdditionalInfo *struct {
+		HoldSettlement bool `json:"hold_settlement"`
+	} `json:"additional_info,omitempty"`
 }
 
 type checkoutResponseBody struct {
@@ -154,6 +162,11 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 			Email string `json:"email,omitempty"`
 			Phone string `json:"phone,omitempty"`
 		}{Name: req.CustomerName, Email: req.CustomerEmail, Phone: req.CustomerPhone}
+	}
+	if req.HoldSettlement {
+		body.AdditionalInfo = &struct {
+			HoldSettlement bool `json:"hold_settlement"`
+		}{HoldSettlement: true}
 	}
 
 	bodyJSON, err := json.Marshal(body)

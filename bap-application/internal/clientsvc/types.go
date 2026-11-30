@@ -62,12 +62,18 @@ type ClientInitiatePaymentRequest struct {
 // InitiatePaymentResult is what the frontend needs to send the buyer to
 // DOKU's hosted checkout page.
 type InitiatePaymentResult struct {
+	// Mode is the PAYMENT_MODE that handled this request: "doku" (redirect
+	// to PaymentURL) or "direct" (already confirmed with a mock payment).
+	Mode string `json:"mode" enums:"doku,direct"`
+	// Status is set in direct mode only: CONFIRM_SENT.
+	Status string `json:"status,omitempty"`
 	// PaymentURL is where to redirect the buyer's browser
-	// (response.payment.url from DOKU's checkout API).
-	PaymentURL string `json:"payment_url"`
+	// (response.payment.url from DOKU's checkout API). Doku mode only.
+	PaymentURL string `json:"payment_url,omitempty"`
 	// ExpiredAt is DOKU's response.payment.expired_date, format
 	// "yyyyMMddHHmmss", UTC+7 -- as DOKU returns it, not reformatted.
-	ExpiredAt string `json:"expired_at"`
+	// Doku mode only.
+	ExpiredAt string `json:"expired_at,omitempty"`
 }
 
 // ClientStatusResponse returns the current state of a transaction/contract.

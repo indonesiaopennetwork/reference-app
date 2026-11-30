@@ -812,17 +812,22 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 		return fmt.Errorf("parse contract snapshot: %w", err)
 	}
 
-	// Confirm only ever proceeds once a real DOKU Checkout payment has
-	// cleared for this transaction -- see internal/dokunotifysvc, the only
-	// caller that reaches this point after a genuine buyer payment. A
-	// transaction with no PAID payment_sessions row (e.g. Confirm called
+	// In DOKU mode, Confirm only ever proceeds once a real DOKU Checkout
+	// payment has cleared for this transaction -- see internal/dokunotifysvc,
+	// the only caller that reaches this point after a genuine buyer payment.
+	// A transaction with no PAID payment_sessions row (e.g. Confirm called
 	// directly without having gone through POST /api/v1/payment/checkout
-	// first) is rejected rather than silently treated as paid.
-	paymentSession, err := q.GetLatestPaidPaymentSession(ctx, txnID)
-	if err != nil {
-		return fmt.Errorf("no completed DOKU payment found for txn %s: %w", txnID, err)
+	// first) is rejected rather than silently treated as paid. In direct
+	// mode (PAYMENT_MODE=direct) there is no gateway: the payment is mocked.
+	var paymentSession *dbsqlc.PaymentSession
+	if s.cfg.UsesDoku() {
+		ps, err := q.GetLatestPaidPaymentSession(ctx, txnID)
+		if err != nil {
+			return fmt.Errorf("no completed DOKU payment found for txn %s: %w", txnID, err)
+		}
+		paymentSession = &ps
 	}
-	if err := attachSettlement(contract, s.cfg, &paymentSession); err != nil {
+	if err := attachSettlement(contract, s.cfg, paymentSession); err != nil {
 		return fmt.Errorf("attach settlement for txn %s: %w", txnID, err)
 	}
 
@@ -858,10 +863,20 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 // returned PaymentURL; the real Beckn confirm only fires later, from
 // internal/dokunotifysvc, once DOKU's notification reports this session
 // paid (see attachSettlement and package dokunotifysvc's doc).
+//
+// In direct mode (PAYMENT_MODE=direct) there is no gateway: the order is
+// confirmed right away with a mock payment, and the result carries no
+// PaymentURL -- the frontend treats that as "already confirming".
 func (s *ClientService) InitiatePayment(ctx context.Context, transactionID string) (*InitiatePaymentResult, error) {
 	txnID, err := uuid.Parse(transactionID)
 	if err != nil {
 		return nil, fmt.Errorf("invalid transaction id %q: %w", transactionID, err)
+	}
+	if !s.cfg.UsesDoku() {
+		if err := s.Confirm(ctx, &ClientConfirmRequest{TransactionID: transactionID}); err != nil {
+			return nil, err
+		}
+		return &InitiatePaymentResult{Mode: config.PaymentModeDirect, Status: "CONFIRM_SENT"}, nil
 	}
 	q := dbsqlc.New(s.pool)
 
@@ -906,6 +921,7 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		CallbackURL:           returnURL,
 		CallbackURLResult:     returnURL,
 		PaymentDueDateMinutes: 60,
+		HoldSettlement:        s.cfg.DokuHoldSettlement,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create doku checkout session for txn %s: %w", txnID, err)
@@ -932,11 +948,17 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		return nil, err
 	}
 
-	return &InitiatePaymentResult{PaymentURL: resp.PaymentURL, ExpiredAt: resp.ExpiredDate}, nil
+	return &InitiatePaymentResult{Mode: config.PaymentModeDoku, PaymentURL: resp.PaymentURL, ExpiredAt: resp.ExpiredDate}, nil
 }
 
-// attachSettlement records the buyer's real DOKU Checkout payment (ps, a
-// PAID payment_sessions row -- see dbsqlc.GetLatestPaidPaymentSession) on
+// mockGatewayName identifies the stand-in payment gateway used in direct
+// mode (PAYMENT_MODE=direct): Pay & Confirm is treated as a successful
+// payment and a UUID is generated in place of the gateway's reference.
+const mockGatewayName = "mock-gateway"
+
+// attachSettlement records the buyer's payment -- the real DOKU Checkout
+// payment (ps, a PAID payment_sessions row -- see
+// dbsqlc.GetLatestPaidPaymentSession), or a mock one when ps is nil -- on
 // the settlement object agreed in init / on_init, which the BPP needs to
 // activate the contract on confirm: status PAID, paidAt and gatewayRef, with
 // orderAmount the consideration total paid into the PJP. The terms, accounts
@@ -958,18 +980,21 @@ func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *d
 	payment["status"] = "COMMITTED"
 	attrs["status"] = "PAID"
 	attrs["orderAmount"] = map[string]interface{}{"value": amount}
-	if ps.Method != nil && *ps.Method != "" {
-		attrs["method"] = *ps.Method
-	}
 	paidAt := time.Now().UTC()
-	if ps.PaidAt.Valid {
-		paidAt = ps.PaidAt.Time.UTC()
+	gatewayRef := mockGatewayName + "-" + uuid.NewString()
+	if ps != nil {
+		if ps.Method != nil && *ps.Method != "" {
+			attrs["method"] = *ps.Method
+		}
+		if ps.PaidAt.Valid {
+			paidAt = ps.PaidAt.Time.UTC()
+		}
+		gatewayRef = "doku-" + ps.InvoiceNumber
+		if ps.GatewayRef != nil && *ps.GatewayRef != "" {
+			gatewayRef = "doku-" + *ps.GatewayRef
+		}
 	}
 	attrs["paidAt"] = paidAt.Format(time.RFC3339)
-	gatewayRef := "doku-" + ps.InvoiceNumber
-	if ps.GatewayRef != nil && *ps.GatewayRef != "" {
-		gatewayRef = "doku-" + *ps.GatewayRef
-	}
 	attrs["gatewayRef"] = gatewayRef
 	settlement.SetFigures(attrs, settlement.Compute(contract, false))
 	contract["settlements"] = []interface{}{payment}

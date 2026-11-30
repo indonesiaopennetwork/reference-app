@@ -48,13 +48,18 @@ async function apiFetch(path, opts = {}) {
 // state. See goToDokuCheckout and App()'s auth-gating effect.
 const PENDING_PAYMENT_TXN_KEY = 'bap.pendingPaymentTxn';
 
-// Creates a DOKU Checkout session for transactionId (POST /api/v1/payment/checkout)
-// and navigates the browser to DOKU's hosted payment page. This is the only
-// path to a real payment in this app -- there is no more client-side Confirm
-// call; the real Beckn confirm fires server-side, from DOKU's notification
-// webhook, once the buyer actually pays (see bap-application's
-// internal/dokunotifysvc). Throws on failure, same contract as a raw fetch
-// call the caller already wraps in try/catch.
+// Starts payment for transactionId (POST /api/v1/payment/checkout). What
+// happens depends on bap-application's PAYMENT_MODE:
+// - doku: the response carries DOKU's hosted payment_url and the browser
+//   navigates there; the real Beckn confirm fires server-side, from DOKU's
+//   notification webhook, once the buyer actually pays (see
+//   internal/dokunotifysvc). Resolves to { direct: false } just before the
+//   page navigates away.
+// - direct: the backend has already confirmed the order with a mock payment
+//   (no payment_url); resolves to { direct: true } so the caller can show
+//   CONFIRM_SENT, the same as the old direct Confirm call.
+// Throws on failure, same contract as a raw fetch call the caller already
+// wraps in try/catch.
 async function goToDokuCheckout(transactionId) {
   const r = await apiFetch('/payment/checkout', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -62,8 +67,10 @@ async function goToDokuCheckout(transactionId) {
   });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
   const { payment_url } = await r.json();
+  if (!payment_url) return { direct: true };
   try { localStorage.setItem(PENDING_PAYMENT_TXN_KEY, transactionId); } catch { /* storage blocked */ }
   window.location.href = payment_url;
+  return { direct: false };
 }
 
 /* ─────────────────────────── helpers ────────────────────────────────────── */
@@ -1746,7 +1753,12 @@ function OrderDetailPanel({ txnId, onBack }) {
   const handleRetryPayment = async () => {
     setConfirming(true);
     try {
-      await goToDokuCheckout(txnId);
+      const { direct } = await goToDokuCheckout(txnId);
+      if (direct) {
+        // Direct mode: already confirmed server-side; re-fetch until on_confirm lands.
+        setReloadKey(k => k + 1);
+        setConfirming(false);
+      }
     } catch (e) {
       alert(t('Confirm failed: {error}', { error: e.message }));
       setConfirming(false);
@@ -2711,8 +2723,14 @@ export default function App() {
     setIsLoading(true);
     try {
       setTransaction(p => ({ ...p, status: 'AWAITING_PAYMENT', placing: true }));
-      await goToDokuCheckout(transaction.id);
-      // No further state update on success -- the browser is navigating
+      const { direct } = await goToDokuCheckout(transaction.id);
+      if (direct) {
+        // Direct mode (PAYMENT_MODE=direct): the backend already sent
+        // confirm with a mock payment -- same as the old direct Confirm.
+        setTransaction(p => ({ ...p, status: 'CONFIRM_SENT', placing: false }));
+        setIsLoading(false);
+      }
+      // Doku mode: no further state update -- the browser is navigating
       // away to DOKU's page right now.
     } catch (e) {
       // Stop placing; the buyer can try again with Pay & Place Order.
