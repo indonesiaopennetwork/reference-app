@@ -907,7 +907,16 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 	// no console error, since the app's own JS never runs. The root path
 	// always loads correctly, so mark this as a DOKU return via a query
 	// param instead of a route (see App.jsx's resume block).
+	//
+	// Two URLs, because the buyer comes back for two different reasons:
+	//   - callback_url_result (returnURL): "Back to Merchant" on DOKU's
+	//     result page, after a payment attempt -- DOKU's notification may
+	//     still be on its way, so the frontend waits for it.
+	//   - callback_url (backURL, &doku_back=1): "Back to Merchant" on the
+	//     main checkout page, before paying -- no notification is coming,
+	//     so the frontend checks only briefly before offering a retry.
 	returnURL := fmt.Sprintf("%s/?doku_return=1&transaction_id=%s", strings.TrimRight(s.cfg.DokuCallbackBaseURL, "/"), transactionID)
+	backURL := returnURL + "&doku_back=1"
 	// A fresh invoice number per attempt, not the transaction ID itself:
 	// the buyer can retry (e.g. after abandoning a prior DOKU session), and
 	// payment_sessions.invoice_number is UNIQUE -- transactionID repeats on
@@ -918,7 +927,7 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		Amount:                int64(amount),
 		InvoiceNumber:         invoiceNumber,
 		Currency:              currency,
-		CallbackURL:           returnURL,
+		CallbackURL:           backURL,
 		CallbackURLResult:     returnURL,
 		PaymentDueDateMinutes: 60,
 		HoldSettlement:        s.cfg.DokuHoldSettlement,

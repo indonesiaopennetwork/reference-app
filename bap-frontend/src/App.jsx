@@ -47,6 +47,10 @@ async function apiFetch(path, opts = {}) {
 // back, since a full top-level navigation away and back loses all React
 // state. See goToDokuCheckout and App()'s auth-gating effect.
 const PENDING_PAYMENT_TXN_KEY = 'bap.pendingPaymentTxn';
+// The cart and billing details at the moment the browser left for DOKU,
+// as { txnId, cart, billing } -- restored on return (they're React state
+// only, and the redirect reloads the app). See handleInitiatePayment.
+const PENDING_PAYMENT_CART_KEY = 'bap.pendingPaymentCart';
 
 // Starts payment for transactionId (POST /api/v1/payment/checkout). What
 // happens depends on bap-application's PAYMENT_MODE:
@@ -2454,6 +2458,9 @@ const WAITING_STATUSES = ['SELECT_SENT', 'INIT_SENT', 'CONFIRM_SENT', 'STATUS_SE
 // Longer than any normal round trip, including onix's cold-cache delays
 // (10-35s+) and the 90s proxy timeout on the request that started it.
 const POLL_TIMEOUT_MS = 120_000;
+// After "Back to Merchant" before paying on DOKU: long enough for a
+// notification that is already on its way (normally ~1s), no longer.
+const BACK_TO_MERCHANT_CHECK_MS = 6_000;
 const tourSteps = t => [
   { eyebrow: t('Welcome'), title: t('Shop the ION network'),
     body: <p>{t("This buyer app shows products from every seller on the ION network in one place. This tour shows how it works, and you'll place a sample order along the way. It takes about two minutes.")}</p> },
@@ -2551,6 +2558,10 @@ export default function App() {
     // redirect -- this only restores the UI; the transaction-status poll
     // below takes it from here.
     if (new URLSearchParams(window.location.search).get('doku_return') === '1') {
+      // doku_back=1: the buyer used "Back to Merchant" on DOKU's main page,
+      // before paying (bap's callback_url) -- check only briefly, in case
+      // they did pay, then offer a retry instead of a 2-minute spinner.
+      const leftBeforePaying = new URLSearchParams(window.location.search).get('doku_back') === '1';
       let txnId = null;
       try { txnId = localStorage.getItem(PENDING_PAYMENT_TXN_KEY); } catch { /* storage blocked */ }
       if (!txnId) txnId = new URLSearchParams(window.location.search).get('transaction_id');
@@ -2560,11 +2571,24 @@ export default function App() {
         // before or a few seconds after this redirect. If it never does
         // within POLL_TIMEOUT_MS, the flag is cleared and the buyer sees the
         // retry button instead of a permanent spinner.
-        setTransaction({ id: txnId, status: 'AWAITING_PAYMENT', placing: false, checkingPayment: true });
+        setTransaction({
+          id: txnId, status: 'AWAITING_PAYMENT', placing: false, checkingPayment: true,
+          checkDeadlineMs: leftBeforePaying ? BACK_TO_MERCHANT_CHECK_MS : POLL_TIMEOUT_MS,
+        });
+        // Put back the cart and billing details this order was placed with
+        // (saved by handleInitiatePayment), only if they belong to it.
+        try {
+          const snap = JSON.parse(localStorage.getItem(PENDING_PAYMENT_CART_KEY) || 'null');
+          if (snap?.txnId === txnId) {
+            if (Array.isArray(snap.cart)) setCart(snap.cart);
+            if (snap.billing) setBilling(snap.billing);
+          }
+        } catch { /* storage blocked or bad JSON: nothing to restore */ }
         setCartCheckout(true);
         setIsCartOpen(true);
       }
       try { localStorage.removeItem(PENDING_PAYMENT_TXN_KEY); } catch { /* storage blocked */ }
+      try { localStorage.removeItem(PENDING_PAYMENT_CART_KEY); } catch { /* storage blocked */ }
       window.history.replaceState(null, '', basePath || '/');
     }
   }, []);
@@ -2703,10 +2727,11 @@ export default function App() {
   useEffect(() => {
     if (!transaction || !waitingFor) return;
     const startedAt = Date.now();
+    const timeoutMs = (waitingFor === 'AWAITING_PAYMENT' && transaction.checkDeadlineMs) || POLL_TIMEOUT_MS;
     const id = setInterval(() => {
       // A lost callback must not poll forever (and keep bap from scaling to
-      // zero): give up after POLL_TIMEOUT_MS and tell the buyer.
-      if (Date.now() - startedAt > POLL_TIMEOUT_MS) {
+      // zero): give up after timeoutMs and tell the buyer.
+      if (Date.now() - startedAt > timeoutMs) {
         clearInterval(id);
         setTransaction(p => (p ? { ...p, placing: false, checkingPayment: false } : p));
         if (waitingFor !== 'AWAITING_PAYMENT') {
@@ -2833,10 +2858,19 @@ export default function App() {
   const handleInitiatePayment = async () => {
     if (!transaction) return;
     setIsLoading(true);
+    const dropCartSnapshot = () => {
+      try { localStorage.removeItem(PENDING_PAYMENT_CART_KEY); } catch { /* storage blocked */ }
+    };
     try {
       setTransaction(p => ({ ...p, status: 'AWAITING_PAYMENT', placing: true }));
+      // Saved before the request: in doku mode goToDokuCheckout navigates
+      // away as soon as it has the payment URL.
+      try {
+        localStorage.setItem(PENDING_PAYMENT_CART_KEY, JSON.stringify({ txnId: transaction.id, cart, billing }));
+      } catch { /* storage blocked */ }
       const { direct } = await goToDokuCheckout(transaction.id);
       if (direct) {
+        dropCartSnapshot(); // no redirect, nothing to restore
         // Direct mode (PAYMENT_MODE=direct): the backend already sent
         // confirm with a mock payment -- same as the old direct Confirm.
         setTransaction(p => ({ ...p, status: 'CONFIRM_SENT', placing: false }));
@@ -2845,6 +2879,7 @@ export default function App() {
       // Doku mode: no further state update -- the browser is navigating
       // away to DOKU's page right now.
     } catch (e) {
+      dropCartSnapshot();
       // Stop placing; the buyer can try again with Pay & Place Order.
       setTransaction(p => ({ ...p, status: 'INIT_RECEIVED', placing: false }));
       alert(t('Confirm failed: {error}', { error: e.message }));
