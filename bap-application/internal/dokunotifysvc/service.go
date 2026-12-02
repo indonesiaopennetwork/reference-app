@@ -3,9 +3,11 @@ package dokunotifysvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/logharbour/logharbour"
@@ -67,9 +69,17 @@ func (s *Service) Process(ctx context.Context, body []byte) {
 	prettyLog("← IN   NOTIFY   | invoice="+payload.Order.InvoiceNumber, bodyForLog)
 
 	q := dbsqlc.New(s.pool)
-	session, err := q.GetPaymentSessionByInvoiceNumber(ctx, payload.Order.InvoiceNumber)
+	session, err := s.findSession(ctx, q, payload)
 	if err != nil {
-		s.lh.WithModule("doku_notify_svc").Err().Error(err).Log("no payment session for doku invoice_number " + payload.Order.InvoiceNumber)
+		s.lh.WithModule("doku_notify_svc").Err().Error(err).Log("no payment session for doku invoice_number " + payload.Order.InvoiceNumber +
+			" / original_request_id " + payload.Transaction.OriginalRequestID)
+		return
+	}
+	// DOKU may send the same notification more than once. This attempt is
+	// already settled: don't touch it, and never confirm the order twice.
+	if session.Status == dbsqlc.PaymentSessionStatusPAID {
+		s.lh.WithModule("doku_notify_svc").Warn().Log("repeat doku notification ignored: invoice " + payload.Order.InvoiceNumber +
+			" / request " + payload.Transaction.OriginalRequestID + " is already PAID")
 		return
 	}
 
@@ -88,8 +98,18 @@ func (s *Service) Process(ctx context.Context, body []byte) {
 		paidAt = pgtype.Timestamptz{Time: t, Valid: true}
 	}
 
+	// Another attempt of this order already paid? Then the buyer paid twice
+	// (two DOKU pages for the same invoice were open at once). Record this
+	// payment too, but don't confirm again -- it needs a refund.
+	var alreadyPaid *dbsqlc.PaymentSession
+	if status == dbsqlc.PaymentSessionStatusPAID {
+		if prev, err := q.GetLatestPaidPaymentSession(ctx, session.TransactionID); err == nil && prev.ID != session.ID {
+			alreadyPaid = &prev
+		}
+	}
+
 	if err := q.UpdatePaymentSessionStatus(ctx, dbsqlc.UpdatePaymentSessionStatusParams{
-		InvoiceNumber:   payload.Order.InvoiceNumber,
+		ID:              session.ID,
 		Status:          status,
 		GatewayRef:      strPtr(payload.Transaction.OriginalRequestID),
 		Method:          strPtr(method),
@@ -104,10 +124,41 @@ func (s *Service) Process(ctx context.Context, body []byte) {
 		s.lh.WithModule("doku_notify_svc").Warn().Log("doku reported a non-success payment for invoice " + payload.Order.InvoiceNumber + ": " + payload.Transaction.Status)
 		return
 	}
+	if alreadyPaid != nil {
+		s.lh.WithModule("doku_notify_svc").Warn().Log("DUPLICATE PAYMENT for txn " + session.TransactionID.String() +
+			": request " + payload.Transaction.OriginalRequestID + " paid after request " + deref(alreadyPaid.RequestID) +
+			" (invoice " + payload.Order.InvoiceNumber + ") -- not confirming again; this payment needs a refund")
+		return
+	}
 
 	if err := s.confirmer.Confirm(ctx, &clientsvc.ClientConfirmRequest{TransactionID: session.TransactionID.String()}); err != nil {
 		s.lh.WithModule("doku_notify_svc").Err().Error(err).Log("confirm after doku payment failed for txn " + session.TransactionID.String())
 	}
+}
+
+// findSession returns the payment attempt a notification is about: by the
+// checkout's Request-Id (DOKU's transaction.original_request_id), since every
+// attempt of an order shares the same invoice number. Rows created before
+// payment_sessions.request_id existed have none, so it falls back to the
+// newest attempt with the notification's invoice number.
+func (s *Service) findSession(ctx context.Context, q *dbsqlc.Queries, payload *dokusvc.NotificationPayload) (dbsqlc.PaymentSession, error) {
+	if rid := payload.Transaction.OriginalRequestID; rid != "" {
+		session, err := q.GetPaymentSessionByRequestID(ctx, &rid)
+		if err == nil {
+			return session, nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return dbsqlc.PaymentSession{}, err
+		}
+	}
+	return q.GetPaymentSessionByInvoiceNumber(ctx, payload.Order.InvoiceNumber)
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "(unknown)"
+	}
+	return *s
 }
 
 func strPtr(s string) *string {

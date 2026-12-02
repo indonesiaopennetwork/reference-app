@@ -13,6 +13,14 @@ type ErrorResponse struct {
 	Error string `json:"error" example:"transaction not found" validate:"required"`
 }
 
+// PaymentConflictResponse is POST /api/v1/payment/checkout's 409 answer.
+type PaymentConflictResponse struct {
+	// Human-readable error.
+	Error string `json:"error" example:"this order is already paid" validate:"required"`
+	// ALREADY_PAID or PAYMENT_NOT_ALLOWED.
+	Code string `json:"code" example:"ALREADY_PAID" enums:"ALREADY_PAID,PAYMENT_NOT_ALLOWED" validate:"required"`
+}
+
 // SelectResponse is POST /api/v1/select's answer.
 type SelectResponse struct {
 	TransactionID string `json:"transaction_id" format:"uuid" validate:"required"`

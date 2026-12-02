@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/logharbour/logharbour"
@@ -856,10 +857,21 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "confirm", txnID, msgID, s.cfg.NetworkID, becknReq)
 }
 
+// ErrAlreadyPaid is returned by InitiatePayment when the order already has a
+// successful DOKU payment -- recorded here (a PAID payment_sessions row) or
+// reported by DOKU itself ("INVOICE ALREADY USED": paid, but this BAP hasn't
+// processed the notification yet). A new checkout would charge the buyer twice.
+var ErrAlreadyPaid = errors.New("this order is already paid")
+
+// ErrPaymentNotAllowed is returned by InitiatePayment when the order is not
+// waiting for payment (INIT_RECEIVED or AWAITING_PAYMENT) -- e.g. it is
+// already confirmed or cancelled.
+var ErrPaymentNotAllowed = errors.New("this order is not waiting for payment")
+
 // InitiatePayment creates a DOKU Checkout session for the transaction's
 // quoted amount (the on_init contract snapshot's first consideration) and
-// records a PENDING payment_sessions row keyed by the transaction id as
-// DOKU's invoice_number. The frontend redirects the buyer's browser to the
+// records a PENDING payment_sessions row for this attempt, with the
+// transaction id as DOKU's invoice_number. The frontend redirects the buyer's browser to the
 // returned PaymentURL; the real Beckn confirm only fires later, from
 // internal/dokunotifysvc, once DOKU's notification reports this session
 // paid (see attachSettlement and package dokunotifysvc's doc).
@@ -883,6 +895,17 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 	txn, err := q.GetTransaction(ctx, txnID)
 	if err != nil {
 		return nil, fmt.Errorf("transaction %s not found: %w", transactionID, err)
+	}
+	// Never start a new checkout for an order that is past payment or
+	// already paid: DOKU would only refuse it (INVOICE ALREADY USED), or
+	// worse, an order without a PAID row yet could be charged twice.
+	if txn.Status != dbsqlc.TransactionStatusINITRECEIVED && txn.Status != dbsqlc.TransactionStatusAWAITINGPAYMENT {
+		return nil, fmt.Errorf("%w (txn %s is %s)", ErrPaymentNotAllowed, txnID, txn.Status)
+	}
+	if _, err := q.GetLatestPaidPaymentSession(ctx, txnID); err == nil {
+		return nil, fmt.Errorf("%w (txn %s)", ErrAlreadyPaid, txnID)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("look up payments for txn %s: %w", txnID, err)
 	}
 
 	snapshot, err := q.GetLatestContractSnapshot(ctx, txnID)
@@ -917,12 +940,14 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 	//     so the frontend checks only briefly before offering a retry.
 	returnURL := fmt.Sprintf("%s/?doku_return=1&transaction_id=%s", strings.TrimRight(s.cfg.DokuCallbackBaseURL, "/"), transactionID)
 	backURL := returnURL + "&doku_back=1"
-	// A fresh invoice number per attempt, not the transaction ID itself:
-	// the buyer can retry (e.g. after abandoning a prior DOKU session), and
-	// payment_sessions.invoice_number is UNIQUE -- transactionID repeats on
-	// every retry, a fresh UUID doesn't. TransactionID (below) already
-	// carries the link back to the order for every other query.
-	invoiceNumber := uuid.NewString()
+	// The transaction id is DOKU's invoice number, so the DOKU Back Office,
+	// check-status and release all name the order directly. Every attempt
+	// for this order (the first checkout and each Retry) sends the same
+	// invoice number: DOKU accepts that while it's unpaid. Attempts are told
+	// apart by the checkout's Request-Id (resp.RequestID, stored as
+	// payment_sessions.request_id), which DOKU's notification reports back
+	// as transaction.original_request_id.
+	invoiceNumber := transactionID
 	resp, err := s.doku.CreateCheckout(ctx, dokusvc.CheckoutRequest{
 		Amount:                int64(amount),
 		InvoiceNumber:         invoiceNumber,
@@ -932,6 +957,11 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		PaymentDueDateMinutes: 60,
 		HoldSettlement:        s.cfg.DokuHoldSettlement,
 	})
+	if errors.Is(err, dokusvc.ErrInvoiceAlreadyUsed) {
+		// DOKU already has a successful payment for this order; its
+		// notification just hasn't been processed here yet.
+		return nil, fmt.Errorf("%w (doku reports invoice %s as used)", ErrAlreadyPaid, invoiceNumber)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("create doku checkout session for txn %s: %w", txnID, err)
 	}
@@ -939,6 +969,7 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 	if _, err := q.InsertPaymentSession(ctx, dbsqlc.InsertPaymentSessionParams{
 		TransactionID: txnID,
 		InvoiceNumber: invoiceNumber,
+		RequestID:     strPtr(resp.RequestID),
 		DokuTokenID:   strPtr(resp.TokenID),
 		Amount:        numericFromFloat(amount),
 	}); err != nil {

@@ -3,6 +3,7 @@ package dokusvc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,36 @@ func TestCreateCheckoutSendsHoldSettlement(t *testing.T) {
 	}
 	if info["hold_settlement"] != true {
 		t.Fatalf("additional_info.hold_settlement = %v, want true", info["hold_settlement"])
+	}
+}
+
+func TestCreateCheckoutReturnsTheRequestIDItSent(t *testing.T) {
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent = r.Header.Get("Request-Id")
+		_, _ = w.Write([]byte(`{"response":{"payment":{"url":"https://example.test/pay","token_id":"t"}}}`))
+	}))
+	defer srv.Close()
+
+	resp, err := NewClient(srv.URL, "client", "secret").CreateCheckout(context.Background(), CheckoutRequest{Amount: 10739, InvoiceNumber: "inv-1"})
+	if err != nil {
+		t.Fatalf("CreateCheckout: %v", err)
+	}
+	if sent == "" || resp.RequestID != sent {
+		t.Fatalf("RequestID = %q, want the Request-Id header sent (%q)", resp.RequestID, sent)
+	}
+}
+
+func TestCreateCheckoutReportsInvoiceAlreadyUsed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"message":["INVOICE ALREADY USED"]}`))
+	}))
+	defer srv.Close()
+
+	_, err := NewClient(srv.URL, "client", "secret").CreateCheckout(context.Background(), CheckoutRequest{Amount: 10739, InvoiceNumber: "inv-1"})
+	if !errors.Is(err, ErrInvoiceAlreadyUsed) {
+		t.Fatalf("err = %v, want ErrInvoiceAlreadyUsed", err)
 	}
 }
 

@@ -63,13 +63,21 @@ const PENDING_PAYMENT_CART_KEY = 'bap.pendingPaymentCart';
 //   (no payment_url); resolves to { direct: true } so the caller can show
 //   CONFIRM_SENT, the same as the old direct Confirm call.
 // Throws on failure, same contract as a raw fetch call the caller already
-// wraps in try/catch.
+// wraps in try/catch. The thrown Error carries the HTTP status and bap's
+// error code: 409 ALREADY_PAID (the order is already paid -- wait for it to
+// confirm) or 409 PAYMENT_NOT_ALLOWED (the order isn't waiting for payment).
 async function goToDokuCheckout(transactionId) {
   const r = await apiFetch('/payment/checkout', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ transaction_id: transactionId }),
   });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    const err = new Error(body.error || `HTTP ${r.status}`);
+    err.status = r.status;
+    err.code = body.code;
+    throw err;
+  }
   const { payment_url } = await r.json();
   if (!payment_url) return { direct: true };
   try { localStorage.setItem(PENDING_PAYMENT_TXN_KEY, transactionId); } catch { /* storage blocked */ }
@@ -1845,7 +1853,13 @@ function OrderDetailPanel({ txnId, onBack }) {
         setConfirming(false);
       }
     } catch (e) {
-      alert(t('Confirm failed: {error}', { error: e.message }));
+      // 409: already paid, or no longer waiting for payment -- no new
+      // checkout was started; reload the order to show where it really is.
+      if (e.status === 409) {
+        setReloadKey(k => k + 1);
+      } else {
+        alert(t('Confirm failed: {error}', { error: e.message }));
+      }
       setConfirming(false);
     }
   };
@@ -2880,9 +2894,27 @@ export default function App() {
       // away to DOKU's page right now.
     } catch (e) {
       dropCartSnapshot();
-      // Stop placing; the buyer can try again with Pay & Place Order.
-      setTransaction(p => ({ ...p, status: 'INIT_RECEIVED', placing: false }));
-      alert(t('Confirm failed: {error}', { error: e.message }));
+      if (e.status === 409 && e.code === 'ALREADY_PAID') {
+        // DOKU already has this order's payment; its notification will
+        // confirm the order -- wait for it like after a DOKU return.
+        setTransaction(p => ({
+          ...p, status: 'AWAITING_PAYMENT', placing: false,
+          checkingPayment: true, checkDeadlineMs: POLL_TIMEOUT_MS,
+        }));
+      } else if (e.status === 409) {
+        // Not waiting for payment any more (e.g. already confirmed): show
+        // the order's real status instead of an error.
+        try {
+          const d = await (await apiFetch(`/status/${transaction.id}`)).json();
+          setTransaction(p => ({ ...p, ...d, placing: false, checkingPayment: false }));
+        } catch {
+          setTransaction(p => ({ ...p, placing: false }));
+        }
+      } else {
+        // Stop placing; the buyer can try again with Pay & Place Order.
+        setTransaction(p => ({ ...p, status: 'INIT_RECEIVED', placing: false }));
+        alert(t('Confirm failed: {error}', { error: e.message }));
+      }
       setIsLoading(false);
     }
   };

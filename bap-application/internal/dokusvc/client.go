@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -15,6 +16,12 @@ import (
 
 	"github.com/ion/winroom/bap/internal/httpclient"
 )
+
+// ErrInvoiceAlreadyUsed is returned by CreateCheckout when DOKU refuses a
+// new checkout because the invoice number has already been paid (HTTP 400,
+// message "INVOICE ALREADY USED"). DOKU accepts a repeated invoice number
+// only while it is still unpaid.
+var ErrInvoiceAlreadyUsed = errors.New("doku: invoice already used")
 
 // prettyLog prints a labelled pretty-JSON block to stdout, mirroring
 // internal/clientsvc/service.go's own prettyLog for Beckn calls -- plain
@@ -101,6 +108,11 @@ type CheckoutResponse struct {
 	ExpiredDate string
 	// SessionID is response.order.session_id, DOKU-generated.
 	SessionID string
+	// RequestID is the Request-Id header this client sent on the checkout
+	// call. It identifies this payment attempt: DOKU reports it back as
+	// transaction.original_request_id in the payment notification, and the
+	// release API needs it.
+	RequestID string
 }
 
 type checkoutRequestBody struct {
@@ -179,7 +191,8 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 		return nil, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	for k, v := range c.signedHeaders(checkoutPath, bodyJSON) {
+	headers := c.signedHeaders(checkoutPath, bodyJSON)
+	for k, v := range headers {
 		httpReq.Header.Set(k, v)
 	}
 
@@ -202,6 +215,9 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 	prettyLog(fmt.Sprintf("← ACK  CHECKOUT | http=%d | dur=%dms", resp.StatusCode, dur.Milliseconds()), respForLog)
 
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusBadRequest && strings.Contains(strings.ToUpper(string(respBody)), "INVOICE ALREADY USED") {
+			return nil, fmt.Errorf("%w: %s", ErrInvoiceAlreadyUsed, req.InvoiceNumber)
+		}
 		return nil, fmt.Errorf("doku checkout returned status %d: %s", resp.StatusCode, string(respBody))
 	}
 
@@ -218,6 +234,7 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 		TokenID:     parsed.Response.Payment.TokenID,
 		ExpiredDate: parsed.Response.Payment.ExpiredDate,
 		SessionID:   parsed.Response.Order.SessionID,
+		RequestID:   headers["Request-Id"],
 	}, nil
 }
 

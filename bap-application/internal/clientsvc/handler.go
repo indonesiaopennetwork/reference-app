@@ -146,6 +146,7 @@ func (h *ClientHandler) HandleConfirm(c *gin.Context) {
 //	@Success		200 {object} InitiatePaymentResult "doku: checkout session created, redirect the buyer to payment_url. direct: order confirmed (status CONFIRM_SENT)."
 //	@Failure		400 {object} ErrorResponse "Request body missing, not JSON, or missing a required field."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
+//	@Failure		409 {object} PaymentConflictResponse "doku: no new checkout was started. code ALREADY_PAID -- the order already has a successful payment (DOKU's notification may still be on its way). code PAYMENT_NOT_ALLOWED -- the order is not waiting for payment (e.g. already confirmed or cancelled)."
 //	@Failure		500 {object} ErrorResponse "Transaction or snapshot not found, the contract has no consideration to settle, or the DOKU API call failed (the error text says which)."
 //	@Security		BearerAuth
 //	@Router			/api/v1/payment/checkout [post]
@@ -158,8 +159,17 @@ func (h *ClientHandler) HandleInitiatePayment(c *gin.Context) {
 
 	result, err := h.svc.InitiatePayment(c.Request.Context(), req.TransactionID)
 	if err != nil {
-		h.lh.WithModule("client_handler").Err().Error(err).Log("initiate payment failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		switch {
+		case errors.Is(err, ErrAlreadyPaid):
+			h.lh.WithModule("client_handler").Warn().Log("initiate payment refused: " + err.Error())
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "ALREADY_PAID"})
+		case errors.Is(err, ErrPaymentNotAllowed):
+			h.lh.WithModule("client_handler").Warn().Log("initiate payment refused: " + err.Error())
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PAYMENT_NOT_ALLOWED"})
+		default:
+			h.lh.WithModule("client_handler").Err().Error(err).Log("initiate payment failed")
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
 		return
 	}
 

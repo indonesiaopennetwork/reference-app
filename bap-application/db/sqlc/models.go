@@ -58,26 +58,28 @@ func (ns NullAckStatus) Value() (driver.Value, error) {
 type BecknAction string
 
 const (
-	BecknActionDiscover   BecknAction = "discover"
-	BecknActionOnDiscover BecknAction = "on_discover"
-	BecknActionSelect     BecknAction = "select"
-	BecknActionOnSelect   BecknAction = "on_select"
-	BecknActionInit       BecknAction = "init"
-	BecknActionOnInit     BecknAction = "on_init"
-	BecknActionConfirm    BecknAction = "confirm"
-	BecknActionOnConfirm  BecknAction = "on_confirm"
-	BecknActionStatus     BecknAction = "status"
-	BecknActionOnStatus   BecknAction = "on_status"
-	BecknActionTrack      BecknAction = "track"
-	BecknActionOnTrack    BecknAction = "on_track"
-	BecknActionUpdate     BecknAction = "update"
-	BecknActionOnUpdate   BecknAction = "on_update"
-	BecknActionCancel     BecknAction = "cancel"
-	BecknActionOnCancel   BecknAction = "on_cancel"
-	BecknActionRate       BecknAction = "rate"
-	BecknActionOnRate     BecknAction = "on_rate"
-	BecknActionSupport    BecknAction = "support"
-	BecknActionOnSupport  BecknAction = "on_support"
+	BecknActionDiscover    BecknAction = "discover"
+	BecknActionOnDiscover  BecknAction = "on_discover"
+	BecknActionSelect      BecknAction = "select"
+	BecknActionOnSelect    BecknAction = "on_select"
+	BecknActionInit        BecknAction = "init"
+	BecknActionOnInit      BecknAction = "on_init"
+	BecknActionConfirm     BecknAction = "confirm"
+	BecknActionOnConfirm   BecknAction = "on_confirm"
+	BecknActionStatus      BecknAction = "status"
+	BecknActionOnStatus    BecknAction = "on_status"
+	BecknActionTrack       BecknAction = "track"
+	BecknActionOnTrack     BecknAction = "on_track"
+	BecknActionUpdate      BecknAction = "update"
+	BecknActionOnUpdate    BecknAction = "on_update"
+	BecknActionCancel      BecknAction = "cancel"
+	BecknActionOnCancel    BecknAction = "on_cancel"
+	BecknActionRate        BecknAction = "rate"
+	BecknActionOnRate      BecknAction = "on_rate"
+	BecknActionSupport     BecknAction = "support"
+	BecknActionOnSupport   BecknAction = "on_support"
+	BecknActionReconcile   BecknAction = "reconcile"
+	BecknActionOnReconcile BecknAction = "on_reconcile"
 )
 
 func (e *BecknAction) Scan(src interface{}) error {
@@ -157,14 +159,6 @@ func (ns NullMessageDirection) Value() (driver.Value, error) {
 	return string(ns.MessageDirection), nil
 }
 
-// PaymentSessionStatus mirrors the payment_session_status enum (migration
-// 017_payment_sessions.sql). This type, TransactionStatusAWAITINGPAYMENT
-// below, and the PaymentSession struct further down were added by hand
-// rather than via a full `sqlc generate` -- the installed sqlc version
-// generates other, unrelated tables/enums (Reconciliation, DiscoverRequest,
-// BecknActionReconcile, and AckStatus's null-wrapper shape) differently
-// from how this file was last committed, and regenerating the whole file
-// would pull in that unrelated churn.
 type PaymentSessionStatus string
 
 const (
@@ -328,6 +322,12 @@ type ContractSnapshot struct {
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type DiscoverRequest struct {
+	TransactionID uuid.UUID          `json:"transaction_id"`
+	BuyerSubject  string             `json:"buyer_subject"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 // One row per DOKU Checkout session created for a transaction. invoice_number is the key DOKU's async notification webhook reports back.
 type PaymentSession struct {
 	ID              uuid.UUID            `json:"id"`
@@ -342,6 +342,27 @@ type PaymentSession struct {
 	RawNotification json.RawMessage      `json:"raw_notification"`
 	CreatedAt       pgtype.Timestamptz   `json:"created_at"`
 	UpdatedAt       pgtype.Timestamptz   `json:"updated_at"`
+	// Request-Id of the DOKU checkout call that created this attempt; DOKU reports it back as transaction.original_request_id.
+	RequestID *string `json:"request_id"`
+}
+
+type Reconciliation struct {
+	ID               string             `json:"id"`
+	BppID            string             `json:"bpp_id"`
+	SettlementDate   pgtype.Date        `json:"settlement_date"`
+	Status           string             `json:"status"`
+	ClaimedSummary   json.RawMessage    `json:"claimed_summary"`
+	ComputedSummary  json.RawMessage    `json:"computed_summary"`
+	Contracts        json.RawMessage    `json:"contracts"`
+	Payout           json.RawMessage    `json:"payout"`
+	RequestPayload   json.RawMessage    `json:"request_payload"`
+	ResponsePayload  json.RawMessage    `json:"response_payload"`
+	ErrorMessage     *string            `json:"error_message"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	Direction        string             `json:"direction"`
+	RequestMessageID pgtype.UUID        `json:"request_message_id"`
+	TransactionID    *string            `json:"transaction_id"`
 }
 
 // One row per Beckn transactionId initiated by this BAP. Status advances as select → init → confirm actions progress.
