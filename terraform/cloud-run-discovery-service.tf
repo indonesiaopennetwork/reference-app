@@ -1,7 +1,7 @@
 # A standalone Beckn v2 Discovery Service (DS): serves POST/GET /discover,
 # crawling CATALOG_INDEX_URLS for real catalog data. Stateless and
-# in-memory only (see discovery-service/README.md) — no DB, no VPC egress,
-# no sidecar needed, unlike bap/bpp.
+# in-memory only (see discovery-service/README.md) — no DB, no sidecar.
+# Egress goes through the VPC + Cloud NAT for a static outbound IP (nat.tf).
 #
 # TRUSTED_CALLER_KEY_ID/TRUSTED_CALLER_PUBLIC_KEY_BASE64 reuse bap's own
 # PUBLIC identifiers (safe to share — see discovery-service/.env.example),
@@ -27,6 +27,16 @@ resource "google_cloud_run_v2_service" "discovery_service" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    # ALL_TRAFFIC sends internet egress through the VPC's Cloud NAT, so
+    # outbound calls leave from a fixed, whitelistable IP (see nat.tf).
+    vpc_access {
+      network_interfaces {
+        network    = google_compute_network.vpc.id
+        subnetwork = google_compute_subnetwork.subnet.id
+      }
+      egress = "ALL_TRAFFIC"
+    }
 
     scaling {
       # 0: scale to zero when idle, so nothing is billed without traffic.

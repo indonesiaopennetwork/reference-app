@@ -160,3 +160,8 @@ output "vpc_name" {
 output "subnet_name" {
   value = google_compute_subnetwork.subnet.name
 }
+
+output "discovery_service_egress_ip" {
+  value       = google_compute_address.nat_egress.address
+  description = "Static outbound IP of discovery-service (Cloud NAT) — give this to external BPPs to whitelist."
+}
