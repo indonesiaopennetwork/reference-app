@@ -138,7 +138,7 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 	}
 
 	if req.DemoScenario != "" {
-		return s.resolveDemo(ctx, p, req.DemoScenario, scanID, resp)
+		return s.resolveDemo(ctx, p, req, scanID, resp)
 	}
 
 	if s.cfg.QRDiscoverMethod == config.DiscoverMethodGet && s.cfg.CDSDiscoverURL == "" {
@@ -148,25 +148,29 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 		return resp, nil
 	}
 
-	m, err := s.match(ctx, p, buyerSubject)
+	at := scanPoint(req)
+	m, err := s.match(ctx, p, &at, buyerSubject)
 	if err != nil {
 		s.log().Warn().Error(err).Log("discover for packet failed")
 		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't search nearby merchants, try again shortly")
 	}
+	// Every merchant stocking at least one item is offered: the buyer picks
+	// the shop (by items, distance or price) and what to buy from it.
 	sum := m.summarize()
-	if len(sum.eligible) == 0 {
+	resp.MissingItems = sum.notStocked // sold by no merchant near the buyer
+	if len(sum.candidates) == 0 {
 		resp.Mode = ModeNoMerchant
-		resp.MissingItems = sum.missing
 		resp.Reason = "NO_ELIGIBLE_MERCHANT"
-		resp.Message = "No merchant near this spot stocks every item right now"
+		resp.Message = "No merchant near you sells these items right now"
 		return resp, nil
 	}
 
-	// Persist candidates under one guest token.
+	// Persist candidates under one guest token, each with the scan location
+	// as its delivery point.
 	token, tokenHash := newGuestToken()
 	resp.GuestToken = token
-	nd := packetNode(p)
-	for i, rc := range sum.eligible {
+	nd := packetNode(p, req)
+	for i, rc := range sum.candidates {
 		id := uuid.New()
 		if err := s.insertCandidate(ctx, id, p, scanID, tokenHash, buyerSubject, rc, nd, ""); err != nil {
 			return nil, fmt.Errorf("store candidate: %w", err)
@@ -188,10 +192,17 @@ func resolveMode(candidates int) string {
 	return ModeFastCheckout
 }
 
-// packetNode is the part of p each candidate carries into checkout.
-func packetNode(p *Packet) node {
+// scanPoint is where the buyer scanned (bind has checked lat/lon are set).
+func scanPoint(req ResolveRequest) point {
+	return point{Lat: *req.Lat, Lon: *req.Lon}
+}
+
+// packetNode is what each candidate carries into checkout: the packet's
+// rules and the scan location, which is the delivery point from here on.
+func packetNode(p *Packet, req ResolveRequest) node {
+	at := scanPoint(req)
 	return node{
-		Title: p.Title, LocationLabel: p.LocationLabel, Lat: p.Lat, Lon: p.Lon,
+		Title: p.Title, LocationLabel: strings.TrimSpace(req.AreaLabel), Lat: at.Lat, Lon: at.Lon,
 		AllowNodeAsDelivery: p.AllowNodeAsDelivery, MinBasketValue: p.MinBasketValue,
 	}
 }
@@ -230,7 +241,7 @@ func chosenLines(lines []candidateLine, items []QuoteItem, minBasket float64) ([
 	return out, nil
 }
 
-// match runs discover around the packet's node: one call per TEXT_QUERY
+// match runs discover around the buyer (at; nil = anywhere): one call per TEXT_QUERY
 // item (textSearch) and one unfiltered call for GTIN / ION_SKU items, which
 // discover can't search by.
 // discover runs one Beckn discover: through onix-bap (on_discover comes back
@@ -261,7 +272,7 @@ func spatialWithin(lat, lon float64, radiusMeters int) []map[string]any {
 	}}
 }
 
-func (s *Service) match(ctx context.Context, p *Packet, buyerSubject *string) (*matcher, error) {
+func (s *Service) match(ctx context.Context, p *Packet, at *point, buyerSubject *string) (*matcher, error) {
 	type job struct {
 		query string
 		items []int
@@ -282,7 +293,11 @@ func (s *Service) match(ctx context.Context, p *Packet, buyerSubject *string) (*
 		jobs = append(jobs, job{items: codeItems})
 	}
 
-	spatial := spatialWithin(p.Lat, p.Lon, p.RadiusMeters)
+	// Around the buyer; the coverage check (no buyer) searches the whole network.
+	var spatial []map[string]any
+	if at != nil {
+		spatial = spatialWithin(at.Lat, at.Lon, p.RadiusMeters)
+	}
 
 	results := make([]discoverResponse, len(jobs))
 	errs := make([]error, len(jobs))
@@ -299,7 +314,7 @@ func (s *Service) match(ctx context.Context, p *Packet, buyerSubject *string) (*
 	}
 	wg.Wait()
 
-	m := newMatcher(p, s.cfg.QRAllowUnlocatedMerchants)
+	m := newMatcher(p, at, s.cfg.QRAllowUnlocatedMerchants)
 	for i, j := range jobs {
 		if errs[i] != nil {
 			return nil, errs[i]
@@ -316,6 +331,7 @@ func candidateView(id uuid.UUID, rc rankedCandidate, itemsTotal int) CandidateVi
 		CandidateID: id.String(), ProviderID: rc.m.providerID, ProviderName: rc.m.providerName,
 		BppID: rc.m.bppID, Address: rc.m.address, ItemsCovered: rc.covered, ItemsTotal: itemsTotal,
 		EstimatedSubtotal: rc.subtotal, DeliveryFee: rc.deliveryFee, Currency: currencyIDR, Lines: []LineView{},
+		MissingItems: nonNil(rc.missing),
 	}
 	if rc.m.distance != nil {
 		d := int(*rc.m.distance + 0.5)
@@ -434,8 +450,9 @@ func (s *Service) waitContract(ctx context.Context, txnID uuid.UUID, action stri
 // Checkout (Beckn init)
 // ---------------------------------------------------------------------------
 
-// Checkout sends init with the buyer's details and the node as the delivery
-// address. A total that differs from the quote is returned as 409
+// Checkout sends init with the buyer's details and, for delivery, the scan
+// location (fixed at resolve) plus the buyer's house / room / landmark as the
+// delivery address. A total that differs from the quote is returned as 409
 // QUOTE_CHANGED (the order still moves on to AWAITING_CONFIRM at the new
 // total; placing it is the buyer's acceptance).
 func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken string) (*CheckoutResponse, error) {
@@ -456,7 +473,7 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 	}
 	unit := strings.TrimSpace(req.UnitLabel)
 	if len(unit) > 100 {
-		return nil, newErr(400, "INVALID_UNIT", "Room / unit can be up to 100 characters")
+		return nil, newErr(400, "INVALID_UNIT", "House / room / landmark can be up to 100 characters")
 	}
 
 	billing := map[string]string{
@@ -466,19 +483,19 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 	switch req.FulfillmentMode {
 	case FulfillDeliveryToNode:
 		if !o.node.AllowNodeAsDelivery {
-			return nil, newErr(400, "NODE_DELIVERY_NOT_ALLOWED", "This packet doesn't deliver to the QR location, choose self pickup")
+			return nil, newErr(400, "NODE_DELIVERY_NOT_ALLOWED", "This packet doesn't offer delivery, choose self pickup")
 		}
-		street := o.node.LocationLabel
-		if unit != "" {
-			street = unit + ", " + street
+		if unit == "" {
+			return nil, newErr(400, "UNIT_REQUIRED", "Add your house number, room or a landmark so the courier can find you")
 		}
-		billing["streetAddress"] = street
+		billing["streetAddress"] = deliveryStreet(unit, o.node)
 		billing["addressLocality"] = o.node.Title
 	case FulfillSelfPickup:
+		unit = ""
 		billing["streetAddress"] = "Self pickup at " + o.providerName
 		billing["addressLocality"] = o.node.LocationLabel
 	default:
-		return nil, newErr(400, "INVALID_FULFILLMENT_MODE", "Choose delivery to the QR location or self pickup")
+		return nil, newErr(400, "INVALID_FULFILLMENT_MODE", "Choose delivery to your location or self pickup")
 	}
 	if o.demoScenario != "" {
 		return s.checkoutDemo(ctx, o, req.FulfillmentMode, unit, name, phone)
@@ -658,6 +675,19 @@ func tokenMatches(token, hash string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(hash)) == 1
+}
+
+// deliveryStreet is the delivery address sent to the seller: the buyer's
+// house / room / landmark, the area of the scan location and its
+// coordinates. The coordinates ride in the text because the init billing
+// address has no geo field; they let the courier find the exact spot.
+func deliveryStreet(unit string, nd node) string {
+	parts := []string{unit}
+	if nd.LocationLabel != "" {
+		parts = append(parts, nd.LocationLabel)
+	}
+	parts = append(parts, fmt.Sprintf("GPS %.5f,%.5f", nd.Lat, nd.Lon))
+	return strings.Join(parts, ", ")
 }
 
 // normalizeIDPhone accepts 08…, 628… or +628… mobile numbers (spaces and

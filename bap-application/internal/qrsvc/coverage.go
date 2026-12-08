@@ -11,19 +11,16 @@ import (
 
 // Merchant coverage for qr-service.
 //
-// qr-service checks, before activating a packet, that some merchant near the
-// packet's node stocks every item. qr-service is not a network
+// qr-service checks, before activating a packet, that some merchant on the
+// network stocks every item. Packets have no location (each scan searches
+// around the buyer), so the check has no area. qr-service is not a network
 // participant (it has no Beckn identity), so it asks this BAP: the check runs
 // the same Beckn discover -> on_discover exchange through onix-bap, and the
-// same matching, as a scan's resolve. Activation and scanning therefore agree
-// on which merchants serve a packet.
+// same item matching, as a scan's resolve.
 
 // CoverageRequest is POST /api/v1/qr/coverage.
 type CoverageRequest struct {
-	Lat          float64        `json:"lat" binding:"required"`
-	Lon          float64        `json:"lon" binding:"required"`
-	RadiusMeters int            `json:"radius_meters" binding:"required,min=1"`
-	Items        []CoverageItem `json:"items" binding:"required,min=1,dive"`
+	Items []CoverageItem `json:"items" binding:"required,min=1,dive"`
 }
 
 // CoverageItem is one packet item to look for.
@@ -35,7 +32,7 @@ type CoverageItem struct {
 
 // CoverageResponse is qr-service's coverage report shape.
 type CoverageResponse struct {
-	// Merchants stocking every item within the radius, nearest first.
+	// Merchants stocking every item (anywhere on the network).
 	EligibleProviders []CoverageProvider `json:"eligible_providers"`
 	// Empty when some merchant stocks everything.
 	MissingItems []string `json:"missing_items"`
@@ -50,15 +47,15 @@ type CoverageProvider struct {
 	DistanceMeters int `json:"distance_meters"`
 }
 
-// Coverage runs the Beckn discover for a packet's items around its node.
+// Coverage runs the Beckn discover for a packet's items across the network.
 func (s *Service) Coverage(ctx context.Context, req CoverageRequest) (*CoverageResponse, error) {
-	p := &Packet{Lat: req.Lat, Lon: req.Lon, RadiusMeters: req.RadiusMeters}
+	p := &Packet{}
 	for i, it := range req.Items {
 		p.Items = append(p.Items, PacketItem{
 			ID: strconv.Itoa(i), MatchType: it.MatchType, MatchValue: it.MatchValue, DisplayName: it.DisplayName,
 		})
 	}
-	m, err := s.match(ctx, p, nil)
+	m, err := s.match(ctx, p, nil, nil)
 	if err != nil {
 		s.log().Warn().Error(err).Log("coverage discover failed")
 		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't search nearby merchants: "+err.Error())
@@ -85,7 +82,7 @@ func (s *Service) Coverage(ctx context.Context, req CoverageRequest) (*CoverageR
 //
 //	@Summary		Merchant coverage for a packet (for qr-service)
 //	@ID				qrCoverage
-//	@Description	Runs the Beckn discover (through onix-bap unless QR_DISCOVER_METHOD=GET) around a packet's node and reports the merchants that stock every item. Called by qr-service before it activates a packet; authenticated with X-Service-Key = QR_COVERAGE_KEY.
+//	@Description	Runs the Beckn discover (through onix-bap unless QR_DISCOVER_METHOD=GET) for a packet's items (no area: packets have no location) and reports the merchants that stock every item. Called by qr-service before it activates a packet; authenticated with X-Service-Key = QR_COVERAGE_KEY.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json

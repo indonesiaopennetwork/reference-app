@@ -167,7 +167,16 @@ type PacketOrder struct {
 	Total             *float64 `json:"total"`
 	Currency          string   `json:"currency"`
 	FulfillmentMode   string   `json:"fulfillment_mode,omitempty"`
-	LastError         string   `json:"last_error,omitempty"`
+	// Where the buyer scanned, which is the delivery point: its area name
+	// (may be empty) and coordinates. A packet works anywhere, so this is
+	// how the console tells its orders apart.
+	ScanArea string  `json:"scan_area"`
+	ScanLat  float64 `json:"scan_lat"`
+	ScanLon  float64 `json:"scan_lon"`
+	// How far the merchant was from the buyer; nil when it states no location.
+	DistanceMeters *int   `json:"distance_meters"`
+	UnitLabel      string `json:"unit_label,omitempty"`
+	LastError      string `json:"last_error,omitempty"`
 	// Set for a simulator demo checkout (no Beckn calls).
 	DemoScenario string    `json:"demo_scenario,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
@@ -178,8 +187,11 @@ func (s *Service) PacketOrders(ctx context.Context, packetID string) ([]PacketOr
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.transaction_id, o.packet_version, o.provider_name, o.state, COALESCE(t.status::text, ''),
 		       o.quoted_total::float8, o.currency, COALESCE(o.fulfillment_mode, ''),
+		       COALESCE(c.node->>'location_label', ''), COALESCE((c.node->>'lat')::float8, 0),
+		       COALESCE((c.node->>'lon')::float8, 0), c.distance_meters, COALESCE(o.unit_label, ''),
 		       COALESCE(o.last_error, ''), COALESCE(o.demo_scenario, ''), o.created_at
 		  FROM qr_orders o
+		  JOIN qr_candidates c ON c.id = o.candidate_id
 		  LEFT JOIN transactions t ON t.transaction_id = o.transaction_id
 		 WHERE o.packet_id = $1
 		 ORDER BY o.created_at DESC
@@ -194,6 +206,7 @@ func (s *Service) PacketOrders(ctx context.Context, packetID string) ([]PacketOr
 		var txn uuid.UUID
 		if err := rows.Scan(&txn, &po.PacketVersion, &po.ProviderName, &po.State, &po.TransactionStatus,
 			&po.Total, &po.Currency, &po.FulfillmentMode,
+			&po.ScanArea, &po.ScanLat, &po.ScanLon, &po.DistanceMeters, &po.UnitLabel,
 			&po.LastError, &po.DemoScenario, &po.CreatedAt); err != nil {
 			return nil, err
 		}

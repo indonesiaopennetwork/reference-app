@@ -128,15 +128,24 @@ type merchant struct {
 	lines []*candidateLine
 }
 
+// point is a WGS84 position: the buyer's phone at scan time.
+type point struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
+}
+
 // matcher collects, per merchant, the cheapest priced offer for each packet item.
 type matcher struct {
-	packet         *Packet
+	packet *Packet
+	// at is where the buyer scanned; merchants farther than the packet's
+	// radius from it are skipped. nil (the coverage check) = anywhere.
+	at             *point
 	allowUnlocated bool
 	merchants      map[string]*merchant
 }
 
-func newMatcher(p *Packet, allowUnlocated bool) *matcher {
-	return &matcher{packet: p, allowUnlocated: allowUnlocated, merchants: map[string]*merchant{}}
+func newMatcher(p *Packet, at *point, allowUnlocated bool) *matcher {
+	return &matcher{packet: p, at: at, allowUnlocated: allowUnlocated, merchants: map[string]*merchant{}}
 }
 
 // add matches packet item idx against one discover response.
@@ -233,19 +242,29 @@ func (m *matcher) offerFor(idx int, item PacketItem, cat catalog, res resource) 
 	}
 }
 
-// merchant returns (creating) the merchant for prov, or nil when it is out
-// of the packet's radius (or has no location and those aren't allowed).
+// merchant returns (creating) the merchant for prov, or nil when it is
+// farther than the packet's radius from the buyer (or has no location and
+// those aren't allowed). With no buyer position every merchant counts.
 func (m *matcher) merchant(cat catalog, prov *provider) *merchant {
 	key := cat.BppID + "|" + prov.ID
 	if mc, ok := m.merchants[key]; ok {
 		return mc
 	}
-	dist, addr, located := nearest(prov.AvailableAt, m.packet.Lat, m.packet.Lon)
-	if located && dist > float64(m.packet.RadiusMeters) {
-		return nil
-	}
-	if !located && !m.allowUnlocated {
-		return nil
+	var (
+		dist    float64
+		addr    string
+		located bool
+	)
+	if m.at != nil {
+		dist, addr, located = nearest(prov.AvailableAt, m.at.Lat, m.at.Lon)
+		if located && dist > float64(m.packet.RadiusMeters) {
+			return nil
+		}
+		if !located && !m.allowUnlocated {
+			return nil
+		}
+	} else if len(prov.AvailableAt) > 0 {
+		addr = formatAddress(prov.AvailableAt[0].Address)
 	}
 	mc := &merchant{
 		key: key, bppID: cat.BppID, bppURI: cat.BppURI,
@@ -263,35 +282,45 @@ func (m *matcher) merchant(cat catalog, prov *provider) *merchant {
 	return mc
 }
 
-// rankedCandidate is a merchant that stocks every packet item.
+// rankedCandidate is a merchant that stocks at least one packet item.
 type rankedCandidate struct {
 	m           *merchant
 	lines       []candidateLine
 	covered     int
 	subtotal    float64
 	deliveryFee *float64
-}
-
-// summary is the outcome of matching.
-type summary struct {
-	eligible []rankedCandidate
-	// The items no single merchant can supply along with the rest.
+	// The packet items (display names) this merchant doesn't sell.
 	missing []string
 }
 
-// summarize keeps the merchants stocking every packet item and ranks them:
-// located before unlocated, nearest first, then cheapest.
+func (rc rankedCandidate) complete() bool { return len(rc.missing) == 0 }
+
+// summary is the outcome of matching.
+type summary struct {
+	// Merchants stocking every packet item (the coverage check's bar).
+	eligible []rankedCandidate
+	// Merchants stocking at least one item, offered to the buyer: those
+	// with more of the items first, then nearest, then cheapest.
+	candidates []rankedCandidate
+	// The items no single merchant can supply along with the rest.
+	missing []string
+	// The items no merchant sells at all.
+	notStocked []string
+}
+
+// summarize groups the merchants by how much of the packet they stock and
+// ranks them: more items first, located before unlocated, nearest first,
+// then cheapest.
 func (m *matcher) summarize() summary {
 	var out summary
 	stockedAnywhere := make([]bool, len(m.packet.Items))
 	for _, mc := range m.merchants {
 		rc := rankedCandidate{m: mc}
-		complete := true
 		byResource := map[string]int{}
-		for i := range m.packet.Items {
+		for i, it := range m.packet.Items {
 			line := mc.lines[i]
 			if line == nil {
-				complete = false
+				rc.missing = append(rc.missing, it.DisplayName)
 				continue
 			}
 			stockedAnywhere[i] = true
@@ -313,16 +342,20 @@ func (m *matcher) summarize() summary {
 			byResource[line.Select.ResourceID] = len(rc.lines)
 			rc.lines = append(rc.lines, *line)
 		}
-		if !complete {
+		if rc.covered == 0 {
 			continue
 		}
 		// The minimum basket is checked at quote, on what the buyer chose.
 		rc.subtotal = round2(rc.subtotal)
-		out.eligible = append(out.eligible, rc)
+		out.candidates = append(out.candidates, rc)
+		if rc.complete() {
+			out.eligible = append(out.eligible, rc)
+		}
 	}
 	for i, it := range m.packet.Items {
 		if !stockedAnywhere[i] {
 			out.missing = append(out.missing, it.DisplayName)
+			out.notStocked = append(out.notStocked, it.DisplayName)
 		}
 	}
 	if len(out.eligible) == 0 && len(out.missing) == 0 {
@@ -331,8 +364,19 @@ func (m *matcher) summarize() summary {
 			out.missing = append(out.missing, it.DisplayName)
 		}
 	}
-	sort.SliceStable(out.eligible, func(a, b int) bool {
-		ca, cb := out.eligible[a], out.eligible[b]
+	rankCandidates(out.eligible)
+	rankCandidates(out.candidates)
+	return out
+}
+
+// rankCandidates orders merchants: more packet items first, located before
+// unlocated, nearest first, then cheapest (one of each).
+func rankCandidates(cs []rankedCandidate) {
+	sort.SliceStable(cs, func(a, b int) bool {
+		ca, cb := cs[a], cs[b]
+		if ca.covered != cb.covered {
+			return ca.covered > cb.covered
+		}
 		da, db := ca.m.distance, cb.m.distance
 		if (da == nil) != (db == nil) {
 			return da != nil
@@ -345,7 +389,6 @@ func (m *matcher) summarize() summary {
 		}
 		return ca.m.key < cb.m.key
 	})
-	return out
 }
 
 // textAltSep separates a TEXT_QUERY's alternative names ("indomie goreng|mie goreng").

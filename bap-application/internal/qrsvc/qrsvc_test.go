@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ion/winroom/bap/internal/clientsvc"
 )
 
@@ -48,10 +50,12 @@ func decode(t *testing.T, catalogs ...map[string]any) discoverResponse {
 	return r
 }
 
-// Node at Kos Melati, Depok.
+// testScan is where the buyer scans in these tests: Kos Melati, Depok.
+var testScan = &point{Lat: -6.3625, Lon: 106.8295}
+
 func testPacket() *Packet {
 	return &Packet{
-		ID: "k8x2m9pq7r4w", Lat: -6.3625, Lon: 106.8295, RadiusMeters: 3000, Version: 1,
+		ID: "k8x2m9pq7r4w", RadiusMeters: 3000, Version: 1,
 		Items: []PacketItem{
 			{ID: "i1", MatchType: "GTIN", MatchValue: "8998866200301", DisplayName: "Indomie Goreng"},
 			{ID: "i2", MatchType: "TEXT_QUERY", MatchValue: "aqua 600ml", DisplayName: "Aqua 600ml"},
@@ -94,7 +98,7 @@ func TestMatchRanksNearestCompleteMerchant(t *testing.T) {
 			[]map[string]any{off("o-chitato", "r-chitato", 11000, 0)}),
 	)
 
-	m := newMatcher(p, true)
+	m := newMatcher(p, testScan, true)
 	m.add(0, codes)
 	m.add(1, aqua)
 	m.add(2, chitato)
@@ -120,6 +124,30 @@ func TestMatchRanksNearestCompleteMerchant(t *testing.T) {
 	if l := first.lines[0].Select; l.BppID != "bpp1" || l.ProviderID != "warung" || l.Quantity != 1 || l.OfferID != "o-indomie" {
 		t.Errorf("select item not filled from the catalog: %+v", l)
 	}
+
+	// The same packet scanned next to Toko Jauh: only it is near enough there.
+	elsewhere := newMatcher(&Packet{RadiusMeters: 3000, Items: p.Items[:1]}, &point{Lat: tooFar[1], Lon: tooFar[0]}, true)
+	elsewhere.add(0, codes)
+	if s := elsewhere.summarize(); len(s.eligible) != 1 || s.eligible[0].m.providerID != "jauh" {
+		t.Fatalf("scanning elsewhere should find the merchants there, got %+v", s.eligible)
+	}
+
+	// The coverage check has no buyer position: every merchant counts, with no distance.
+	anywhere := newMatcher(&Packet{RadiusMeters: 3000, Items: p.Items[:1]}, nil, false)
+	anywhere.add(0, codes)
+	if s := anywhere.summarize(); len(s.eligible) != 3 || s.eligible[0].m.distance != nil {
+		t.Fatalf("coverage should count all 3 merchants without distance, got %+v", s.eligible)
+	}
+}
+
+func TestDeliveryStreetIsTheScanLocation(t *testing.T) {
+	nd := node{LocationLabel: "Jl. Margonda Raya, Beji, Depok", Lat: -6.3625, Lon: 106.8295}
+	if got := deliveryStreet("Kos Melati kamar 12", nd); got != "Kos Melati kamar 12, Jl. Margonda Raya, Beji, Depok, GPS -6.36250,106.82950" {
+		t.Fatalf("got %q", got)
+	}
+	if got := deliveryStreet("Rumah hijau", node{Lat: 1, Lon: 2}); got != "Rumah hijau, GPS 1.00000,2.00000" {
+		t.Fatalf("no area label: got %q", got)
+	}
 }
 
 func TestMissingItemAndUnlocated(t *testing.T) {
@@ -129,14 +157,14 @@ func TestMissingItemAndUnlocated(t *testing.T) {
 		[]map[string]any{res("r-aqua", "Aqua 600ml", nil), res("r-indomie", "Indomie", map[string]any{"gtin": "8998866200301"})},
 		[]map[string]any{off("o-aqua", "r-aqua", 4000, 0), off("o-indomie", "r-indomie", 3500, 0)}))
 
-	strict := newMatcher(p, false)
+	strict := newMatcher(p, testScan, false)
 	strict.add(0, aqua)
 	strict.add(1, aqua)
 	if sum := strict.summarize(); len(sum.eligible) != 0 {
 		t.Fatalf("unlocated merchant must be excluded when not allowed")
 	}
 
-	loose := newMatcher(p, true)
+	loose := newMatcher(p, testScan, true)
 	loose.add(0, aqua)
 	loose.add(1, aqua)
 	sum := loose.summarize()
@@ -144,11 +172,51 @@ func TestMissingItemAndUnlocated(t *testing.T) {
 		t.Fatalf("want 1 eligible unlocated merchant, got %+v", sum.eligible)
 	}
 
-	onlyAqua := newMatcher(p, true)
+	onlyAqua := newMatcher(p, testScan, true)
 	onlyAqua.add(1, aqua)
 	sum = onlyAqua.summarize()
 	if len(sum.eligible) != 0 || len(sum.missing) != 1 || sum.missing[0] != "Indomie Goreng" {
 		t.Fatalf("want Indomie Goreng missing, got %+v", sum.missing)
+	}
+}
+
+func TestPartialMerchantsAreCandidates(t *testing.T) {
+	p := testPacket()
+	near := []float64{106.8300, -6.3630} // ~80 m
+	far := []float64{106.8400, -6.3700}  // ~1.4 km
+	// warung (near) sells Aqua only; toko (far) sells Aqua and Chitato; no one sells Indomie.
+	aqua := decode(t,
+		catalogJSON("bpp1", "warung", "Warung Bu Sri", near,
+			[]map[string]any{res("r-aqua", "Aqua 600ml", nil)}, []map[string]any{off("o-aqua", "r-aqua", 4000, 0)}),
+		catalogJSON("bpp1", "toko", "Toko Pak Budi", far,
+			[]map[string]any{res("r-aqua2", "Aqua 600ml", nil)}, []map[string]any{off("o-aqua2", "r-aqua2", 3800, 0)}))
+	chitato := decode(t, catalogJSON("bpp1", "toko", "Toko Pak Budi", far,
+		[]map[string]any{res("r-chitato", "Chitato Sapi", nil)}, []map[string]any{off("o-chitato", "r-chitato", 11000, 0)}))
+
+	m := newMatcher(p, testScan, true)
+	m.add(1, aqua)
+	m.add(2, chitato)
+	sum := m.summarize()
+
+	if len(sum.eligible) != 0 {
+		t.Fatalf("no merchant has every item, got %d eligible", len(sum.eligible))
+	}
+	if len(sum.candidates) != 2 {
+		t.Fatalf("want both partial merchants as candidates, got %d", len(sum.candidates))
+	}
+	// More items beats nearer.
+	first, second := sum.candidates[0], sum.candidates[1]
+	if first.m.providerID != "toko" || first.covered != 2 || second.m.providerID != "warung" || second.covered != 1 {
+		t.Fatalf("want toko (2 items) before warung (1 item), got %s/%d, %s/%d", first.m.providerID, first.covered, second.m.providerID, second.covered)
+	}
+	if len(second.missing) != 2 || second.missing[0] != "Indomie Goreng" || second.missing[1] != "Chitato" {
+		t.Errorf("warung missing = %v", second.missing)
+	}
+	if len(sum.notStocked) != 1 || sum.notStocked[0] != "Indomie Goreng" {
+		t.Errorf("notStocked = %v", sum.notStocked)
+	}
+	if cv := candidateView(uuid.New(), first, len(p.Items)); cv.ItemsCovered != 2 || len(cv.Lines) != 2 || len(cv.MissingItems) != 1 {
+		t.Errorf("candidate view = %+v", cv)
 	}
 }
 

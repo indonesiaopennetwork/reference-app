@@ -118,12 +118,13 @@ func (h *Handler) HandlePacket(c *gin.Context) {
 //
 //	@Summary		Resolve a scanned QR packet
 //	@ID				qrResolve
-//	@Description	Reads the packet, runs discover around its node and ranks the merchants that stock every item. One merchant: FAST_CHECKOUT (the buyer goes straight to choosing items). Several: SELECT_MERCHANT. None: NO_MERCHANT with the reason. Returns the guest token later calls need.
+//	@Description	Reads the packet, runs discover within its radius_meters of the buyer's location (lat/lon, required: packets have no location of their own) and ranks the merchants that sell at least one item (most items first, then nearest, then cheapest; missing_items lists what each lacks). One merchant: FAST_CHECKOUT (the buyer goes straight to choosing items). Several: SELECT_MERCHANT. None: NO_MERCHANT with the reason. Returns the guest token later calls need.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		ResolveRequest	true	"Request body"
 //	@Success		200		{object}	ResolveResponse
+//	@Failure		400		{object}	ErrorResponse	"INVALID_REQUEST (e.g. no lat/lon)"
 //	@Failure		404		{object}	ErrorResponse	"PACKET_NOT_FOUND"
 //	@Failure		409		{object}	ErrorResponse	"PACKET_NOT_ACTIVE"
 //	@Failure		502		{object}	ErrorResponse	"DISCOVERY_FAILED / QR_SERVICE_UNAVAILABLE"
@@ -176,14 +177,14 @@ func (h *Handler) HandleQuote(c *gin.Context) {
 //
 //	@Summary		Check out a QR order (Beckn init)
 //	@ID				qrCheckout
-//	@Description	Sends init with the buyer's name and phone and the packet's node (plus room/unit) as the delivery address, or self pickup, and waits for on_init. A changed total answers 409 QUOTE_CHANGED with the new pricing; the order then waits to be placed at that total.
+//	@Description	Sends init with the buyer's name and phone and, for delivery, the location they scanned from (fixed at resolve) plus their house / room / landmark (unit_label, required) as the delivery address, or self pickup, and waits for on_init. A changed total answers 409 QUOTE_CHANGED with the new pricing; the order then waits to be placed at that total.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
 //	@Param			X-QR-Guest-Token	header		string			true	"Guest token from resolve"
 //	@Param			request				body		CheckoutRequest	true	"Request body"
 //	@Success		200					{object}	CheckoutResponse
-//	@Failure		400					{object}	ErrorResponse	"INVALID_PHONE / NODE_DELIVERY_NOT_ALLOWED"
+//	@Failure		400					{object}	ErrorResponse	"INVALID_PHONE / UNIT_REQUIRED / NODE_DELIVERY_NOT_ALLOWED"
 //	@Failure		409					{object}	ErrorResponse	"QUOTE_CHANGED (data: CheckoutResponse) / INVALID_STATE"
 //	@Router			/api/v1/qr/checkout [post]
 func (h *Handler) HandleCheckout(c *gin.Context) {

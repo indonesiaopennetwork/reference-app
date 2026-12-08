@@ -1,20 +1,25 @@
 // Package qrsvc is the buyer side of ION QR packets.
 //
 // An admin defines a packet in ion-qr-code's qr-service (a curated basket of
-// items tied to a physical node: a kos, an apartment lobby, a warung) and
-// prints its QR. A buyer who scans it is redirected by qr-service to
-// bap-frontend with ?packet_id=&scan_id=, and this package takes over:
+// items, with no location) and prints its QR. The same QR can be scanned
+// anywhere. A buyer who scans it is redirected by qr-service to bap-frontend
+// with ?packet_id=&scan_id=, the page reads the phone's location, and this
+// package takes over:
 //
-//  1. resolve  - read the packet from qr-service, run discover around the
-//     node, and find the merchants that stock every item. One
-//     merchant: go straight to a quote (FAST_CHECKOUT). Several: let the
-//     buyer pick (SELECT_MERCHANT). None: say why (NO_MERCHANT).
+//  1. resolve  - read the packet from qr-service, run discover within the
+//     packet's radius of the buyer's location, and find the merchants that
+//     sell at least one item (more items first, then nearest). One
+//     merchant: go straight to a quote (FAST_CHECKOUT). Several: let the buyer pick (SELECT_MERCHANT). None:
+//     say why (NO_MERCHANT). The scan location is stored with each
+//     candidate: it is the delivery point for the rest of the checkout.
 //  2. quote    - a normal Beckn select of the items the buyer chose; the
 //     seller's on_select is the binding quote. An item the seller can no
 //     longer supply ends the quote.
-//  3. checkout - Beckn init with the buyer's name, phone and the node (plus
-//     room/unit) as the delivery address. A changed on_init total is
-//     reported as QUOTE_CHANGED for the buyer to accept.
+//  3. checkout - Beckn init with the buyer's name, phone and, for delivery,
+//     the scan location plus the buyer's house / room / landmark details.
+//     The delivery point can't be changed here, so an order is always
+//     delivered where its merchants were searched. A changed on_init total
+//     is reported as QUOTE_CHANGED for the buyer to accept.
 //  4. place    - the buyer places the order at the on_init total and this
 //     package sends Beckn confirm. Collecting payment is not part of this
 //     flow yet; a payment step belongs here, before confirm.
@@ -52,7 +57,8 @@ const (
 	StateFailed          = "FAILED"
 )
 
-// Fulfilment modes the buyer can choose.
+// Fulfilment modes the buyer can choose. DELIVERY_TO_QR_NODE delivers to
+// where the buyer scanned (the name predates location-free packets).
 const (
 	FulfillDeliveryToNode = "DELIVERY_TO_QR_NODE"
 	FulfillSelfPickup     = "SELF_PICKUP"
@@ -67,18 +73,17 @@ const GuestTokenHeader = "X-QR-Guest-Token"
 
 // Packet is qr-service's PacketResponse.
 type Packet struct {
-	ID                  string       `json:"id"`
-	Title               string       `json:"title"`
-	FormatType          string       `json:"format_type"`
-	AllowNodeAsDelivery bool         `json:"allow_node_as_delivery"`
-	LocationLabel       string       `json:"location_label"`
-	Lat                 float64      `json:"lat"`
-	Lon                 float64      `json:"lon"`
-	RadiusMeters        int          `json:"radius_meters"`
-	MinBasketValue      float64      `json:"min_basket_value"`
-	Status              string       `json:"status"`
-	Version             int          `json:"version"`
-	Items               []PacketItem `json:"items"`
+	ID         string `json:"id"`
+	Title      string `json:"title"`
+	FormatType string `json:"format_type"`
+	// Whether delivery to the buyer's location is offered.
+	AllowNodeAsDelivery bool `json:"allow_node_as_delivery"`
+	// How far from the buyer a merchant may be.
+	RadiusMeters   int          `json:"radius_meters"`
+	MinBasketValue float64      `json:"min_basket_value"`
+	Status         string       `json:"status"`
+	Version        int          `json:"version"`
+	Items          []PacketItem `json:"items"`
 }
 
 // PacketItem is one item of a packet's basket.
@@ -96,9 +101,6 @@ type PacketView struct {
 	Title               string       `json:"title"`
 	FormatType          string       `json:"format_type"`
 	AllowNodeAsDelivery bool         `json:"allow_node_as_delivery"`
-	LocationLabel       string       `json:"location_label"`
-	Lat                 float64      `json:"lat"`
-	Lon                 float64      `json:"lon"`
 	RadiusMeters        int          `json:"radius_meters"`
 	MinBasketValue      float64      `json:"min_basket_value"`
 	Status              string       `json:"status"`
@@ -109,16 +111,19 @@ type PacketView struct {
 func (p *Packet) view() PacketView {
 	return PacketView{
 		ID: p.ID, Title: p.Title, FormatType: p.FormatType,
-		AllowNodeAsDelivery: p.AllowNodeAsDelivery, LocationLabel: p.LocationLabel,
-		Lat: p.Lat, Lon: p.Lon, RadiusMeters: p.RadiusMeters, MinBasketValue: p.MinBasketValue,
+		AllowNodeAsDelivery: p.AllowNodeAsDelivery, RadiusMeters: p.RadiusMeters, MinBasketValue: p.MinBasketValue,
 		Status: p.Status, Version: p.Version, Items: p.Items,
 	}
 }
 
-// node is the part of a packet checkout needs, copied onto each candidate.
+// node is what checkout needs from the packet and the scan, copied onto each
+// candidate: the delivery point is where the buyer scanned, fixed at resolve.
 type node struct {
-	Title               string  `json:"title"`
-	LocationLabel       string  `json:"location_label"`
+	Title string `json:"title"`
+	// The area around the scan location (from the buyer's phone, e.g.
+	// "Jl. Margonda Raya, Beji, Depok"); may be empty.
+	LocationLabel string `json:"location_label"`
+	// The scan location: where merchants were searched and where delivery goes.
 	Lat                 float64 `json:"lat"`
 	Lon                 float64 `json:"lon"`
 	AllowNodeAsDelivery bool    `json:"allow_node_as_delivery"`
@@ -139,6 +144,13 @@ type ResolveRequest struct {
 	// client-generated key: the scan is recorded in qr-service as
 	// DIRECT_RESOLVE, idempotently on this key.
 	ClientScanKey string `json:"client_scan_key,omitempty"`
+	// Where the buyer is: the phone's location at scan time. Merchants are
+	// searched within the packet's radius of it, and delivery goes there.
+	Lat *float64 `json:"lat" binding:"required,min=-90,max=90" example:"-6.3625"`
+	Lon *float64 `json:"lon" binding:"required,min=-180,max=180" example:"106.8295"`
+	// The area name at that location (the page's reverse geocode), shown
+	// to the buyer and sent to the seller with the delivery address.
+	AreaLabel string `json:"area_label,omitempty" binding:"max=200" example:"Jl. Margonda Raya, Beji, Depok"`
 	// Scan simulator only (needs QR_DEMO_ENABLED=true): this BAP plays the
 	// merchants instead of the Beckn network. SINGLE = one merchant (fast
 	// checkout), MULTI = three to pick from, QUOTE_CHANGED = the total
@@ -159,13 +171,14 @@ type ResolveResponse struct {
 	// NO_MERCHANT only.
 	Reason  string `json:"reason,omitempty" enums:"NO_ELIGIBLE_MERCHANT,DISCOVERY_NOT_CONFIGURED"`
 	Message string `json:"message,omitempty"`
-	// NO_MERCHANT: the items no single nearby merchant can supply.
+	// The items no merchant near the buyer sells at all (with NO_MERCHANT,
+	// every item). Shops that sell only some items are still candidates.
 	MissingItems []string `json:"missing_items,omitempty"`
 	// Set when this is a demo checkout (no Beckn calls).
 	DemoScenario string `json:"demo_scenario,omitempty"`
 }
 
-// CandidateView is one merchant that can serve the packet.
+// CandidateView is one merchant that sells at least one of the packet's items.
 type CandidateView struct {
 	CandidateID  string `json:"candidate_id" format:"uuid"`
 	ProviderID   string `json:"provider_id"`
@@ -176,7 +189,10 @@ type CandidateView struct {
 	Address        string `json:"address,omitempty"`
 	ItemsCovered   int    `json:"items_covered"`
 	ItemsTotal     int    `json:"items_total"`
-	// One of each item.
+	// The packet items (display names) this merchant doesn't sell; empty
+	// when it has them all.
+	MissingItems []string `json:"missing_items"`
+	// One of each item it sells.
 	EstimatedSubtotal float64 `json:"estimated_subtotal"`
 	// The seller's per-order delivery fee from its offers; null when none stated.
 	DeliveryFee *float64   `json:"delivery_fee"`
@@ -242,7 +258,9 @@ type BreakupLine struct {
 type CheckoutRequest struct {
 	TransactionID   string `json:"transaction_id" binding:"required" format:"uuid"`
 	FulfillmentMode string `json:"fulfillment_mode" binding:"required" enums:"DELIVERY_TO_QR_NODE,SELF_PICKUP"`
-	// Room / unit at the node, e.g. "Kamar 12". Kept apart from the node address.
+	// Delivery only (required): house number, room or a landmark at the scan
+	// location, e.g. "Kos Melati kamar 12". The rest of the address is the
+	// scan location itself and can't be changed.
 	UnitLabel  string `json:"unit_label,omitempty"`
 	BuyerName  string `json:"buyer_name" binding:"required"`
 	BuyerPhone string `json:"buyer_phone" binding:"required" example:"081234567890"`
@@ -295,7 +313,7 @@ type ErrorResponse struct {
 	// Machine-readable: PACKET_NOT_FOUND, PACKET_NOT_ACTIVE, QR_NOT_CONFIGURED,
 	// QR_SERVICE_UNAVAILABLE, INVALID_GUEST_TOKEN, CANDIDATE_EXPIRED,
 	// QUOTE_UNAVAILABLE, QUOTE_TIMEOUT, QUOTE_CHANGED, INVALID_STATE,
-	// INVALID_PHONE, NODE_DELIVERY_NOT_ALLOWED,
+	// INVALID_PHONE, UNIT_REQUIRED, NODE_DELIVERY_NOT_ALLOWED,
 	// DISCOVERY_FAILED, BECKN_FAILED, ...
 	Code string          `json:"code"`
 	Data json.RawMessage `json:"data,omitempty" swaggertype:"object"`

@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
-  MapPin, Minus, Plus, Store, Truck, HandCoins, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy,
+  MapPin, Minus, Plus, Store, Truck, HandCoins, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, LocateFixed, LocateOff,
 } from 'lucide-react';
-import { useI18n } from '../i18n.jsx';
+import { LanguageToggle, useI18n } from '../i18n.jsx';
 import { basePath, captureTokenFromUrl, getToken } from '../auth.js';
 import { qrApi, QrError } from './api.js';
 import { formatDistance, rupiah } from './domain.js';
+import { areaAt, currentPosition, LocationError } from './geo.js';
 import { Alert, Button, Card, Field, Spinner } from './ui.jsx';
 import { cx, inputClass } from './styles.js';
 
 // The page a buyer lands on after scanning a packet QR: qr-service redirects
 // {bap-frontend}/?packet_id=…&scan_id=… here. No login needed. Flow:
-//   resolve (nearest merchant) → [pick merchant] → choose items and how many
+//   the phone's location → resolve (nearest merchant within the packet's
+//   radius of the buyer) → [pick merchant] → choose items and how many
 //   (min basket) → quote (Beckn select)
 //   → details + checkout (Beckn init) → place order (Beckn confirm).
+// A packet has no location of its own: the same QR works anywhere, and
+// delivery goes to where the buyer scanned (the BAP fixes it at resolve).
 // Payment is not collected in this flow yet.
 // Progress is kept in sessionStorage so a reload resumes the same checkout.
 
@@ -25,6 +29,49 @@ function readJSON(storage, key) {
 }
 function writeJSON(storage, key, value) {
   try { value == null ? storage.removeItem(key) : storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ }
+}
+
+// The map (Leaflet) loads only when the buyer has to place the pin.
+const LocationPicker = lazy(() => import('./LocationPicker.jsx'));
+
+// AREA_LOOKUP_MS bounds the area-name lookup before resolve; resolve goes on
+// without a name when it is slow.
+const AREA_LOOKUP_MS = 3000;
+
+// A browser fix less precise than this (laptops and indoor phones often give
+// a Wi-Fi / cell estimate hundreds of meters off) is shown as a pin for the
+// buyer to adjust instead of being used as the delivery point straight away.
+const PRECISE_ENOUGH_M = 150;
+
+// SPOT_KEY keeps the buyer's confirmed spot for this tab, so a reload or
+// "Start over" doesn't ask again (and a hand-placed pin isn't lost).
+const SPOT_KEY = 'qr.spot';
+const validSpot = s => s && Number.isFinite(s.lat) && Number.isFinite(s.lon) && Math.abs(s.lat) <= 90 && Math.abs(s.lon) <= 180;
+
+// Stages where the buyer may move the delivery spot (it restarts the search).
+const SPOT_CHANGEABLE = ['pick', 'choose', 'none', 'review'];
+
+// simulatedSpot: the console's scan simulator places the buyer with
+// ?at=lat,lon. It is honoured only inside the console's own frame (same
+// origin), so a shared link can't choose where an order is delivered.
+function simulatedSpot() {
+  const at = new URLSearchParams(window.location.search).get('at');
+  if (!at) return null;
+  try {
+    if (window.top === window.self || !window.parent.location.pathname.includes('qr-admin')) return null;
+  } catch {
+    return null; // framed by another site
+  }
+  const [lat, lon] = at.split(',').map(Number);
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null;
+}
+
+// newScanKey is a random idempotency key for a direct-link scan.
+// crypto.randomUUID exists only on HTTPS / localhost pages, so plain-http
+// pages (e.g. a phone on the LAN) fall back to getRandomValues.
+function newScanKey() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 }
 
 function packetIdFromUrl() {
@@ -43,7 +90,12 @@ export default function QrBuyer() {
   const [demo] = useState(() => (new URLSearchParams(window.location.search).get("demo") || "").toUpperCase());
 
   const [packet, setPacket] = useState(null);
-  const [stage, setStage] = useState(packetId ? 'resolving' : 'error'); // resolving | pick | choose | quoting | review | place | order | none | error
+  const [stage, setStage] = useState(packetId ? 'locating' : 'error'); // locating | location | resolving | pick | choose | quoting | review | place | order | none | error
+  const [spot, setSpot] = useState(null); // where the buyer is: {lat, lon, area}
+  // Why the buyer is placing the pin: { reason, start (a spot to begin from), back (stage to cancel to) }.
+  const [pickFrom, setPickFrom] = useState(null);
+  // In the console's scan simulator the console places the phone.
+  const [simulated] = useState(() => simulatedSpot() !== null);
   const [candidate, setCandidate] = useState(null); // the merchant the buyer is choosing from
   const [chosen, setChosen] = useState({}); // packet_item_id → quantity
   const [resolved, setResolved] = useState(null);
@@ -58,18 +110,27 @@ export default function QrBuyer() {
     writeJSON(sessionStorage, SESSION_KEY(packetId), next);
   }, [packetId]);
 
-  // Fresh resolve: discover the merchants around the packet's node.
-  const runResolve = useCallback(async () => {
+  // resolveAt discovers the merchants around a spot ({lat, lon, area}); the
+  // spot is also where the order is delivered.
+  const resolveAt = useCallback(async here => {
+    setSpot(here);
+    if (!simulatedSpot()) writeJSON(sessionStorage, SPOT_KEY, here);
+    setPickFrom(null);
+    setError(null);
+    setNotice(null);
+    setQuote(null);
+    setStage('resolving');
     try {
       let scanKey = '';
       if (!scanId) {
-        scanKey = sessionStorage.getItem(`qr.scanKey.${packetId}`) || crypto.randomUUID();
+        scanKey = sessionStorage.getItem(`qr.scanKey.${packetId}`) || newScanKey();
         try { sessionStorage.setItem(`qr.scanKey.${packetId}`, scanKey); } catch { /* storage blocked */ }
       }
       const r = await qrApi.resolve({
         packet_id: packetId,
         ...(scanId ? { scan_id: scanId } : { client_scan_key: scanKey }),
         ...(demo ? { demo_scenario: demo } : {}),
+        lat: here.lat, lon: here.lon, area_label: here.area.slice(0, 200),
       });
       setPacket(r.packet);
       setResolved(r);
@@ -88,13 +149,41 @@ export default function QrBuyer() {
     }
   }, [packetId, scanId, demo, setSession]);
 
+  // askForPin has the buyer place (or adjust) the pin on a map.
+  const askForPin = useCallback(from => { setPickFrom(from); setStage('location'); }, []);
+
+  // Fresh resolve. Where the buyer is comes from, in order: the simulator,
+  // the spot already confirmed in this tab, or the browser's location. With
+  // no browser location (blocked, unavailable, an http:// page) or only a
+  // rough one, the buyer places the pin. That spot is searched around and
+  // delivered to.
+  const runResolve = useCallback(async () => {
+    const sim = simulatedSpot();
+    if (sim) return resolveAt({ ...sim, area: await areaAt(sim.lat, sim.lon, AREA_LOOKUP_MS) });
+    const saved = readJSON(sessionStorage, SPOT_KEY);
+    if (validSpot(saved)) return resolveAt({ ...saved, area: saved.area || '' });
+    let pos;
+    try {
+      pos = await currentPosition();
+    } catch (e) {
+      askForPin({ reason: e instanceof LocationError ? e.reason : 'UNAVAILABLE' });
+      return;
+    }
+    const here = { lat: pos.lat, lon: pos.lon, area: await areaAt(pos.lat, pos.lon, AREA_LOOKUP_MS) };
+    if (pos.accuracy > PRECISE_ENOUGH_M) { askForPin({ reason: 'IMPRECISE', start: here }); return; }
+    return resolveAt(here);
+  }, [resolveAt, askForPin]);
+
   const resolve = useCallback(() => {
-    setStage('resolving');
+    setStage('locating');
     setError(null);
     setNotice(null);
     setQuote(null);
     return runResolve();
   }, [runResolve]);
+
+  // The buyer moves the delivery spot: back to the map, starting from it.
+  const changeSpot = () => askForPin({ reason: 'CHANGE', start: spot, back: stage });
 
   // On load: show the packet, then resume a checkout from this tab or resolve.
   useEffect(() => {
@@ -160,18 +249,28 @@ export default function QrBuyer() {
               DEMO
             </span>
           )}
-          {stage !== 'resolving' && stage !== 'order' && (
-            <button type="button" onClick={restart} className="ml-auto text-xs text-slate-400 hover:text-white flex items-center gap-1">
-              <RefreshCw className="w-3.5 h-3.5" /> {t('Start over')}
-            </button>
-          )}
+          <div className="ml-auto flex items-center gap-3">
+            {!['locating', 'location', 'resolving', 'order'].includes(stage) && (
+              <button type="button" onClick={restart} className="text-xs text-slate-400 hover:text-white flex items-center gap-1">
+                <RefreshCw className="w-3.5 h-3.5" /> {t('Start over')}
+              </button>
+            )}
+            <LanguageToggle />
+          </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-xl space-y-4 px-4 pt-4">
-        <PacketHeader packet={packet} />
+        <PacketHeader packet={packet} spot={stage === 'location' ? null : spot}
+          onChangeSpot={!simulated && SPOT_CHANGEABLE.includes(stage) ? changeSpot : null} />
 
-        {stage === 'resolving' && <Progress title={t('Finding the nearest merchant…')} lines={[t('Searching shops near this spot on the ION network'), t('Checking who stocks every item')]} />}
+        {stage === 'locating' && <Progress title={t('Finding your location…')} lines={[t('Asking your phone where you are'), t('Looking up your area')]} />}
+        {stage === 'location' && pickFrom && (
+          <PickLocation key={`${pickFrom.reason}|${pickFrom.start?.lat}|${pickFrom.start?.lon}`} from={pickFrom}
+            delivers={packet?.allow_node_as_delivery !== false} onPick={resolveAt}
+            onCancel={pickFrom.back ? () => { setPickFrom(null); setStage(pickFrom.back); } : null} />
+        )}
+        {stage === 'resolving' && <Progress title={t('Finding the nearest merchant…')} lines={[t('Searching shops near you on the ION network'), t('Checking which items each shop has')]} />}
         {stage === 'quoting' && <Progress title={t('Asking the merchant for a price…')} lines={[t('Sending your basket to the merchant'), t('Waiting for their quote')]} />}
         {stage === 'error' && <ErrorScreen error={error} onRetry={resolve} />}
         {stage === 'none' && <NoMerchant resolved={resolved} onRetry={resolve} />}
@@ -205,16 +304,24 @@ export default function QrBuyer() {
 
 /* ─────────────────────────── packet header ───────────────────────────────── */
 
-function PacketHeader({ packet }) {
+// PacketHeader: the packet, and where the buyer is (with "Change" while the
+// spot can still be moved).
+function PacketHeader({ packet, spot, onChangeSpot }) {
   const { t } = useI18n();
   if (!packet) return <div className="glass h-24 animate-pulse rounded-2xl" />;
   return (
     <section className="glass rounded-2xl p-4">
       <p className="text-[11px] font-bold tracking-[0.2em] text-brand uppercase">{t('Scan · Order · Delivered')}</p>
       <h1 className="mt-1 text-2xl text-white">{packet.title}</h1>
-      <p className="mt-1 flex items-start gap-1.5 text-sm text-slate-400">
-        <MapPin className="mt-0.5 w-4 h-4 shrink-0" /> {packet.location_label}
-      </p>
+      {spot && (
+        <div className="mt-1 flex items-start gap-1.5 text-sm text-slate-400">
+          <MapPin className="mt-0.5 w-4 h-4 shrink-0" />
+          <span className="min-w-0 flex-1">{spot.area || t('Your location')}</span>
+          {onChangeSpot && (
+            <button type="button" onClick={onChangeSpot} className="shrink-0 text-xs font-semibold text-brand hover:underline">{t('Change')}</button>
+          )}
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap gap-1.5">
         {packet.items?.map(it => (
           <span key={it.id} className="rounded-lg border border-white/10 bg-white/[0.06] px-2 py-1 text-xs text-slate-200">{it.display_name}</span>
@@ -251,6 +358,142 @@ function Progress({ title, lines }) {
   );
 }
 
+// PickLocation: the buyer places (or adjusts) the pin: search, tap the map,
+// drag, or the locate button on the map (the browser asks for permission).
+// Shown when the browser shares no location, when it shares only a rough one
+// (the pin starts there), and when the buyer taps "Change". The pin is both
+// where shops are searched and where the order goes; checkout only adds
+// house / room details, so the delivery address can't drift from the
+// searched area.
+function PickLocation({ from, delivers, onPick, onCancel }) {
+  const { t } = useI18n();
+  const { reason, start } = from;
+  const [pin, setPin] = useState(() => (start
+    ? { lat: String(start.lat), lon: String(start.lon), label: start.area || '' }
+    : { lat: '', lon: '', label: '' }));
+  const [busy, setBusy] = useState(null); // gps | confirm
+  const [note, setNote] = useState(null);
+  // Why location couldn't be used, shown as a popup. The automatic attempt
+  // on arrival opens it too when the buyer blocked the prompt or location is
+  // off; an http:// page (no location at all) stays quiet until they tap.
+  const [help, setHelp] = useState(() => (['DENIED', 'UNAVAILABLE', 'TIMEOUT'].includes(reason) ? reason : null));
+  const placed = pin.lat !== '' && pin.lon !== '';
+
+  // A precise fix is used straight away; a rough one moves the pin there to adjust.
+  const useGps = async () => {
+    setBusy('gps');
+    setNote(null);
+    setHelp(null);
+    try {
+      const pos = await currentPosition();
+      const here = { lat: pos.lat, lon: pos.lon, area: await areaAt(pos.lat, pos.lon, AREA_LOOKUP_MS) };
+      if (pos.accuracy <= PRECISE_ENOUGH_M) { onPick(here); return; }
+      setPin({ lat: String(here.lat), lon: String(here.lon), label: here.area });
+      setNote(t('Your phone only knows roughly where you are. Drag the pin to your exact spot.'));
+    } catch (e) {
+      setHelp(e instanceof LocationError ? e.reason : 'UNAVAILABLE');
+    }
+    setBusy(null);
+  };
+
+  const confirm = async () => {
+    setBusy('confirm');
+    const lat = Number(pin.lat), lon = Number(pin.lon);
+    onPick({ lat, lon, area: pin.label || await areaAt(lat, lon, AREA_LOOKUP_MS) });
+  };
+
+  const intro = {
+    IMPRECISE: t('Your phone only knows roughly where you are. Drag the pin to your exact spot, then confirm.'),
+    CHANGE: t('Move the pin to where you are. Shops near it are searched again.'),
+  }[reason] || t('Search your address, tap the map, or use your location.');
+
+  return (
+    <Card>
+      <div className="space-y-3">
+        <div className="flex items-start gap-3">
+          <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><LocateFixed className="w-5 h-5" /></div>
+          <div className="min-w-0 flex-1">
+            <p className="text-base font-semibold text-white">{delivers ? t('Where should we deliver?') : t('Where are you?')}</p>
+            <p className="text-sm text-slate-400">{intro}</p>
+          </div>
+          {onCancel && <button type="button" onClick={onCancel} className="shrink-0 text-xs text-slate-400 hover:text-white">{t('Cancel')}</button>}
+        </div>
+        {note && <p className="text-sm text-amber-300">{note}</p>}
+        <Suspense fallback={<div className="grid h-56 place-items-center rounded-xl border border-white/10 bg-white/[0.03]"><Spinner className="w-5 h-5 text-slate-400" /></div>}>
+          <LocationPicker lat={pin.lat} lon={pin.lon} onChange={patch => setPin(p => ({ ...p, ...patch }))}
+            onLocate={useGps} locateBusy={busy !== null} />
+        </Suspense>
+        {placed && (
+          <p className="flex items-start gap-1.5 text-sm text-slate-200">
+            <MapPin className="mt-0.5 w-4 h-4 shrink-0 text-brand" /> {pin.label || t('Pin placed')}
+          </p>
+        )}
+        <Button size="lg" className="w-full" disabled={!placed || busy === 'gps'} busy={busy === 'confirm'} onClick={confirm}>
+          {t('Confirm location')} <ChevronRight className="w-4 h-4" />
+        </Button>
+      </div>
+      {help && <LocationHelp reason={help} onRetry={useGps} onClose={() => setHelp(null)} />}
+    </Card>
+  );
+}
+
+// LocationHelp: a popup saying why the phone's location couldn't be used and
+// what to do (allow it in the browser, turn on GPS), with "Try again" where
+// that can work. Closing it leaves the buyer on the map to place the pin.
+function LocationHelp({ reason, onRetry, onClose }) {
+  const { t } = useI18n();
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const content = {
+    DENIED: {
+      title: t('Location permission is off'),
+      body: t('You blocked location for this site. To turn it on, tap the icon left of the web address, open Permissions → Location and choose Allow. Then tap Try again.'),
+      retry: true,
+    },
+    UNAVAILABLE: {
+      title: t("Couldn't find your location"),
+      body: t('Make sure Location (GPS) is turned on in your phone settings, then try again.'),
+      retry: true,
+    },
+    TIMEOUT: {
+      title: t('Finding your location took too long'),
+      body: t('Move near a window or outdoors, check that Location (GPS) is on, then try again.'),
+      retry: true,
+    },
+  }[reason] || {
+    title: t('Location not available here'),
+    body: t("This page can't use your phone's location. Search your address or tap the map to drop the pin."),
+    retry: false,
+  };
+
+  return (
+    <div className="fixed inset-0 z-[3000] flex items-end justify-center bg-black/60 p-3 backdrop-blur-sm sm:items-center" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="loc-help-title" onClick={e => e.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-white/10 bg-slate-900 p-5 shadow-2xl">
+        <div className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-amber-400/15 text-amber-300">
+          <LocateOff className="w-6 h-6" />
+        </div>
+        <h2 id="loc-help-title" className="mt-3 text-center text-lg font-semibold text-white">{content.title}</h2>
+        <p className="mt-1.5 text-center text-sm text-slate-300">{content.body}</p>
+        <div className="mt-5 space-y-2">
+          {content.retry && (
+            <Button size="lg" className="w-full" onClick={onRetry}>
+              <LocateFixed className="w-4 h-4" /> {t('Try again')}
+            </Button>
+          )}
+          <Button size="lg" variant={content.retry ? 'secondary' : 'primary'} className="w-full" onClick={onClose}>
+            <MapPin className="w-4 h-4" /> {t('Place the pin myself')}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ErrorScreen({ error, onRetry }) {
   const { t } = useI18n();
   const inactive = error?.code === 'PACKET_NOT_ACTIVE';
@@ -278,7 +521,7 @@ function NoMerchant({ resolved, onRetry }) {
     <Card>
       <div className="flex flex-col items-center gap-3 py-6 text-center">
         <Store className="w-10 h-10 text-amber-300" />
-        <p className="text-lg font-semibold text-white">{t('No merchant can fill this basket right now')}</p>
+        <p className="text-lg font-semibold text-white">{t('No shop nearby sells these items right now')}</p>
         <p className="max-w-sm text-sm text-slate-400">{resolved?.message}</p>
         {resolved?.missing_items?.length > 0 && (
           <p className="text-sm text-slate-300">{t('Not available nearby:')} <b>{resolved.missing_items.join(', ')}</b></p>
@@ -300,33 +543,45 @@ function PickMerchant({ resolved, notice, onPick }) {
     <div className="space-y-3">
       <div>
         <h2 className="text-lg text-white">{t('Choose a merchant')}</h2>
-        <p className="text-sm text-slate-400">{t('{n} shops nearby stock these items. Nearest first.', { n: resolved.candidates.length })}</p>
+        <p className="text-sm text-slate-400">{t('{n} shops nearby. Shops with the most items first, then nearest.', { n: resolved.candidates.length })}</p>
+        {resolved.missing_items?.length > 0 && (
+          <p className="mt-1 text-xs text-amber-300">{t('No shop nearby sells:')} {resolved.missing_items.join(', ')}</p>
+        )}
       </div>
       {notice && <Alert tone="warning">{notice}</Alert>}
       {resolved.candidates.map(c => (
         <button key={c.candidate_id} type="button" onClick={() => onPick(c)}
           className="glass w-full rounded-2xl p-4 text-left transition-colors hover:border-brand/40">
-          <div className="flex items-start gap-3">
+          {/* Name and price share the top row; everything else runs full width
+              below, so a narrow phone doesn't squeeze the name. */}
+          <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-brand/10 text-brand"><Store className="w-5 h-5" /></div>
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-semibold text-white">{c.provider_name}</p>
-                {c.recommended && <span className="flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300"><Star className="w-3 h-3" /> {t('Best match')}</span>}
-              </div>
-              <p className="mt-0.5 text-xs text-slate-400">
+              <p className="line-clamp-2 font-semibold leading-snug text-white">{c.provider_name}</p>
+              <p className="truncate text-xs text-slate-400">
                 {c.distance_meters != null ? t('{d} away', { d: formatDistance(c.distance_meters) }) : t('Distance unknown')}
                 {c.address && ` · ${c.address}`}
               </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {t('{n} items', { n: c.items_total })}
-              </p>
             </div>
-            <div className="text-right">
-              <p className="font-semibold text-white">{rupiah(c.estimated_subtotal)}</p>
-              <p className="text-[11px] text-slate-500">{t('one of each')}{c.delivery_fee != null && ` · + ${rupiah(c.delivery_fee)} ${t('delivery')}`}</p>
-              <ChevronRight className="ml-auto mt-1 w-4 h-4 text-slate-500" />
+            <div className="flex shrink-0 items-center gap-1">
+              <p className="whitespace-nowrap font-semibold text-white">{rupiah(c.estimated_subtotal)}</p>
+              <ChevronRight className="w-4 h-4 text-slate-500" />
             </div>
           </div>
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            {c.recommended && (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-300"><Star className="w-3 h-3" /> {t('Best match')}</span>
+            )}
+            {c.items_covered >= c.items_total ? (
+              <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                <CheckCircle2 className="w-3 h-3" /> {c.items_total === 1 ? t('Has the item') : t('All {n} items', { n: c.items_total })}
+              </span>
+            ) : (
+              <span className="whitespace-nowrap rounded-full bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">{t('{c} of {n} items', { c: c.items_covered, n: c.items_total })}</span>
+            )}
+            <span className="whitespace-nowrap text-[11px] text-slate-500">{t('one of each')}{c.delivery_fee != null && ` · + ${rupiah(c.delivery_fee)} ${t('delivery')}`}</span>
+          </div>
+          {c.missing_items?.length > 0 && <p className="mt-1 text-[11px] text-slate-500">{t('Not here:')} {c.missing_items.join(', ')}</p>}
         </button>
       ))}
     </div>
@@ -379,6 +634,9 @@ function ChooseItems({ candidate, minBasket, chosen, setChosen, notice, onBack, 
             );
           })}
         </ul>
+        {candidate.missing_items?.length > 0 && (
+          <p className="mt-2 border-t border-white/[0.06] pt-2.5 text-xs text-slate-500">{t('Not sold here:')} {candidate.missing_items.join(', ')}</p>
+        )}
       </Card>
 
       {notice && <Alert tone="warning">{notice}</Alert>}
@@ -440,6 +698,7 @@ function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
   const submit = async e => {
     e.preventDefault();
     const errs = {};
+    if (form.mode === 'DELIVERY_TO_QR_NODE' && !form.unit.trim()) errs.unit = t('Add your house number, room or a landmark');
     if (!form.name.trim()) errs.name = t('Enter your name');
     if (!/^(\+62|62|0)8[\d\s-]{7,15}$/.test(form.phone.trim())) errs.phone = t('Enter an Indonesian mobile number, e.g. 0812 3456 7890');
     setErrors(errs);
@@ -457,6 +716,7 @@ function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
     } catch (err) {
       if (err.code === 'QUOTE_CHANGED' && err.data) setChanged(err.data);
       else if (err.code === 'INVALID_PHONE') setErrors({ phone: err.message });
+      else if (err.code === 'UNIT_REQUIRED' || err.code === 'INVALID_UNIT') setErrors({ unit: err.message });
       else setFailure(err);
     } finally {
       setBusy(false);
@@ -519,14 +779,15 @@ function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
       <Card title={t('How do you want it?')}>
         <div className="grid gap-2 sm:grid-cols-2">
           <ModeOption active={form.mode === 'DELIVERY_TO_QR_NODE'} disabled={!nodeOk} onClick={() => set('mode', 'DELIVERY_TO_QR_NODE')}
-            icon={<Truck className="w-4 h-4" />} title={t('Deliver here')} detail={nodeOk ? quote.node.location_label : t('Not offered for this spot')} />
+            icon={<Truck className="w-4 h-4" />} title={t('Deliver to me')} detail={nodeOk ? (quote.node.location_label || t('Your location')) : t('Not offered for this packet')} />
           <ModeOption active={form.mode === 'SELF_PICKUP'} onClick={() => set('mode', 'SELF_PICKUP')}
             icon={<HandCoins className="w-4 h-4" />} title={t('I\'ll pick it up')} detail={t('Collect at {m}', { m: m.provider_name })} />
         </div>
         <div className="mt-4 space-y-3">
           {form.mode === 'DELIVERY_TO_QR_NODE' && (
-            <Field label={t('Room / unit (optional)')} htmlFor="unit" hint={t('So the courier finds you, e.g. Kamar 12')}>
-              <input id="unit" className={inputClass(false)} value={form.unit} maxLength={100} onChange={e => set('unit', e.target.value)} placeholder="Kamar 12" />
+            <Field label={t('House / room / landmark')} htmlFor="unit" error={errors.unit}
+              hint={t('We deliver to the location above. Add details so the courier finds you.')}>
+              <input id="unit" className={inputClass(errors.unit)} value={form.unit} maxLength={100} onChange={e => set('unit', e.target.value)} placeholder="Kos Melati, kamar 12" />
             </Field>
           )}
           <Field label={t('Your name')} htmlFor="name" error={errors.name}>
@@ -659,7 +920,7 @@ function OrderTracking({ transactionId, guestToken, onNew }) {
         <div className="mt-3 flex justify-between border-t border-white/10 pt-2 font-bold text-white"><span>{t('Total')}</span><span>{rupiah(order.total)}</span></div>
         <dl className="mt-4 space-y-1 text-xs text-slate-400">
           <div className="flex items-center gap-2">{order.fulfillment_mode === 'SELF_PICKUP' ? <HandCoins className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5" />}
-            {order.fulfillment_mode === 'SELF_PICKUP' ? t('Self pickup at {m}', { m: order.provider_name }) : `${order.unit_label ? order.unit_label + ', ' : ''}${order.node.location_label}`}</div>
+            {order.fulfillment_mode === 'SELF_PICKUP' ? t('Self pickup at {m}', { m: order.provider_name }) : [order.unit_label, order.node.location_label || t('Your location')].filter(Boolean).join(', ')}</div>
           <div className="flex items-center gap-2"><Receipt className="w-3.5 h-3.5" /> <span className="font-mono">{order.transaction_id}</span></div>
         </dl>
       </Card>

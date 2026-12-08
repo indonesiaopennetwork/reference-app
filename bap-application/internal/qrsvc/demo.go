@@ -38,10 +38,12 @@ type demoMerchant struct {
 	deliveryFee       float64
 }
 
+// Demo merchants are placed at a fixed distance from wherever the buyer
+// scans, so they have no street address.
 var demoMerchants = []demoMerchant{
-	{"demo-warung-bu-sri", "Warung Bu Sri (demo)", "Jl. Margonda Raya Gg. Melati No. 3", 350, 1.00, 3000},
-	{"demo-toko-pak-budi", "Toko Pak Budi (demo)", "Jl. Kukusan Raya No. 21", 820, 0.96, 5000},
-	{"demo-minimarket-sejahtera", "Minimarket Sejahtera (demo)", "Jl. Margonda Raya No. 410", 1450, 1.05, 7000},
+	{"demo-warung-bu-sri", "Warung Bu Sri (demo)", "", 350, 1.00, 3000},
+	{"demo-toko-pak-budi", "Toko Pak Budi (demo)", "", 820, 0.96, 5000},
+	{"demo-minimarket-sejahtera", "Minimarket Sejahtera (demo)", "", 1450, 1.05, 7000},
 }
 
 // Demo fulfilment: seconds after confirmation each stage is shown.
@@ -64,8 +66,9 @@ func demoUnitPrice(it PacketItem) float64 {
 }
 
 // resolveDemo answers a resolve with demo merchants instead of discover.
-func (s *Service) resolveDemo(ctx context.Context, p *Packet, scenario string, scanID *uuid.UUID,
+func (s *Service) resolveDemo(ctx context.Context, p *Packet, req ResolveRequest, scanID *uuid.UUID,
 	resp *ResolveResponse) (*ResolveResponse, error) {
+	scenario := req.DemoScenario
 	if !s.cfg.QRDemoEnabled {
 		return nil, newErr(400, "DEMO_DISABLED", "Demo scenarios are off on this BAP (QR_DEMO_ENABLED)")
 	}
@@ -80,7 +83,7 @@ func (s *Service) resolveDemo(ctx context.Context, p *Packet, scenario string, s
 
 	token, tokenHash := newGuestToken()
 	resp.GuestToken = token
-	nd := packetNode(p)
+	nd := packetNode(p, req)
 	for i, dm := range merchants {
 		rc := demoCandidate(p, dm)
 		id := uuid.New()
