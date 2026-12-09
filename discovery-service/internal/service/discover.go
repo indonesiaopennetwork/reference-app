@@ -10,6 +10,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"time"
 
@@ -70,7 +71,13 @@ type DiscoverService struct {
 	// catalogStore supplies the catalog data served on both the sync and
 	// async /discover paths — see CatalogStore and CONTEXT.md D17.
 	catalogStore CatalogStore
+	// outcomes remembers each async on_discover's delivery outcome for
+	// GET /discover/status/{messageId}.
+	outcomes *OutcomeStore
 }
+
+// outcomeTTL is how long an on_discover's delivery outcome stays queryable.
+const outcomeTTL = 10 * time.Minute
 
 func NewDiscoverService(dispatcher OnDiscoverDispatcher, runner AsyncRunner, deliveryTimeout time.Duration, logger *logharbour.Logger, ownBppID, ownBppURI string, catalogStore CatalogStore) *DiscoverService {
 	return &DiscoverService{
@@ -81,6 +88,7 @@ func NewDiscoverService(dispatcher OnDiscoverDispatcher, runner AsyncRunner, del
 		ownBppID:        ownBppID,
 		ownBppURI:       ownBppURI,
 		catalogStore:    catalogStore,
+		outcomes:        NewOutcomeStore(outcomeTTL),
 	}
 }
 
@@ -138,6 +146,11 @@ func validateIntent(intent beckn.Intent) (errCode, errMsg string) {
 	return "", ""
 }
 
+// maxCatalogDrops bounds how many rejected catalogs ProcessAsync drops
+// (and resends without) for one on_discover. The BAP's adapter reports
+// only the first error it finds, so each bad catalog costs one round-trip.
+const maxCatalogDrops = 3
+
 // ProcessAsync schedules the on_discover result to be built and delivered
 // in the background via s.runner. The caller (internal/handlers) has
 // already sent the Ack before calling this.
@@ -149,21 +162,59 @@ func validateIntent(intent beckn.Intent) (errCode, errMsg string) {
 //   - the runner did run the job, but the HTTP delivery itself failed
 //     (network error, non-2xx, timeout) — logged as an error.
 //
-// Neither is surfaced to the original /discover caller, who already has
-// its Ack; retries/DLQ handling is a later milestone.
+// When the BAP's adapter NACKs the callback over one catalog (ONIX's
+// schema validator rejects the whole on_discover over a single invalid
+// catalog -- see NackError), that catalog is dropped from this one
+// response and the rest resent, up to maxCatalogDrops times, so one bad
+// seller doesn't hide every other seller's results. Nothing is removed
+// from the catalog store: the next search tries the catalog again.
+//
+// The outcome -- delivered or not, and which catalogs were dropped and
+// why -- is kept in s.outcomes for GET /discover/status/{messageId}, the
+// only way the BAP can learn why results are missing (its adapter never
+// forwards a callback it rejected).
 func (s *DiscoverService) ProcessAsync(req beckn.DiscoverRequest) {
 	s.logger.LogActivity("on_discover dispatch scheduled", map[string]any{
 		"transactionId": req.Context.TransactionID,
 		"messageId":     req.Context.MessageID,
 		"bapUri":        req.Context.BapURI,
 	})
+	s.outcomes.begin(req.Context.MessageID, req.Context.TransactionID)
 
 	accepted := s.runner.Run(func(ctx context.Context) {
-		deliverCtx, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
-		defer cancel()
-
 		payload := BuildOnDiscover(req.Context, req.Message.Intent, s.ownBppID, s.ownBppURI, s.catalogStore.Catalogs())
-		if err := s.dispatcher.Deliver(deliverCtx, req.Context.BapURI, payload); err != nil {
+		outcome := DeliveryOutcome{MessageID: req.Context.MessageID, TransactionID: req.Context.TransactionID}
+		defer func() { s.outcomes.finish(outcome) }()
+
+		for {
+			err := s.deliver(ctx, req.Context.BapURI, payload)
+			if err == nil {
+				outcome.Delivered = true
+				break
+			}
+			var nack *NackError
+			if errors.As(err, &nack) && nack.CatalogIndex >= 0 && nack.CatalogIndex < len(payload.Message.Catalogs) && len(outcome.Dropped) < maxCatalogDrops {
+				dropped := droppedCatalog(payload.Message.Catalogs[nack.CatalogIndex], nack)
+				outcome.Dropped = append(outcome.Dropped, dropped)
+				s.logger.Warn().LogActivity("catalog dropped from on_discover after BAP NACK", map[string]any{
+					"transactionId": req.Context.TransactionID,
+					"messageId":     req.Context.MessageID,
+					"catalogId":     dropped.CatalogID,
+					"bppId":         dropped.BppID,
+					"providerName":  dropped.ProviderName,
+					"resourceId":    dropped.ResourceID,
+					"code":          nack.Code,
+					"path":          nack.Path,
+					"message":       nack.Message,
+				})
+				payload.Message.Catalogs = append(append([]beckn.Catalog{}, payload.Message.Catalogs[:nack.CatalogIndex]...), payload.Message.Catalogs[nack.CatalogIndex+1:]...)
+				continue
+			}
+
+			outcome.Error = &DeliveryError{Message: err.Error()}
+			if nack != nil {
+				outcome.Error = &DeliveryError{Code: nack.Code, Message: nack.Message, Path: nack.Path}
+			}
 			s.logger.Err().LogActivity("on_discover delivery failed", map[string]any{
 				"transactionId": req.Context.TransactionID,
 				"messageId":     req.Context.MessageID,
@@ -173,18 +224,58 @@ func (s *DiscoverService) ProcessAsync(req beckn.DiscoverRequest) {
 			return
 		}
 		s.logger.LogActivity("on_discover delivered", map[string]any{
-			"transactionId": req.Context.TransactionID,
-			"messageId":     req.Context.MessageID,
-			"bapUri":        req.Context.BapURI,
+			"transactionId":   req.Context.TransactionID,
+			"messageId":       req.Context.MessageID,
+			"bapUri":          req.Context.BapURI,
+			"catalogs":        len(payload.Message.Catalogs),
+			"droppedCatalogs": len(outcome.Dropped),
 		})
 	})
 	if !accepted {
+		s.outcomes.finish(DeliveryOutcome{
+			MessageID: req.Context.MessageID, TransactionID: req.Context.TransactionID,
+			Error: &DeliveryError{Message: "discovery-service is busy: on_discover was not sent"},
+		})
 		s.logger.Warn().LogActivity("on_discover dispatch dropped: background runner at capacity", map[string]any{
 			"transactionId": req.Context.TransactionID,
 			"messageId":     req.Context.MessageID,
 			"bapUri":        req.Context.BapURI,
 		})
 	}
+}
+
+// deliver sends one on_discover attempt, each with its own deliveryTimeout.
+func (s *DiscoverService) deliver(ctx context.Context, bapURI string, payload beckn.OnDiscoverRequest) error {
+	deliverCtx, cancel := context.WithTimeout(ctx, s.deliveryTimeout)
+	defer cancel()
+	return s.dispatcher.Deliver(deliverCtx, bapURI, payload)
+}
+
+// droppedCatalog describes c, rejected by the BAP with nack.
+func droppedCatalog(c beckn.Catalog, nack *NackError) DroppedCatalog {
+	d := DroppedCatalog{
+		CatalogID:    c.ID,
+		BppID:        c.BppID,
+		BppURI:       c.BppURI,
+		ProviderName: c.Provider.Descriptor.Name,
+		Code:         nack.Code,
+		Path:         nack.Path,
+		Field:        fieldOf(nack.Path),
+		Message:      nack.Message,
+	}
+	if d.ProviderName == "" {
+		d.ProviderName = c.Descriptor.Name
+	}
+	if nack.ResourceIndex >= 0 && nack.ResourceIndex < len(c.Resources) {
+		d.ResourceID = c.Resources[nack.ResourceIndex].ID
+	}
+	return d
+}
+
+// Outcome returns what happened to messageID's on_discover, waiting up to
+// wait for a delivery still in progress -- see OutcomeStore.Get.
+func (s *DiscoverService) Outcome(ctx context.Context, messageID string, wait time.Duration) (DeliveryOutcome, bool) {
+	return s.outcomes.Get(ctx, messageID, wait)
 }
 
 // BuildSync builds and returns the on_discover result directly, for the

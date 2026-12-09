@@ -58,6 +58,15 @@ type DemoCatalogItem struct {
 // catalog carries its bppId/bppUri, providers, resources and offers.
 type DiscoverResponse map[string]any
 
+// DiscoverErrorResponse is a failed POST-mode discover: code
+// DISCOVER_REJECTED (onix-bap rejected the results; warnings name the
+// catalogs it rejected) or DISCOVER_NO_RESPONSE (nothing arrived in time).
+type DiscoverErrorResponse struct {
+	Error    string            `json:"error" example:"search results were rejected by this BAP's adapter: productionTechnique: value is not one of the allowed values"`
+	Code     string            `json:"code" example:"DISCOVER_REJECTED"`
+	Warnings []DiscoverWarning `json:"warnings,omitempty"`
+}
+
 // Billing is the buyer's contact and delivery address in
 // ClientInitRequest.billing (parsed by buildInitMessage as billingInfo),
 // patched into the contract's buyer participant and delivery performance.

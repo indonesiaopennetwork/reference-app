@@ -2533,6 +2533,11 @@ export default function App() {
   const [cartCheckout, setCartCheckout] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [error, setError] = useState(null);
+  // Sellers whose catalogs were left out of the last search because their
+  // data was rejected (bap's discover "warnings", see discover_status.go),
+  // and whether the search failed because no results arrived at all.
+  const [searchWarnings, setSearchWarnings] = useState([]);
+  const [searchNoResponse, setSearchNoResponse] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
   const [sortBy, setSortBy] = useState('default');
   const [billing, setBilling] = useState({
@@ -2620,6 +2625,8 @@ export default function App() {
 
     setIsSearching(true);
     setError(null);
+    setSearchWarnings([]);
+    setSearchNoResponse(false);
     let path = `/discover`;
     const params = new URLSearchParams();
     if (q.trim()) params.append('q', q.trim());
@@ -2627,8 +2634,11 @@ export default function App() {
     if (params.toString()) path += `?${params.toString()}`;
 
     apiFetch(path, { signal: controller.signal })
-      .then(r => {
-        if (!r.ok) throw new Error(`Status ${r.status}`);
+      .then(async r => {
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw Object.assign(new Error(`Status ${r.status}`), { status: r.status, body });
+        }
         return r.json();
       })
       .then(data => {
@@ -2639,14 +2649,23 @@ export default function App() {
         // synchronous from the browser's point of view, so no more polling
         // /discover/results/:message_id here.
         setCatalog(parseCatalogs(data));
+        setSearchWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
         setActiveCategory('All');
         setIsSearching(false);
       })
       .catch(e => {
         if (e.name === 'AbortError') return; // superseded by a newer search
-        setError(e.message);
         setCatalog([]);
         setIsSearching(false);
+        if (e.body?.code === 'DISCOVER_REJECTED') {
+          // Every matching seller's data was rejected: show why, as a
+          // search with no results rather than a network error.
+          setSearchWarnings(Array.isArray(e.body.warnings) ? e.body.warnings : []);
+          if (!e.body.warnings?.length) setError(e.body.error || e.message);
+          return;
+        }
+        if (e.body?.code === 'DISCOVER_NO_RESPONSE') setSearchNoResponse(true);
+        setError(e.message);
       });
   }, []);
 
@@ -3196,11 +3215,28 @@ export default function App() {
           </div>
         )}
 
+        {!isSearching && searchWarnings.length > 0 && (
+          <div role="status" className="mb-6 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+            <p className="font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {t("Some results couldn't be shown")}
+            </p>
+            <ul className="mt-1.5 space-y-1 text-amber-100/80">
+              {searchWarnings.map((w, i) => (
+                <li key={`${w.catalogId}-${i}`}>
+                  {t("{seller}'s catalog has an error", { seller: w.seller || w.bppId || w.catalogId })}
+                  {w.reason && <span className="opacity-80"> ({w.reason})</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {error && !isSearching && (
           <div className="flex flex-col items-center justify-center py-28 gap-4 text-slate-400">
             <Package className="w-14 h-14 opacity-20" />
-            <p className="font-medium">{t('Could not reach the network.')}</p>
-            <p className="text-sm opacity-60">{t('Check your connection and try again.')}</p>
+            <p className="font-medium">{searchNoResponse ? t("Search results didn't arrive.") : t('Could not reach the network.')}</p>
+            <p className="text-sm opacity-60">{searchNoResponse ? t('Please try again in a moment.') : t('Check your connection and try again.')}</p>
             <button onClick={() => discover(searchQuery, providerQuery)}
               className="mt-1 px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all"
               style={{ background: 'linear-gradient(135deg,#00b8e6,#1e2fa0)' }}>

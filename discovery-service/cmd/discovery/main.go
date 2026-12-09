@@ -66,6 +66,9 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("POST /discover", verifyDiscover(discoverHandler))
 	mux.Handle("GET /discover", verifyDiscover(http.HandlerFunc(discoverHandler.ServeSync)))
+	// What happened to an async discover's on_discover (delivered, catalogs
+	// dropped after the BAP's adapter rejected them) -- see ServeStatus.
+	mux.Handle("GET /discover/status/{messageId}", verifyDiscover(http.HandlerFunc(discoverHandler.ServeStatus)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))

@@ -118,11 +118,33 @@ func (s *ClientService) Discover(ctx context.Context, req *ClientDiscoverRequest
 
 	select {
 	case result := <-resultCh:
+		// Catalogs discovery-service had to leave out (onix-bap rejected
+		// them) -- see discover_status.go.
+		outcome, err := s.discoverStatus(ctx, msgID.String())
+		if err != nil {
+			s.lh.WithModule("beckn_client").Warn().Error(err).Log("discover status lookup failed; returning results without warnings")
+		}
+		if outcome != nil {
+			return withDiscoverWarnings(result, outcome.warnings()), nil
+		}
 		return result, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("discover request cancelled while waiting for on_discover: %w", ctx.Err())
 	case <-time.After(discoverCallbackTimeout):
-		return nil, fmt.Errorf("timed out after %s waiting for on_discover callback", discoverCallbackTimeout)
+		// Ask discovery-service why: onix-bap rejected even its last
+		// resend, or it couldn't deliver at all.
+		outcome, err := s.discoverStatus(ctx, msgID.String())
+		if err != nil {
+			s.lh.WithModule("beckn_client").Warn().Error(err).Log("discover status lookup failed after on_discover timeout")
+		}
+		if outcome != nil && outcome.Done && !outcome.Delivered && outcome.Error != nil {
+			reason := outcome.Error.Message
+			if outcome.Error.Path != "" {
+				reason = readableReason(outcome.Error.Path, outcome.Error.Message)
+			}
+			return nil, &ErrDiscoverRejected{Warnings: outcome.warnings(), Reason: reason}
+		}
+		return nil, fmt.Errorf("%w (waited %s for on_discover)", ErrDiscoverNoResponse, discoverCallbackTimeout)
 	}
 }
 

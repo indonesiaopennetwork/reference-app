@@ -11,11 +11,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
 	"github.com/remiges-tushar/discovery-service/internal/beckn"
 	"github.com/remiges-tushar/discovery-service/internal/constants"
+	"github.com/remiges-tushar/discovery-service/internal/service"
 )
 
 // RequestSigner signs an outbound request body, returning a
@@ -98,7 +100,44 @@ func (d *HTTPDispatcher) Deliver(ctx context.Context, bapURI string, payload bec
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if nack := parseNack(resp.StatusCode, respBody); nack != nil {
+			return nack
+		}
 		return fmt.Errorf("on_discover callback to %s returned status %d", url, resp.StatusCode)
 	}
 	return nil
+}
+
+// nackError is the error object of an adapter's NACK.
+type nackError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Details struct {
+		Path string `json:"path"`
+	} `json:"details"`
+}
+
+// parseNack reads an adapter's NACK body -- ONIX puts the error under
+// message.error ({"message":{"error":{...},"status":"NACK"}}), the Beckn
+// Ack schema at the top level ({"error":{...}}) -- returning nil when body
+// carries no error object.
+func parseNack(status int, body []byte) *service.NackError {
+	var b struct {
+		Message struct {
+			Error *nackError `json:"error"`
+		} `json:"message"`
+		Error *nackError `json:"error"`
+	}
+	if json.Unmarshal(body, &b) != nil {
+		return nil
+	}
+	e := b.Message.Error
+	if e == nil {
+		e = b.Error
+	}
+	if e == nil || (e.Code == "" && e.Message == "") {
+		return nil
+	}
+	return service.NewNackError(status, e.Code, e.Message, e.Details.Path)
 }

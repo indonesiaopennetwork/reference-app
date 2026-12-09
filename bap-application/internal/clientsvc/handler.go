@@ -224,9 +224,11 @@ func (h *ClientHandler) HandleStatus(c *gin.Context) {
 //	@Produce		json
 //	@Param			q query string false "Free-text search term. When both q and provider_name are empty, coffee is used."
 //	@Param			provider_name query string false "Provider name; appended to the text search (<q> <provider_name>)."
-//	@Success		200 {object} DiscoverResponse "Discover result as returned by the discovery service, or the on_discover callback body (context + message.catalogs)."
+//	@Success		200 {object} DiscoverResponse "Discover result as returned by the discovery service, or the on_discover callback body (context + message.catalogs). POST mode adds warnings[] (DiscoverWarning) when a seller's catalog was left out because onix-bap rejected its data."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
-//	@Failure		500 {object} ErrorResponse "Discovery call failed, returned a non-200, or (POST mode) the on_discover callback did not arrive within 60s."
+//	@Failure		500 {object} ErrorResponse "Discovery call failed or returned a non-200."
+//	@Failure		502 {object} DiscoverErrorResponse "POST mode: onix-bap rejected the search results and discovery-service could not recover (code DISCOVER_REJECTED, with warnings)."
+//	@Failure		504 {object} DiscoverErrorResponse "POST mode: no on_discover arrived within 60s (code DISCOVER_NO_RESPONSE)."
 //	@Security		BearerAuth
 //	@Router			/api/v1/discover [get]
 func (h *ClientHandler) HandleDiscover(c *gin.Context) {
@@ -256,7 +258,15 @@ func (h *ClientHandler) HandleDiscover(c *gin.Context) {
 	}
 	if err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("discover failed")
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		var rejected *ErrDiscoverRejected
+		switch {
+		case errors.As(err, &rejected):
+			c.JSON(http.StatusBadGateway, DiscoverErrorResponse{Error: rejected.Error(), Code: "DISCOVER_REJECTED", Warnings: rejected.Warnings})
+		case errors.Is(err, ErrDiscoverNoResponse):
+			c.JSON(http.StatusGatewayTimeout, DiscoverErrorResponse{Error: err.Error(), Code: "DISCOVER_NO_RESPONSE"})
+		default:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
 		return
 	}
 
