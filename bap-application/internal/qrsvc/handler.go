@@ -76,6 +76,9 @@ func bind(c *gin.Context, v any) bool {
 
 // SettingsResponse is what the QR pages need to know about this BAP.
 type SettingsResponse struct {
+	// QR packets are set up on this BAP (QR_SERVICE_URL is set): the shop
+	// shows its QR Packets console link only then.
+	Enabled bool `json:"enabled"`
 	// The scan simulator's demo scenarios are available.
 	DemoEnabled bool `json:"demo_enabled"`
 }
@@ -89,7 +92,7 @@ type SettingsResponse struct {
 //	@Success		200	{object}	SettingsResponse
 //	@Router			/api/v1/qr/settings [get]
 func (h *Handler) HandleSettings(c *gin.Context) {
-	c.JSON(http.StatusOK, SettingsResponse{DemoEnabled: h.svc.cfg.QRDemoEnabled})
+	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled})
 }
 
 // HandlePacket returns a packet's public view.

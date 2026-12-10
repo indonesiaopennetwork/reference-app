@@ -2554,6 +2554,17 @@ export default function App() {
   const [tourOpen, setTourOpen] = useState(false);
   const [view, setView] = useState(() => (isQrAdminPath() ? 'qr' : 'shop'));
   const [qrKey, setQrKey] = useState(0); // remounts the console to its packet list
+  // The QR Packets link shows only when this BAP has QR set up
+  // (GET /qr/settings enabled, i.e. QR_SERVICE_URL is set).
+  const [qrEnabled, setQrEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    apiFetch('/qr/settings')
+      .then(r => (r.ok ? r.json() : null))
+      .then(s => { if (live) setQrEnabled(Boolean(s?.enabled)); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   // Back/forward between the two views.
   useEffect(() => {
@@ -3145,6 +3156,7 @@ export default function App() {
 
           {/* QR packet console (src/qr/QrAdmin.jsx): same origin, so the
               login in localStorage carries over. */}
+          {(qrEnabled || view === 'qr') && (
           <a
             href={`${basePath}qr-admin`} title={t('QR Packets')}
             onClick={e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); openView('qr'); }}
@@ -3156,6 +3168,7 @@ export default function App() {
             <QrCode className="w-4 h-4" />
             <span className="hidden xl:block">{t('QR Packets')}</span>
           </a>
+          )}
 
           <button
             onClick={() => setTourOpen(true)} data-tour="tour-button" title={t('Take the tour')}
