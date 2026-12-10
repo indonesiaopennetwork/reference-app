@@ -6,7 +6,7 @@ func validConfig(mode string) *Config {
 	return &Config{
 		DBName: "bap", DBUser: "u", BapID: "bap", BapURI: "http://bap", NetworkID: "n",
 		BppID: "bpp", BppURI: "http://bpp", BapCallerURL: "http://caller",
-		DiscoverMethod: DiscoverMethodPost, PaymentMode: mode,
+		DiscoverMethod: DiscoverMethodPost, QRDiscoverMethod: DiscoverMethodPost, PaymentMode: mode,
 	}
 }
 
