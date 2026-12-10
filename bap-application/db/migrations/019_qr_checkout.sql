@@ -10,7 +10,7 @@
 -- One merchant offer for a scanned packet, as resolve found it. The buyer
 -- picks one (or resolve picks the only one) and quote turns it into a
 -- transaction. lines are the select items, ready to send.
-CREATE TABLE qr_candidates (
+CREATE TABLE IF NOT EXISTS qr_candidates (
     id                 UUID PRIMARY KEY,
     packet_id          TEXT        NOT NULL,
     packet_version     INTEGER     NOT NULL,
@@ -36,12 +36,12 @@ CREATE TABLE qr_candidates (
     created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at         TIMESTAMPTZ NOT NULL
 );
-CREATE INDEX idx_qr_candidates_packet ON qr_candidates (packet_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_qr_candidates_packet ON qr_candidates (packet_id, created_at DESC);
 
 -- A QR checkout: one Beckn transaction opened from a candidate.
 -- state: QUOTED (on_select in) → INIT_SENT → AWAITING_CONFIRM (on_init in)
 --        → CONFIRM_SENT → CONFIRMED; FAILED on any dead end.
-CREATE TABLE qr_orders (
+CREATE TABLE IF NOT EXISTS qr_orders (
     transaction_id    UUID PRIMARY KEY REFERENCES transactions (transaction_id),
     candidate_id      UUID        NOT NULL REFERENCES qr_candidates (id),
     packet_id         TEXT        NOT NULL,
@@ -62,7 +62,7 @@ CREATE TABLE qr_orders (
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX idx_qr_orders_packet ON qr_orders (packet_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_qr_orders_packet ON qr_orders (packet_id, created_at DESC);
 
 ---- create above / drop below ----
 

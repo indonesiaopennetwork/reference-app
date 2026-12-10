@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/logharbour/logharbour"
@@ -21,6 +22,7 @@ import (
 	dbsqlc "github.com/ion/winroom/bap/db/sqlc"
 	"github.com/ion/winroom/bap/internal/config"
 	"github.com/ion/winroom/bap/internal/discoverwait"
+	"github.com/ion/winroom/bap/internal/dokusvc"
 	"github.com/ion/winroom/bap/internal/httpclient"
 	"github.com/ion/winroom/bap/internal/settlement"
 )
@@ -47,6 +49,7 @@ type ClientService struct {
 	lh       *logharbour.Logger
 	client   *http.Client
 	registry *discoverwait.Registry
+	doku     *dokusvc.Client
 }
 
 func NewClientService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger, registry *discoverwait.Registry) *ClientService {
@@ -61,6 +64,7 @@ func NewClientService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Log
 		// round trip took 54s end-to-end; 90s leaves real margin above that.
 		client:   httpclient.New(90 * time.Second),
 		registry: registry,
+		doku:     dokusvc.NewClient(cfg.DokuBaseURL, cfg.DokuClientID, cfg.DokuSecretKey),
 	}
 }
 
@@ -117,11 +121,33 @@ func (s *ClientService) Discover(ctx context.Context, req *ClientDiscoverRequest
 
 	select {
 	case result := <-resultCh:
+		// Catalogs discovery-service had to leave out (onix-bap rejected
+		// them) -- see discover_status.go.
+		outcome, err := s.discoverStatus(ctx, msgID.String())
+		if err != nil {
+			s.lh.WithModule("beckn_client").Warn().Error(err).Log("discover status lookup failed; returning results without warnings")
+		}
+		if outcome != nil {
+			return withDiscoverWarnings(result, outcome.warnings()), nil
+		}
 		return result, nil
 	case <-ctx.Done():
 		return nil, fmt.Errorf("discover request cancelled while waiting for on_discover: %w", ctx.Err())
 	case <-time.After(discoverCallbackTimeout):
-		return nil, fmt.Errorf("timed out after %s waiting for on_discover callback", discoverCallbackTimeout)
+		// Ask discovery-service why: onix-bap rejected even its last
+		// resend, or it couldn't deliver at all.
+		outcome, err := s.discoverStatus(ctx, msgID.String())
+		if err != nil {
+			s.lh.WithModule("beckn_client").Warn().Error(err).Log("discover status lookup failed after on_discover timeout")
+		}
+		if outcome != nil && outcome.Done && !outcome.Delivered && outcome.Error != nil {
+			reason := outcome.Error.Message
+			if outcome.Error.Path != "" {
+				reason = readableReason(outcome.Error.Path, outcome.Error.Message)
+			}
+			return nil, &ErrDiscoverRejected{Warnings: outcome.warnings(), Reason: reason}
+		}
+		return nil, fmt.Errorf("%w (waited %s for on_discover)", ErrDiscoverNoResponse, discoverCallbackTimeout)
 	}
 }
 
@@ -814,7 +840,23 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 	if err := json.Unmarshal(snapshot.Contract, &contract); err != nil {
 		return fmt.Errorf("parse contract snapshot: %w", err)
 	}
-	if err := attachSettlement(contract, s.cfg); err != nil {
+
+	// In DOKU mode, Confirm only ever proceeds once a real DOKU Checkout
+	// payment has cleared for this transaction -- see internal/dokunotifysvc,
+	// the only caller that reaches this point after a genuine buyer payment.
+	// A transaction with no PAID payment_sessions row (e.g. Confirm called
+	// directly without having gone through POST /api/v1/payment/checkout
+	// first) is rejected rather than silently treated as paid. In direct
+	// mode (PAYMENT_MODE=direct) there is no gateway: the payment is mocked.
+	var paymentSession *dbsqlc.PaymentSession
+	if s.cfg.UsesDoku() {
+		ps, err := q.GetLatestPaidPaymentSession(ctx, txnID)
+		if err != nil {
+			return fmt.Errorf("no completed DOKU payment found for txn %s: %w", txnID, err)
+		}
+		paymentSession = &ps
+	}
+	if err := attachSettlement(contract, s.cfg, paymentSession); err != nil {
 		return fmt.Errorf("attach settlement for txn %s: %w", txnID, err)
 	}
 
@@ -843,18 +885,154 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "confirm", txnID, msgID, s.cfg.NetworkID, becknReq)
 }
 
-// mockGatewayName identifies the stand-in payment gateway: there is no real
-// gateway yet, so Pay & Confirm is treated as a successful payment and a UUID
-// is generated in place of the gateway's transaction reference.
+// ErrAlreadyPaid is returned by InitiatePayment when the order already has a
+// successful DOKU payment -- recorded here (a PAID payment_sessions row) or
+// reported by DOKU itself ("INVOICE ALREADY USED": paid, but this BAP hasn't
+// processed the notification yet). A new checkout would charge the buyer twice.
+var ErrAlreadyPaid = errors.New("this order is already paid")
+
+// ErrPaymentNotAllowed is returned by InitiatePayment when the order is not
+// waiting for payment (INIT_RECEIVED or AWAITING_PAYMENT) -- e.g. it is
+// already confirmed or cancelled.
+var ErrPaymentNotAllowed = errors.New("this order is not waiting for payment")
+
+// InitiatePayment creates a DOKU Checkout session for the transaction's
+// quoted amount (the on_init contract snapshot's first consideration) and
+// records a PENDING payment_sessions row for this attempt, with the
+// transaction id as DOKU's invoice_number. The frontend redirects the buyer's browser to the
+// returned PaymentURL; the real Beckn confirm only fires later, from
+// internal/dokunotifysvc, once DOKU's notification reports this session
+// paid (see attachSettlement and package dokunotifysvc's doc).
+//
+// In direct mode (PAYMENT_MODE=direct) there is no gateway: the order is
+// confirmed right away with a mock payment, and the result carries no
+// PaymentURL -- the frontend treats that as "already confirming".
+func (s *ClientService) InitiatePayment(ctx context.Context, transactionID string) (*InitiatePaymentResult, error) {
+	txnID, err := uuid.Parse(transactionID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid transaction id %q: %w", transactionID, err)
+	}
+	if !s.cfg.UsesDoku() {
+		if err := s.Confirm(ctx, &ClientConfirmRequest{TransactionID: transactionID}); err != nil {
+			return nil, err
+		}
+		return &InitiatePaymentResult{Mode: config.PaymentModeDirect, Status: "CONFIRM_SENT"}, nil
+	}
+	q := dbsqlc.New(s.pool)
+
+	txn, err := q.GetTransaction(ctx, txnID)
+	if err != nil {
+		return nil, fmt.Errorf("transaction %s not found: %w", transactionID, err)
+	}
+	// Never start a new checkout for an order that is past payment or
+	// already paid: DOKU would only refuse it (INVOICE ALREADY USED), or
+	// worse, an order without a PAID row yet could be charged twice.
+	if txn.Status != dbsqlc.TransactionStatusINITRECEIVED && txn.Status != dbsqlc.TransactionStatusAWAITINGPAYMENT {
+		return nil, fmt.Errorf("%w (txn %s is %s)", ErrPaymentNotAllowed, txnID, txn.Status)
+	}
+	if _, err := q.GetLatestPaidPaymentSession(ctx, txnID); err == nil {
+		return nil, fmt.Errorf("%w (txn %s)", ErrAlreadyPaid, txnID)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("look up payments for txn %s: %w", txnID, err)
+	}
+
+	snapshot, err := q.GetLatestContractSnapshot(ctx, txnID)
+	if err != nil || len(snapshot.Contract) == 0 || string(snapshot.Contract) == "null" {
+		return nil, fmt.Errorf("no contract snapshot found for payment checkout, txn %s", txnID)
+	}
+	var contract map[string]interface{}
+	if err := json.Unmarshal(snapshot.Contract, &contract); err != nil {
+		return nil, fmt.Errorf("parse contract snapshot: %w", err)
+	}
+	_, amount, currency, err := firstConsideration(contract)
+	if err != nil {
+		return nil, err
+	}
+
+	// Redirect to the domain root, not a nested path: bap-frontend's build
+	// uses a relative vite asset base (base: './' -- see vite.config.js) so
+	// it works both at a domain root and behind ion-landing-page's path
+	// prefix, which means a full top-level navigation landing on a nested
+	// path (e.g. /payment/return) resolves its JS/CSS against that nested
+	// path instead of the asset root and never loads -- a blank page with
+	// no console error, since the app's own JS never runs. The root path
+	// always loads correctly, so mark this as a DOKU return via a query
+	// param instead of a route (see App.jsx's resume block).
+	//
+	// Two URLs, because the buyer comes back for two different reasons:
+	//   - callback_url_result (returnURL): "Back to Merchant" on DOKU's
+	//     result page, after a payment attempt -- DOKU's notification may
+	//     still be on its way, so the frontend waits for it.
+	//   - callback_url (backURL, &doku_back=1): "Back to Merchant" on the
+	//     main checkout page, before paying -- no notification is coming,
+	//     so the frontend checks only briefly before offering a retry.
+	returnURL := fmt.Sprintf("%s/?doku_return=1&transaction_id=%s", strings.TrimRight(s.cfg.DokuCallbackBaseURL, "/"), transactionID)
+	backURL := returnURL + "&doku_back=1"
+	// The transaction id is DOKU's invoice number, so the DOKU Back Office,
+	// check-status and release all name the order directly. Every attempt
+	// for this order (the first checkout and each Retry) sends the same
+	// invoice number: DOKU accepts that while it's unpaid. Attempts are told
+	// apart by the checkout's Request-Id (resp.RequestID, stored as
+	// payment_sessions.request_id), which DOKU's notification reports back
+	// as transaction.original_request_id.
+	invoiceNumber := transactionID
+	resp, err := s.doku.CreateCheckout(ctx, dokusvc.CheckoutRequest{
+		Amount:                int64(amount),
+		InvoiceNumber:         invoiceNumber,
+		Currency:              currency,
+		CallbackURL:           backURL,
+		CallbackURLResult:     returnURL,
+		PaymentDueDateMinutes: 60,
+		HoldSettlement:        s.cfg.DokuHoldSettlement,
+	})
+	if errors.Is(err, dokusvc.ErrInvoiceAlreadyUsed) {
+		// DOKU already has a successful payment for this order; its
+		// notification just hasn't been processed here yet.
+		return nil, fmt.Errorf("%w (doku reports invoice %s as used)", ErrAlreadyPaid, invoiceNumber)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create doku checkout session for txn %s: %w", txnID, err)
+	}
+
+	if _, err := q.InsertPaymentSession(ctx, dbsqlc.InsertPaymentSessionParams{
+		TransactionID: txnID,
+		InvoiceNumber: invoiceNumber,
+		RequestID:     strPtr(resp.RequestID),
+		DokuTokenID:   strPtr(resp.TokenID),
+		Amount:        numericFromFloat(amount),
+	}); err != nil {
+		return nil, fmt.Errorf("record payment session for txn %s: %w", txnID, err)
+	}
+
+	bppID, bppURI := s.resolveBPP(txn)
+	if err := q.UpsertTransaction(ctx, dbsqlc.UpsertTransactionParams{
+		TransactionID: txnID,
+		BapID:         s.cfg.BapID,
+		NetworkID:     &s.cfg.NetworkID,
+		BppID:         &bppID,
+		BppUri:        &bppURI,
+		Status:        dbsqlc.TransactionStatusAWAITINGPAYMENT,
+	}); err != nil {
+		return nil, err
+	}
+
+	return &InitiatePaymentResult{Mode: config.PaymentModeDoku, PaymentURL: resp.PaymentURL, ExpiredAt: resp.ExpiredDate}, nil
+}
+
+// mockGatewayName identifies the stand-in payment gateway used in direct
+// mode (PAYMENT_MODE=direct): Pay & Confirm is treated as a successful
+// payment and a UUID is generated in place of the gateway's reference.
 const mockGatewayName = "mock-gateway"
 
-// attachSettlement records the buyer's payment on the settlement object
-// agreed in init / on_init, which the BPP needs to activate the contract on
-// confirm: status PAID, paidAt and gatewayRef, with orderAmount the
-// consideration total paid into the PJP. The terms, accounts and the finder
-// fee the BPP stated are kept. A contract from before init declared the
-// settlement gets a fresh one with this BAP's account only.
-func attachSettlement(contract map[string]interface{}, cfg *config.Config) error {
+// attachSettlement records the buyer's payment -- the real DOKU Checkout
+// payment (ps, a PAID payment_sessions row -- see
+// dbsqlc.GetLatestPaidPaymentSession), or a mock one when ps is nil -- on
+// the settlement object agreed in init / on_init, which the BPP needs to
+// activate the contract on confirm: status PAID, paidAt and gatewayRef, with
+// orderAmount the consideration total paid into the PJP. The terms, accounts
+// and the finder fee the BPP stated are kept. A contract from before init
+// declared the settlement gets a fresh one with this BAP's account only.
+func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession) error {
 	considerationID, amount, _, err := firstConsideration(contract)
 	if err != nil {
 		return err
@@ -870,8 +1048,22 @@ func attachSettlement(contract map[string]interface{}, cfg *config.Config) error
 	payment["status"] = "COMMITTED"
 	attrs["status"] = "PAID"
 	attrs["orderAmount"] = map[string]interface{}{"value": amount}
-	attrs["paidAt"] = time.Now().UTC().Format(time.RFC3339)
-	attrs["gatewayRef"] = mockGatewayName + "-" + uuid.New().String()
+	paidAt := time.Now().UTC()
+	gatewayRef := mockGatewayName + "-" + uuid.NewString()
+	if ps != nil {
+		if ps.Method != nil && *ps.Method != "" {
+			attrs["method"] = *ps.Method
+		}
+		if ps.PaidAt.Valid {
+			paidAt = ps.PaidAt.Time.UTC()
+		}
+		gatewayRef = "doku-" + ps.InvoiceNumber
+		if ps.GatewayRef != nil && *ps.GatewayRef != "" {
+			gatewayRef = "doku-" + *ps.GatewayRef
+		}
+	}
+	attrs["paidAt"] = paidAt.Format(time.RFC3339)
+	attrs["gatewayRef"] = gatewayRef
 	settlement.SetFigures(attrs, settlement.Compute(contract, false))
 	contract["settlements"] = []interface{}{payment}
 	return nil
@@ -1817,6 +2009,15 @@ func prettyLog(label string, v interface{}) {
 }
 
 // --- Generic helpers ---
+
+// numericFromFloat converts an IDR amount to the pgtype.Numeric
+// payment_sessions.amount expects, via its string Scan path (pgx v5's
+// Numeric has no direct float64 setter).
+func numericFromFloat(f float64) pgtype.Numeric {
+	var n pgtype.Numeric
+	_ = n.Scan(fmt.Sprintf("%.2f", f))
+	return n
+}
 
 func strPtr(s string) *string {
 	if s == "" {

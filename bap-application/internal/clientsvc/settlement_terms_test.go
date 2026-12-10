@@ -1,10 +1,29 @@
 package clientsvc
 
 import (
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
+	dbsqlc "github.com/ion/winroom/bap/db/sqlc"
 	"github.com/ion/winroom/bap/internal/config"
 )
+
+// paidSession is a stand-in for the PAID payment_sessions row attachSettlement
+// expects -- what dbsqlc.GetLatestPaidPaymentSession would return after a real
+// DOKU notification.
+func paidSession() *dbsqlc.PaymentSession {
+	gatewayRef := "ref-1"
+	method := "QRIS"
+	return &dbsqlc.PaymentSession{
+		InvoiceNumber: "inv-1",
+		GatewayRef:    &gatewayRef,
+		Method:        &method,
+		PaidAt:        pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}
+}
 
 func termsConfig() *config.Config {
 	return &config.Config{SettlementBankCode: "MANDIRI", SettlementAccountNumber: "1", SettlementAccountName: "bap"}
@@ -61,7 +80,7 @@ func TestConfirmPaysTheSettlementKeepingTheAgreedTerms(t *testing.T) {
 	price := asObj(asObj(asSlice(c["consideration"])[0])["considerationAttributes"])
 	asObj(price["buyerFinderFee"])["feeAmount"] = 2500.0
 	declaredID := asObj(asSlice(c["settlements"])[0])["id"]
-	if err := attachSettlement(c, termsConfig()); err != nil {
+	if err := attachSettlement(c, termsConfig(), paidSession()); err != nil {
 		t.Fatal(err)
 	}
 	st := asObj(asSlice(c["settlements"])[0])
@@ -74,5 +93,21 @@ func TestConfirmPaysTheSettlementKeepingTheAgreedTerms(t *testing.T) {
 	}
 	if len(asSlice(paid["settlementAccounts"])) != 2 {
 		t.Errorf("accounts agreed in init/on_init must be kept: %v", paid)
+	}
+}
+
+// Direct mode (PAYMENT_MODE=direct) passes no payment session: the payment
+// is mocked with a mock-gateway reference, as before DOKU was integrated.
+func TestConfirmWithoutPaymentSessionUsesMockGateway(t *testing.T) {
+	c := pricedContract()
+	_ = declareSettlement(c, termsConfig())
+	if err := attachSettlement(c, termsConfig(), nil); err != nil {
+		t.Fatal(err)
+	}
+	st := asObj(asSlice(c["settlements"])[0])
+	paid := asObj(st["settlementAttributes"])
+	ref, _ := paid["gatewayRef"].(string)
+	if st["status"] != "COMMITTED" || paid["status"] != "PAID" || paid["paidAt"] == nil || !strings.HasPrefix(ref, mockGatewayName+"-") {
+		t.Errorf("mock-paid settlement = %v", st)
 	}
 }

@@ -367,6 +367,9 @@ func (s *Service) Quote(ctx context.Context, req QuoteRequest, guestToken string
 	if c.demoScenario != "" {
 		return s.quoteDemo(ctx, c, lines)
 	}
+	if err := s.paymentSupported(); err != nil {
+		return nil, err
+	}
 	if buyerSubject == nil {
 		buyerSubject = c.buyerSubject
 	}
@@ -565,6 +568,11 @@ func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRe
 	}
 	if o.state != StateAwaitingConfirm {
 		return nil, newErr(409, "INVALID_STATE", "This order can't be placed now (it is "+strings.ToLower(o.state)+")")
+	}
+	if o.demoScenario == "" {
+		if err := s.paymentSupported(); err != nil {
+			return nil, err
+		}
 	}
 	if o.total == nil || !sameAmount(*o.total, req.ExpectedAmount) {
 		e := newErr(409, "QUOTE_CHANGED", "The total changed, please review it")
@@ -821,4 +829,15 @@ func nonNil(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// paymentSupported refuses a real (non-demo) QR checkout when this BAP takes
+// payment through DOKU (PAYMENT_MODE=doku): QR orders have no DOKU payment
+// step yet, and ClientService.Confirm refuses an order without a PAID DOKU
+// session, so the order would only fail after the buyer placed it.
+func (s *Service) paymentSupported() error {
+	if s.cfg.UsesDoku() {
+		return newErr(409, "PAYMENT_UNAVAILABLE", "QR orders can't be paid online yet, please order from the shop")
+	}
+	return nil
 }

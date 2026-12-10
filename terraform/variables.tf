@@ -207,6 +207,38 @@ variable "extra_catalog_index_urls" {
   default     = []
 }
 
+# DOKU Checkout (https://developers.doku.com/accept-payments/doku-checkout)
+# -- the real payment gateway bap-application uses in place of the mock
+# payment. The Client-Id/Secret Key themselves are secrets (doku-client-id/
+# doku-secret-key, see secrets.tf + scripts/seed-secrets.sh), not variables.
+variable "payment_mode" {
+  description = "How bap-application takes payment: \"direct\" (no gateway, mock payment, confirm at once) or \"doku\" (DOKU Checkout, confirm on DOKU's notification)."
+  type        = string
+  default     = "direct"
+  validation {
+    condition     = contains(["direct", "doku"], var.payment_mode)
+    error_message = "payment_mode must be \"direct\" or \"doku\"."
+  }
+}
+
+variable "doku_hold_settlement" {
+  description = "When true, bap-application sends additional_info.hold_settlement=true on every DOKU Checkout request, so DOKU holds the funds until released via its /finance/v1/release API. Needs the feature enabled on the DOKU merchant account. Only used when payment_mode = \"doku\"."
+  type        = bool
+  default     = true
+}
+
+variable "doku_base_url" {
+  description = "DOKU API host bap-application calls to create a checkout session: sandbox by default, https://api.doku.com in production."
+  type        = string
+  default     = "https://api-sandbox.doku.com"
+}
+
+variable "doku_notification_path" {
+  description = "Path DOKU is configured (in the DOKU Back Office, for this Client-Id) to POST its payment notification to -- used only to verify that notification's signature, not the actual route registration (bap-application always serves it at /api/webhook/doku-notification)."
+  type        = string
+  default     = "/api/webhook/doku-notification"
+}
+
 # --- bpp / DeDi static-file custom domain ---
 # The domain must already be verified in Search Console under the account
 # that owns this project before google_cloud_run_domain_mapping will apply

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/remiges-tech/logharbour/logharbour"
 	"github.com/remiges-tushar/discovery-service/internal/beckn"
@@ -94,6 +95,26 @@ func (h *DiscoverHandler) ServeSync(w http.ResponseWriter, r *http.Request) {
 	})
 
 	utility.WriteJSON(w, http.StatusOK, h.svc.BuildSync(req))
+}
+
+// statusWait bounds how long ServeStatus waits for a delivery still in
+// progress. The BAP asks right after receiving the on_discover, usually
+// while this service is still waiting for the adapter's ACK of it.
+const statusWait = 3 * time.Second
+
+// ServeStatus handles GET /discover/status/{messageId}: what happened to
+// that async discover's on_discover -- delivered or not, and which
+// catalogs were dropped because the BAP's adapter rejected them (see
+// service.DeliveryOutcome). 404 for a messageId this instance doesn't know
+// (never seen, expired, or from before a restart).
+func (h *DiscoverHandler) ServeStatus(w http.ResponseWriter, r *http.Request) {
+	messageID := r.PathValue("messageId")
+	outcome, ok := h.svc.Outcome(r.Context(), messageID, statusWait)
+	if !ok {
+		utility.WriteJSON(w, http.StatusNotFound, map[string]string{"error": "no on_discover outcome for messageId " + messageID})
+		return
+	}
+	utility.WriteJSON(w, http.StatusOK, outcome)
 }
 
 // decodeAndValidate reads the request body (size-bounded per

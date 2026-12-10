@@ -13,6 +13,14 @@ type ErrorResponse struct {
 	Error string `json:"error" example:"transaction not found" validate:"required"`
 }
 
+// PaymentConflictResponse is POST /api/v1/payment/checkout's 409 answer.
+type PaymentConflictResponse struct {
+	// Human-readable error.
+	Error string `json:"error" example:"this order is already paid" validate:"required"`
+	// ALREADY_PAID or PAYMENT_NOT_ALLOWED.
+	Code string `json:"code" example:"ALREADY_PAID" enums:"ALREADY_PAID,PAYMENT_NOT_ALLOWED" validate:"required"`
+}
+
 // SelectResponse is POST /api/v1/select's answer.
 type SelectResponse struct {
 	TransactionID string `json:"transaction_id" format:"uuid" validate:"required"`
@@ -49,6 +57,15 @@ type DemoCatalogItem struct {
 // unparsed: typically {context, message: {catalogs: [...]}} where each
 // catalog carries its bppId/bppUri, providers, resources and offers.
 type DiscoverResponse map[string]any
+
+// DiscoverErrorResponse is a failed POST-mode discover: code
+// DISCOVER_REJECTED (onix-bap rejected the results; warnings name the
+// catalogs it rejected) or DISCOVER_NO_RESPONSE (nothing arrived in time).
+type DiscoverErrorResponse struct {
+	Error    string            `json:"error" example:"search results were rejected by this BAP's adapter: productionTechnique: value is not one of the allowed values"`
+	Code     string            `json:"code" example:"DISCOVER_REJECTED"`
+	Warnings []DiscoverWarning `json:"warnings,omitempty"`
+}
 
 // Billing is the buyer's contact and delivery address in
 // ClientInitRequest.billing (parsed by buildInitMessage as billingInfo),

@@ -46,6 +46,50 @@ async function apiFetch(path, opts = {}) {
   return res;
 }
 
+// localStorage key for the transaction id this browser was sent to DOKU's
+// hosted checkout page for -- read back by App() on /payment/return to
+// resume the right transaction's polling/checkout UI after the buyer comes
+// back, since a full top-level navigation away and back loses all React
+// state. See goToDokuCheckout and App()'s auth-gating effect.
+const PENDING_PAYMENT_TXN_KEY = 'bap.pendingPaymentTxn';
+// The cart and billing details at the moment the browser left for DOKU,
+// as { txnId, cart, billing } -- restored on return (they're React state
+// only, and the redirect reloads the app). See handleInitiatePayment.
+const PENDING_PAYMENT_CART_KEY = 'bap.pendingPaymentCart';
+
+// Starts payment for transactionId (POST /api/v1/payment/checkout). What
+// happens depends on bap-application's PAYMENT_MODE:
+// - doku: the response carries DOKU's hosted payment_url and the browser
+//   navigates there; the real Beckn confirm fires server-side, from DOKU's
+//   notification webhook, once the buyer actually pays (see
+//   internal/dokunotifysvc). Resolves to { direct: false } just before the
+//   page navigates away.
+// - direct: the backend has already confirmed the order with a mock payment
+//   (no payment_url); resolves to { direct: true } so the caller can show
+//   CONFIRM_SENT, the same as the old direct Confirm call.
+// Throws on failure, same contract as a raw fetch call the caller already
+// wraps in try/catch. The thrown Error carries the HTTP status and bap's
+// error code: 409 ALREADY_PAID (the order is already paid -- wait for it to
+// confirm) or 409 PAYMENT_NOT_ALLOWED (the order isn't waiting for payment).
+async function goToDokuCheckout(transactionId) {
+  const r = await apiFetch('/payment/checkout', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transaction_id: transactionId }),
+  });
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    const err = new Error(body.error || `HTTP ${r.status}`);
+    err.status = r.status;
+    err.code = body.code;
+    throw err;
+  }
+  const { payment_url } = await r.json();
+  if (!payment_url) return { direct: true };
+  try { localStorage.setItem(PENDING_PAYMENT_TXN_KEY, transactionId); } catch { /* storage blocked */ }
+  window.location.href = payment_url;
+  return { direct: false };
+}
+
 /* ─────────────────────────── helpers ────────────────────────────────────── */
 
 function parseCatalogs(data) {
@@ -577,14 +621,22 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
     )
     : null;
 
-  // Placing the order: init, then confirm, run in the background (App).
+  // Placing the order: init, then a DOKU Checkout redirect, then confirm
+  // (server-side, once DOKU's notification confirms payment) all run in the
+  // background (App). AWAITING_PAYMENT is only "placing" while actively
+  // mid-redirect (transaction.placing) -- once resumed without a completed
+  // payment, it falls through to the retry block below instead of a
+  // permanent spinner.
   const placing = status === 'INIT_SENT' || status === 'CONFIRM_SENT' ||
-    (status === 'INIT_RECEIVED' && transaction?.placing);
+    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing) ||
+    (status === 'AWAITING_PAYMENT' && transaction?.checkingPayment);
   const isPending = status === 'SELECT_SENT' || placing;
 
   const pendingLabel = status === 'SELECT_SENT'
     ? t('Requesting a quote from the seller…')
-    : t('Placing your order…');
+    : status === 'AWAITING_PAYMENT'
+      ? (transaction?.checkingPayment ? t('Checking your payment…') : t('Redirecting you to payment…'))
+      : t('Placing your order…');
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
@@ -686,6 +738,21 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
             </div>
           )}
 
+          {/* Returned from DOKU without finishing payment (or a prior
+              attempt's session was abandoned/expired): let the buyer retry */}
+          {status === 'AWAITING_PAYMENT' && !placing && (
+            <div className="space-y-3">
+              <div className="flex items-start gap-2 text-sm rounded-xl px-4 py-3 border text-amber-200 bg-amber-500/10 border-amber-500/25">
+                <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                <span>{t('A payment was started for this order but never finished. Try again to pay and confirm it.')}</span>
+              </div>
+              <button onClick={onConfirm} disabled={isLoading}
+                className="w-full flex items-center justify-center gap-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-white py-3.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.98] shadow-lg shadow-amber-500/30">
+                {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><ShieldCheck className="w-4 h-4" />{t('Pay & Place Order')}</>}
+              </button>
+            </div>
+          )}
+
           {/* Confirmed */}
           {status === 'CONFIRMED' && (
             <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}
@@ -757,6 +824,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
     QUOTE_RECEIVED: 1,
     INIT_SENT: 1,
     INIT_RECEIVED: 1,
+    AWAITING_PAYMENT: 1,
     CONFIRM_SENT: 1,
     CONFIRMED: 2,
     STATUS_SENT: 2,
@@ -766,7 +834,8 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
     SUPPORT_SENT: 2,
   }[status] ?? 0;
   const placing = status === 'INIT_SENT' || status === 'CONFIRM_SENT' ||
-    (status === 'INIT_RECEIVED' && transaction?.placing);
+    ((status === 'INIT_RECEIVED' || status === 'AWAITING_PAYMENT') && transaction?.placing) ||
+    (status === 'AWAITING_PAYMENT' && transaction?.checkingPayment);
 
   return (
     <div className="flex flex-col flex-grow overflow-hidden">
@@ -979,7 +1048,11 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               <div className="absolute inset-0 rounded-full border-2 border-emerald-500/20 border-t-emerald-400 animate-spin" />
               <ShieldCheck className="absolute inset-0 m-auto w-5 h-5 text-emerald-400" />
             </div>
-            <p className="text-sm text-slate-300">{t('Placing your order…')}</p>
+            <p className="text-sm text-slate-300">
+              {status === 'AWAITING_PAYMENT'
+                ? (transaction?.checkingPayment ? t('Checking your payment…') : t('Redirecting you to payment…'))
+                : t('Placing your order…')}
+            </p>
           </div>
         )}
 
@@ -993,6 +1066,19 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               <p><span className="text-slate-400">{t('Phone:')}</span> {billing.phone || '—'}</p>
               {billing.email && <p><span className="text-slate-400">{t('Email:')}</span> {billing.email}</p>}
               <p><span className="text-slate-400">{t('Address:')}</span> {[billing.streetAddress, billing.addressLocality, billing.addressRegion, billing.postalCode].filter(Boolean).join(', ') || '—'}</p>
+            </div>
+          </motion.div>
+        )}
+
+        {/* ── Step: Awaiting payment, but not actively redirecting ──────
+             (returned from DOKU without finishing payment, or a prior
+             attempt's DOKU session was abandoned/expired) ───────────── */}
+        {status === 'AWAITING_PAYMENT' && !placing && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+            className="space-y-2">
+            <div className="flex items-start gap-2 text-sm rounded-xl px-4 py-3 border text-amber-200 bg-amber-500/10 border-amber-500/25">
+              <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <span>{t('A payment was started for this order but never finished. Try again to pay and confirm it.')}</span>
             </div>
           </motion.div>
         )}
@@ -1134,7 +1220,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
       </div>
 
       {/* ── Sticky action footer ────────────────────────────────────── */}
-      {((status === 'QUOTE_RECEIVED' && !blocked) || (status === 'INIT_RECEIVED' && !placing)) && (
+      {((status === 'QUOTE_RECEIVED' && !blocked) || (status === 'INIT_RECEIVED' && !placing) || (status === 'AWAITING_PAYMENT' && !placing)) && (
         <div className="px-5 py-4 border-t border-white/[0.07] shrink-0">
           {status === 'QUOTE_RECEIVED' && (
             <button onClick={onInit} disabled={isLoading} data-tour="init"
@@ -1149,6 +1235,14 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-amber-500/30">
               {isLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Confirming…')}</>
+                : <><ShieldCheck className="w-4 h-4" /> {t('Pay & Place Order')}</>}
+            </button>
+          )}
+          {status === 'AWAITING_PAYMENT' && (
+            <button onClick={onConfirm} disabled={isLoading}
+              className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-amber-500/30">
+              {isLoading
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Redirecting…')}</>
                 : <><ShieldCheck className="w-4 h-4" /> {t('Pay & Place Order')}</>}
             </button>
           )}
@@ -1202,6 +1296,7 @@ const STATUS_COLORS = {
   INIT_SENT: { bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/20' },
   CONFIRM_SENT: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: 'border-amber-500/20' },
   INIT_RECEIVED: { bg: 'bg-emerald-500/10', text: 'text-emerald-300', border: 'border-emerald-500/20' },
+  AWAITING_PAYMENT: { bg: 'bg-emerald-500/10', text: 'text-emerald-300', border: 'border-emerald-500/20' },
   CANCEL_SENT: { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/20' },
   UPDATE_SENT: { bg: 'bg-purple-500/10', text: 'text-purple-400', border: 'border-purple-500/20' },
   Return_Initiated: { bg: 'bg-yellow-500/10', text: 'text-yellow-400', border: 'border-yellow-500/20' },
@@ -1212,7 +1307,8 @@ const STATUS_COLORS = {
 // A transaction's status as shown to the buyer (codes from the BAP's
 // transactions table); unknown codes are shown as they are.
 const TXN_STATUS_LABELS = {
-  SELECT_SENT: 'Getting quote', QUOTE_RECEIVED: 'Quote received', INIT_SENT: 'Processing', INIT_RECEIVED: 'Awaiting payment',
+  SELECT_SENT: 'Getting quote', QUOTE_RECEIVED: 'Quote received', INIT_SENT: 'Processing', INIT_RECEIVED: 'Preparing payment',
+  AWAITING_PAYMENT: 'Awaiting payment',
   CONFIRM_SENT: 'Confirming', CONFIRMED: 'Confirmed', STATUS_SENT: 'Checking status', CANCEL_SENT: 'Cancelling',
   CANCELLED: 'Cancelled', UPDATE_SENT: 'Updating', COMPLETE: 'Completed', RATE_SENT: 'Rating sent', SUPPORT_SENT: 'Support requested',
   Return_Initiated: 'Return requested', Return_Approved: 'Return approved', Return_Rejected: 'Return rejected',
@@ -1747,18 +1843,28 @@ function OrderDetailPanel({ txnId, onBack }) {
 
   const fmt = fmtIDR;
 
-  // Pay & Confirm an order left at INIT_RECEIVED (the seller's on_init terms
-  // were received but checkout was never completed) -- same /confirm call as
-  // the checkout; the detail re-fetches until on_confirm lands.
-  const handleConfirm = async () => {
+  // Pay an order left at INIT_RECEIVED (the seller's on_init terms were
+  // received but checkout was never started) or AWAITING_PAYMENT (a DOKU
+  // checkout session was created but the buyer never finished paying, or
+  // closed the tab) -- same DOKU redirect as the normal checkout flow; the
+  // browser navigates away, so there's no local state to update on success.
+  const handleRetryPayment = async () => {
     setConfirming(true);
     try {
-      const r = await apiFetch('/confirm', { method: 'POST', body: JSON.stringify({ transaction_id: txnId }) });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
-      setReloadKey(k => k + 1);
+      const { direct } = await goToDokuCheckout(txnId);
+      if (direct) {
+        // Direct mode: already confirmed server-side; re-fetch until on_confirm lands.
+        setReloadKey(k => k + 1);
+        setConfirming(false);
+      }
     } catch (e) {
-      alert(t('Confirm failed: {error}', { error: e.message }));
-    } finally {
+      // 409: already paid, or no longer waiting for payment -- no new
+      // checkout was started; reload the order to show where it really is.
+      if (e.status === 409) {
+        setReloadKey(k => k + 1);
+      } else {
+        alert(t('Confirm failed: {error}', { error: e.message }));
+      }
       setConfirming(false);
     }
   };
@@ -1788,16 +1894,20 @@ function OrderDetailPanel({ txnId, onBack }) {
         </div>
       </div>
 
-      {detail.status === 'INIT_RECEIVED' && (
+      {(detail.status === 'INIT_RECEIVED' || detail.status === 'AWAITING_PAYMENT') && (
         <div className="rounded-xl border border-emerald-500/20 px-4 py-3 bg-emerald-500/5 flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold text-emerald-300">{t('Awaiting payment')}</p>
-            <p className="text-[10px] text-emerald-400/70 mt-0.5">{t('The seller has accepted your order. Pay to confirm it.')}</p>
+            <p className="text-[10px] text-emerald-400/70 mt-0.5">
+              {detail.status === 'AWAITING_PAYMENT'
+                ? t('A payment was started for this order but never finished. Try again to pay and confirm it.')
+                : t('The seller has accepted your order. Pay to confirm it.')}
+            </p>
           </div>
-          <button disabled={confirming} onClick={handleConfirm}
+          <button disabled={confirming} onClick={handleRetryPayment}
             className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-colors disabled:opacity-50">
             {confirming ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ShieldCheck className="w-3.5 h-3.5" />}
-            {confirming ? t('Confirming…') : t('Pay & Confirm')}
+            {confirming ? t('Redirecting…') : t('Pay & Confirm')}
           </button>
         </div>
       )}
@@ -2367,6 +2477,9 @@ const WAITING_STATUSES = ['SELECT_SENT', 'INIT_SENT', 'CONFIRM_SENT', 'STATUS_SE
 // Longer than any normal round trip, including onix's cold-cache delays
 // (10-35s+) and the 90s proxy timeout on the request that started it.
 const POLL_TIMEOUT_MS = 120_000;
+// After "Back to Merchant" before paying on DOKU: long enough for a
+// notification that is already on its way (normally ~1s), no longer.
+const BACK_TO_MERCHANT_CHECK_MS = 6_000;
 const tourSteps = t => [
   { eyebrow: t('Welcome'), title: t('Shop the ION network'),
     body: <p>{t("This buyer app shows products from every seller on the ION network in one place. This tour shows how it works, and you'll place a sample order along the way. It takes about two minutes.")}</p> },
@@ -2425,6 +2538,11 @@ export default function App() {
   const [cartCheckout, setCartCheckout] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [error, setError] = useState(null);
+  // Sellers whose catalogs were left out of the last search because their
+  // data was rejected (bap's discover "warnings", see discover_status.go),
+  // and whether the search failed because no results arrived at all.
+  const [searchWarnings, setSearchWarnings] = useState([]);
+  const [searchNoResponse, setSearchNoResponse] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
   const [sortBy, setSortBy] = useState('default');
   const [billing, setBilling] = useState({
@@ -2464,6 +2582,54 @@ export default function App() {
       return;
     }
     setAuthReady(true);
+
+    // Resuming after a DOKU Checkout redirect: DOKU's order.callback_url
+    // (see goToDokuCheckout) sends the browser back here once the buyer is
+    // done on DOKU's hosted page. Landing on the domain root with a query
+    // param, not a nested path/route -- a full top-level navigation to a
+    // nested path (e.g. /payment/return) would resolve this build's
+    // relative vite asset base against that nested path and never load the
+    // app at all (see service.go's returnURL comment). A full top-level
+    // navigation away and back loses all React state, so pick the
+    // checkout/polling UI back up on the pending transaction instead of
+    // showing the normal landing screen. The real payment outcome comes
+    // from DOKU's notification webhook (bap-application), not this
+    // redirect -- this only restores the UI; the transaction-status poll
+    // below takes it from here.
+    if (new URLSearchParams(window.location.search).get('doku_return') === '1') {
+      // doku_back=1: the buyer used "Back to Merchant" on DOKU's main page,
+      // before paying (bap's callback_url) -- check only briefly, in case
+      // they did pay, then offer a retry instead of a 2-minute spinner.
+      const leftBeforePaying = new URLSearchParams(window.location.search).get('doku_back') === '1';
+      let txnId = null;
+      try { txnId = localStorage.getItem(PENDING_PAYMENT_TXN_KEY); } catch { /* storage blocked */ }
+      if (!txnId) txnId = new URLSearchParams(window.location.search).get('transaction_id');
+      if (txnId) {
+        // checkingPayment: poll bap (see "Transaction polling") until DOKU's
+        // notification moves the order past AWAITING_PAYMENT -- it may land
+        // before or a few seconds after this redirect. If it never does
+        // within POLL_TIMEOUT_MS, the flag is cleared and the buyer sees the
+        // retry button instead of a permanent spinner.
+        setTransaction({
+          id: txnId, status: 'AWAITING_PAYMENT', placing: false, checkingPayment: true,
+          checkDeadlineMs: leftBeforePaying ? BACK_TO_MERCHANT_CHECK_MS : POLL_TIMEOUT_MS,
+        });
+        // Put back the cart and billing details this order was placed with
+        // (saved by handleInitiatePayment), only if they belong to it.
+        try {
+          const snap = JSON.parse(localStorage.getItem(PENDING_PAYMENT_CART_KEY) || 'null');
+          if (snap?.txnId === txnId) {
+            if (Array.isArray(snap.cart)) setCart(snap.cart);
+            if (snap.billing) setBilling(snap.billing);
+          }
+        } catch { /* storage blocked or bad JSON: nothing to restore */ }
+        setCartCheckout(true);
+        setIsCartOpen(true);
+      }
+      try { localStorage.removeItem(PENDING_PAYMENT_TXN_KEY); } catch { /* storage blocked */ }
+      try { localStorage.removeItem(PENDING_PAYMENT_CART_KEY); } catch { /* storage blocked */ }
+      window.history.replaceState(null, '', basePath || '/');
+    }
   }, []);
 
   /* ── Discover ─────────────────────────────────────────────────────────── */
@@ -2479,6 +2645,8 @@ export default function App() {
 
     setIsSearching(true);
     setError(null);
+    setSearchWarnings([]);
+    setSearchNoResponse(false);
     let path = `/discover`;
     const params = new URLSearchParams();
     if (q.trim()) params.append('q', q.trim());
@@ -2486,8 +2654,11 @@ export default function App() {
     if (params.toString()) path += `?${params.toString()}`;
 
     apiFetch(path, { signal: controller.signal })
-      .then(r => {
-        if (!r.ok) throw new Error(`Status ${r.status}`);
+      .then(async r => {
+        if (!r.ok) {
+          const body = await r.json().catch(() => ({}));
+          throw Object.assign(new Error(`Status ${r.status}`), { status: r.status, body });
+        }
         return r.json();
       })
       .then(data => {
@@ -2498,14 +2669,23 @@ export default function App() {
         // synchronous from the browser's point of view, so no more polling
         // /discover/results/:message_id here.
         setCatalog(parseCatalogs(data));
+        setSearchWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
         setActiveCategory('All');
         setIsSearching(false);
       })
       .catch(e => {
         if (e.name === 'AbortError') return; // superseded by a newer search
-        setError(e.message);
         setCatalog([]);
         setIsSearching(false);
+        if (e.body?.code === 'DISCOVER_REJECTED') {
+          // Every matching seller's data was rejected: show why, as a
+          // search with no results rather than a network error.
+          setSearchWarnings(Array.isArray(e.body.warnings) ? e.body.warnings : []);
+          if (!e.body.warnings?.length) setError(e.body.error || e.message);
+          return;
+        }
+        if (e.body?.code === 'DISCOVER_NO_RESPONSE') setSearchNoResponse(true);
+        setError(e.message);
       });
   }, []);
 
@@ -2600,17 +2780,24 @@ export default function App() {
   // read an older status and stop early. The effect re-runs only when
   // waitingFor changes (a new request goes out, or the answer lands), not on
   // every tick, since the status stays the same while waiting.
-  const waitingFor = WAITING_STATUSES.includes(transaction?.status) ? transaction.status : null;
+  // Back from DOKU (checkingPayment), AWAITING_PAYMENT is waited on too:
+  // DOKU's notification, not the redirect, moves it to CONFIRM_SENT.
+  const waitingFor = WAITING_STATUSES.includes(transaction?.status) ||
+    (transaction?.status === 'AWAITING_PAYMENT' && transaction?.checkingPayment)
+    ? transaction.status : null;
   useEffect(() => {
     if (!transaction || !waitingFor) return;
     const startedAt = Date.now();
+    const timeoutMs = (waitingFor === 'AWAITING_PAYMENT' && transaction.checkDeadlineMs) || POLL_TIMEOUT_MS;
     const id = setInterval(() => {
       // A lost callback must not poll forever (and keep bap from scaling to
-      // zero): give up after POLL_TIMEOUT_MS and tell the buyer.
-      if (Date.now() - startedAt > POLL_TIMEOUT_MS) {
+      // zero): give up after timeoutMs and tell the buyer.
+      if (Date.now() - startedAt > timeoutMs) {
         clearInterval(id);
-        setTransaction(p => (p ? { ...p, placing: false } : p));
-        alert(t('No reply from the seller yet. It may still arrive: check Orders before trying again.'));
+        setTransaction(p => (p ? { ...p, placing: false, checkingPayment: false } : p));
+        if (waitingFor !== 'AWAITING_PAYMENT') {
+          alert(t('No reply from the seller yet. It may still arrive: check Orders before trying again.'));
+        }
         return;
       }
       apiFetch(`/status/${transaction.id}`)
@@ -2722,28 +2909,66 @@ export default function App() {
     finally { setIsLoading(false); }
   };
 
-  /* ── Beckn: Confirm ──────────────────────────────────────────────────── */
-  const handleConfirm = async () => {
+  /* ── DOKU Checkout: create a payment session and redirect ────────────── */
+  // Replaces the old direct Confirm call: payment is now a real, asynchronous
+  // gateway flow (buyer leaves the site, pays on DOKU's hosted page, DOKU
+  // notifies bap-application later), so this can only start that flow, not
+  // complete it. The real Beckn confirm fires server-side, from
+  // internal/dokunotifysvc, once DOKU's notification reports the payment
+  // paid -- see goToDokuCheckout.
+  const handleInitiatePayment = async () => {
     if (!transaction) return;
     setIsLoading(true);
+    const dropCartSnapshot = () => {
+      try { localStorage.removeItem(PENDING_PAYMENT_CART_KEY); } catch { /* storage blocked */ }
+    };
     try {
-      const r = await apiFetch(`/confirm`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transaction_id: transaction.id }),
-      });
-      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
-      setTransaction(p => ({ ...p, status: 'CONFIRM_SENT', placing: false }));
+      setTransaction(p => ({ ...p, status: 'AWAITING_PAYMENT', placing: true }));
+      // Saved before the request: in doku mode goToDokuCheckout navigates
+      // away as soon as it has the payment URL.
+      try {
+        localStorage.setItem(PENDING_PAYMENT_CART_KEY, JSON.stringify({ txnId: transaction.id, cart, billing }));
+      } catch { /* storage blocked */ }
+      const { direct } = await goToDokuCheckout(transaction.id);
+      if (direct) {
+        dropCartSnapshot(); // no redirect, nothing to restore
+        // Direct mode (PAYMENT_MODE=direct): the backend already sent
+        // confirm with a mock payment -- same as the old direct Confirm.
+        setTransaction(p => ({ ...p, status: 'CONFIRM_SENT', placing: false }));
+        setIsLoading(false);
+      }
+      // Doku mode: no further state update -- the browser is navigating
+      // away to DOKU's page right now.
     } catch (e) {
-      // Stop placing; the buyer can try again with Pay & Place Order.
-      setTransaction(p => ({ ...p, placing: false }));
-      alert(t('Confirm failed: {error}', { error: e.message }));
+      dropCartSnapshot();
+      if (e.status === 409 && e.code === 'ALREADY_PAID') {
+        // DOKU already has this order's payment; its notification will
+        // confirm the order -- wait for it like after a DOKU return.
+        setTransaction(p => ({
+          ...p, status: 'AWAITING_PAYMENT', placing: false,
+          checkingPayment: true, checkDeadlineMs: POLL_TIMEOUT_MS,
+        }));
+      } else if (e.status === 409) {
+        // Not waiting for payment any more (e.g. already confirmed): show
+        // the order's real status instead of an error.
+        try {
+          const d = await (await apiFetch(`/status/${transaction.id}`)).json();
+          setTransaction(p => ({ ...p, ...d, placing: false, checkingPayment: false }));
+        } catch {
+          setTransaction(p => ({ ...p, placing: false }));
+        }
+      } else {
+        // Stop placing; the buyer can try again with Pay & Place Order.
+        setTransaction(p => ({ ...p, status: 'INIT_RECEIVED', placing: false }));
+        alert(t('Confirm failed: {error}', { error: e.message }));
+      }
+      setIsLoading(false);
     }
-    finally { setIsLoading(false); }
   };
 
-  /* ── Placing: confirm once on_init is in ─────────────────────────────── */
-  // The seller's on_init states the final terms. Confirm follows at once
-  // unless its total differs from the quote the buyer saw; then the buyer
+  /* ── Placing: start DOKU Checkout once on_init is in ──────────────────── */
+  // The seller's on_init states the final terms. Payment starts at once
+  // unless the total differs from the quote the buyer saw; then the buyer
   // decides (PlacingStoppedNote).
   const confirmedFor = useRef(null);
   useEffect(() => {
@@ -2757,7 +2982,7 @@ export default function App() {
       setTransaction(p => ({ ...p, placing: false, priceChanged: { from: quoted, to: total } }));
       return;
     }
-    handleConfirm();
+    handleInitiatePayment();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transaction?.status, transaction?.placing, transaction?.id]);
 
@@ -3039,11 +3264,28 @@ export default function App() {
           </div>
         )}
 
+        {!isSearching && searchWarnings.length > 0 && (
+          <div role="status" className="mb-6 rounded-2xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-200">
+            <p className="font-semibold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {t("Some results couldn't be shown")}
+            </p>
+            <ul className="mt-1.5 space-y-1 text-amber-100/80">
+              {searchWarnings.map((w, i) => (
+                <li key={`${w.catalogId}-${i}`}>
+                  {t("{seller}'s catalog has an error", { seller: w.seller || w.bppId || w.catalogId })}
+                  {w.reason && <span className="opacity-80"> ({w.reason})</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {error && !isSearching && (
           <div className="flex flex-col items-center justify-center py-28 gap-4 text-slate-400">
             <Package className="w-14 h-14 opacity-20" />
-            <p className="font-medium">{t('Could not reach the network.')}</p>
-            <p className="text-sm opacity-60">{t('Check your connection and try again.')}</p>
+            <p className="font-medium">{searchNoResponse ? t("Search results didn't arrive.") : t('Could not reach the network.')}</p>
+            <p className="text-sm opacity-60">{searchNoResponse ? t('Please try again in a moment.') : t('Check your connection and try again.')}</p>
             <button onClick={() => discover(searchQuery, providerQuery)}
               className="mt-1 px-5 py-2 rounded-xl text-sm font-semibold text-white transition-all"
               style={{ background: 'linear-gradient(135deg,#00b8e6,#1e2fa0)' }}>
@@ -3252,7 +3494,7 @@ export default function App() {
             onClose={() => setSelectedProduct(null)}
             onSelect={handleSelectProduct}
             onInit={handleInit}
-            onConfirm={handleConfirm}
+            onConfirm={handleInitiatePayment}
             isLoading={isLoading}
           />
         )}
@@ -3415,7 +3657,7 @@ export default function App() {
                   billing={billing} setBilling={setBilling}
                   isLoading={isLoading}
                   onInit={handleInit}
-                  onConfirm={handleConfirm}
+                  onConfirm={handleInitiatePayment}
                   onDone={resetCart}
                   onStatusChange={handleStatusChange}
                   onRate={handleRate}

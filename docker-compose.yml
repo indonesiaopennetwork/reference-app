@@ -606,6 +606,25 @@ services:
       # qr-service asks this BAP for merchant coverage (it has no Beckn
       # identity of its own): its COVERAGE_BAP_KEY must equal this.
       QR_COVERAGE_KEY: ${QR_COVERAGE_KEY:-dev-service-key-qr-service-0001}
+      # DOKU Checkout (https://developers.doku.com/accept-payments/doku-checkout)
+      # -- sandbox by default. DOKU_CALLBACK_BASE_URL is bap-frontend's own
+      # publicly-reachable origin (the buyer's browser, not this container,
+      # is redirected there); locally that's the host-published frontend
+      # port below, not the in-network "frontend" service name.
+      # DOKU_NOTIFICATION_PATH must match whatever Notification URL is
+      # configured in the DOKU Back Office for this Client-Id -- see
+      # internal/dokusvc's package doc. DOKU's sandbox needs a tunnel
+      # (ngrok/cloudflared) to reach this container's webhook locally; see
+      # the plan's "Known gap: local webhook reachability" note.
+      # direct (default) = old mock payment, confirm at once; doku = DOKU
+      # Checkout redirect, confirm on DOKU's notification.
+      PAYMENT_MODE: ${PAYMENT_MODE:-direct}
+      DOKU_CLIENT_ID: ${DOKU_CLIENT_ID:-}
+      DOKU_SECRET_KEY: ${DOKU_SECRET_KEY:-}
+      DOKU_BASE_URL: ${DOKU_BASE_URL:-https://api-sandbox.doku.com}
+      DOKU_NOTIFICATION_PATH: ${DOKU_NOTIFICATION_PATH:-/api/webhook/doku-notification}
+      DOKU_CALLBACK_BASE_URL: ${DOKU_CALLBACK_BASE_URL:-http://localhost:3000}
+      DOKU_HOLD_SETTLEMENT: ${DOKU_HOLD_SETTLEMENT:-true}
     extra_hosts:
       # Lets QR_SERVICE_URL reach qr-service published on the host.
       - "host.docker.internal:host-gateway"

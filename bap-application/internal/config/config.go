@@ -14,6 +14,13 @@ const (
 	// DiscoverMethodPost selects ClientService.Discover — the real async
 	// Beckn contract, routed through onix-bap like every other action.
 	DiscoverMethodPost = "POST"
+
+	// PaymentModeDirect is the stand-in payment: placing an order confirms
+	// it at once with a mock gateway reference, no real payment taken.
+	PaymentModeDirect = "direct"
+	// PaymentModeDoku sends the buyer to DOKU Checkout; confirm fires only
+	// once DOKU's notification reports the payment paid.
+	PaymentModeDoku = "doku"
 )
 
 // Config holds all runtime configuration for the BAP application.
@@ -147,6 +154,42 @@ type Config struct {
 	// network participant, so it asks this BAP, which runs the Beckn discover.
 	// Blank turns the endpoint off. Env: QR_COVERAGE_KEY.
 	QRCoverageKey string
+	// DokuClientID/DokuSecretKey authenticate this app to DOKU Checkout
+	// (https://developers.doku.com/accept-payments/doku-checkout) -- from
+	// the DOKU Back Office. Env: DOKU_CLIENT_ID, DOKU_SECRET_KEY. Left
+	// empty, InitiatePayment fails with a clear error rather than this app
+	// refusing to start -- an environment that hasn't set up DOKU yet
+	// should still serve every other route.
+	DokuClientID  string
+	DokuSecretKey string
+
+	// DokuBaseURL is DOKU's API host: sandbox by default
+	// (https://api-sandbox.doku.com), or https://api.doku.com in
+	// production. Env: DOKU_BASE_URL.
+	DokuBaseURL string
+
+	// DokuNotificationPath is the path DOKU is configured (in the Back
+	// Office) to POST its payment notification to -- used as the
+	// Request-Target signature component when verifying that notification
+	// (see internal/dokusvc.Client.VerifyNotification), not as the actual
+	// route registration (that's server.go's own
+	// "/api/webhook/doku-notification"). Env: DOKU_NOTIFICATION_PATH.
+	DokuNotificationPath string
+
+	// DokuCallbackBaseURL is this BAP's own public frontend origin, used to
+	// build DOKU's order.callback_url/callback_url_result (where DOKU sends
+	// the buyer's browser back to -- see internal/dokusvc.CheckoutRequest).
+	// Env: DOKU_CALLBACK_BASE_URL.
+	DokuCallbackBaseURL string
+
+	// DokuHoldSettlement sends additional_info.hold_settlement=true on every
+	// DOKU Checkout request, so DOKU holds the funds until they're released.
+	// On unless set to "false". Env: DOKU_HOLD_SETTLEMENT.
+	DokuHoldSettlement bool
+
+	// PaymentMode picks how an order is paid: PaymentModeDirect (default)
+	// or PaymentModeDoku. Env: PAYMENT_MODE.
+	PaymentMode string
 }
 
 // Load reads all config values from the environment and returns a validated Config.
@@ -193,6 +236,13 @@ func Load() (*Config, error) {
 		QRDemoEnabled:             strings.EqualFold(os.Getenv("QR_DEMO_ENABLED"), "true"),
 		QRDiscoverMethod:          strings.ToUpper(getEnv("QR_DISCOVER_METHOD", DiscoverMethodPost)),
 		QRCoverageKey:             os.Getenv("QR_COVERAGE_KEY"),
+		DokuClientID:              os.Getenv("DOKU_CLIENT_ID"),
+		DokuSecretKey:             os.Getenv("DOKU_SECRET_KEY"),
+		DokuBaseURL:               getEnv("DOKU_BASE_URL", "https://api-sandbox.doku.com"),
+		DokuNotificationPath:      getEnv("DOKU_NOTIFICATION_PATH", "/api/webhook/doku-notification"),
+		DokuCallbackBaseURL:       os.Getenv("DOKU_CALLBACK_BASE_URL"),
+		DokuHoldSettlement:        !strings.EqualFold(os.Getenv("DOKU_HOLD_SETTLEMENT"), "false"),
+		PaymentMode:               strings.ToLower(strings.TrimSpace(getEnv("PAYMENT_MODE", PaymentModeDirect))),
 	}
 
 	if cfg.SettlementAccountName == "" {
@@ -260,7 +310,16 @@ func (c *Config) validate() error {
 	if c.QRDiscoverMethod != DiscoverMethodGet && c.QRDiscoverMethod != DiscoverMethodPost {
 		return fmt.Errorf("QR_DISCOVER_METHOD must be %q or %q, got %q", DiscoverMethodGet, DiscoverMethodPost, c.QRDiscoverMethod)
 	}
+	if c.PaymentMode != PaymentModeDirect && c.PaymentMode != PaymentModeDoku {
+		return fmt.Errorf("PAYMENT_MODE must be %q or %q, got %q", PaymentModeDirect, PaymentModeDoku, c.PaymentMode)
+	}
 	return nil
+}
+
+// UsesDoku reports whether orders are paid through DOKU Checkout rather
+// than the direct (mock) payment.
+func (c *Config) UsesDoku() bool {
+	return c.PaymentMode == PaymentModeDoku
 }
 
 func getEnv(key, fallback string) string {
