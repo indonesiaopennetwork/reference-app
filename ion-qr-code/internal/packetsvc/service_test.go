@@ -1,0 +1,176 @@
+package packetsvc
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/remiges-tech/alya/wscutils"
+
+	"github.com/indonesiaopennetwork/ion-qr-code/db/sqlc"
+	"github.com/indonesiaopennetwork/ion-qr-code/internal/apierr"
+)
+
+func validInput() PacketInput {
+	return PacketInput{
+		Title:      "Kos Melati Lt. 1",
+		FormatType: "KOS_KOSAN",
+		Items: []PacketItemInput{
+			{MatchType: "GTIN", MatchValue: "8998866200301", DisplayName: "Indomie Goreng"},
+			{MatchType: "TEXT_QUERY", MatchValue: "chitato", DisplayName: "Chitato"},
+		},
+	}
+}
+
+func TestNormalize_AppliesDefaults(t *testing.T) {
+	n, err := normalize(validInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.formatType != "KOS_KOSAN" || n.radiusMeters != 3000 || !n.allowNodeAsDelivery {
+		t.Fatalf("defaults not applied: %+v", n)
+	}
+	if len(n.items) != 2 || n.items[1].MatchValue != "chitato" {
+		t.Fatalf("items = %+v", n.items)
+	}
+}
+
+func TestNormalize_Rejections(t *testing.T) {
+	cases := map[string]struct {
+		mutate func(*PacketInput)
+		code   string
+	}{
+		"bad GTIN check digit": {func(in *PacketInput) { in.Items[0].MatchValue = "8998866200302" }, errInvalidGTIN},
+		"duplicate item": {func(in *PacketInput) {
+			in.Items = append(in.Items, PacketItemInput{MatchType: "GTIN", MatchValue: " 8998866200301 ", DisplayName: "dup"})
+		}, errDuplicateItem},
+		"three decimal amount": {func(in *PacketInput) { in.MinBasketValue = 10.005 }, errInvalidAmount},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := validInput()
+			tc.mutate(&in)
+			_, err := normalize(in)
+			var ie *InputError
+			if !errors.As(err, &ie) || ie.Code != tc.code {
+				t.Fatalf("err = %v, want InputError %s", err, tc.code)
+			}
+		})
+	}
+}
+
+func TestValidGTIN(t *testing.T) {
+	for _, ok := range []string{"8998866200301", "96385074", "036000291452", "10012345678902"} {
+		if !validGTIN(ok) {
+			t.Errorf("validGTIN(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{"8998866200300", "12345", "abcdefgh", "899886620030a"} {
+		if validGTIN(bad) {
+			t.Errorf("validGTIN(%q) = true, want false", bad)
+		}
+	}
+}
+
+func TestStructValidation(t *testing.T) {
+	apierr.Init()
+	if errs := wscutils.WscValidate(CreatePacketRequest{PacketInput: validInput()}, apierr.ValidationVals); len(errs) != 0 {
+		t.Fatalf("valid input rejected: %+v", errs)
+	}
+
+	in := validInput()
+	in.RadiusMeters = 50
+	in.FormatType = "MALL"
+	in.Items = nil
+	errs := wscutils.WscValidate(CreatePacketRequest{PacketInput: in}, apierr.ValidationVals)
+	fields := map[string]bool{}
+	for _, e := range errs {
+		fields[e.Field] = true
+	}
+	for _, f := range []string{"RadiusMeters", "FormatType", "Items"} {
+		if !fields[f] {
+			t.Errorf("expected a validation error on %s, got %+v", f, errs)
+		}
+	}
+}
+
+func TestCoverageChanged(t *testing.T) {
+	n, _ := normalize(validInput())
+	items := []sqlc.PacketItem{
+		{MatchType: "GTIN", MatchValue: "8998866200301"},
+		{MatchType: "TEXT_QUERY", MatchValue: "chitato"},
+	}
+	if coverageChanged(items, n) {
+		t.Fatal("identical packet reported as coverage change")
+	}
+
+	// The radius applies around each buyer at scan time; packets have no location.
+	retitled := validInput()
+	retitled.Title = "New title"
+	retitled.FormatType = "CAFE_TO_HOME"
+	retitled.MinBasketValue = 50000
+	retitled.RadiusMeters = 5000
+	n2, _ := normalize(retitled)
+	if coverageChanged(items, n2) {
+		t.Fatal("title, label, radius or minimum-order edits must not count as coverage change")
+	}
+
+	swapped := validInput()
+	swapped.Items[1] = PacketItemInput{MatchType: "TEXT_QUERY", MatchValue: "aqua 600ml", DisplayName: "Aqua"}
+	n4, _ := normalize(swapped)
+	if !coverageChanged(items, n4) {
+		t.Fatal("a different item must count as coverage change")
+	}
+}
+
+func TestCheckTransition(t *testing.T) {
+	p := sqlc.Packet{Status: StatusActive, Version: 3}
+	if err := checkTransition(p, 3, StatusActive); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkTransition(p, 2, StatusActive); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("stale version: %v", err)
+	}
+	if err := checkTransition(p, 3, StatusDraft, StatusPaused); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("bad transition: %v", err)
+	}
+	if err := checkTransition(sqlc.Packet{Status: StatusRetired, Version: 1}, 1, StatusActive); !errors.Is(err, ErrRetired) {
+		t.Fatalf("retired: %v", err)
+	}
+}
+
+func TestCheckDeletable(t *testing.T) {
+	for _, status := range []string{StatusDraft, StatusPaused, StatusRetired} {
+		if err := checkDeletable(sqlc.Packet{Status: status, Version: 4}, 4); err != nil {
+			t.Fatalf("%s packet should be deletable: %v", status, err)
+		}
+	}
+	if err := checkDeletable(sqlc.Packet{Status: StatusActive, Version: 4}, 4); !errors.Is(err, ErrPacketActive) {
+		t.Fatalf("active packet: %v", err)
+	}
+	if err := checkDeletable(sqlc.Packet{Status: StatusDraft, Version: 4}, 3); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("stale version: %v", err)
+	}
+	// A stale version is reported before the status, as for status changes.
+	if err := checkDeletable(sqlc.Packet{Status: StatusActive, Version: 4}, 3); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("stale version on an active packet: %v", err)
+	}
+}
+
+func TestNormalize_FormatTypeIsOptional(t *testing.T) {
+	in := validInput()
+	in.FormatType = ""
+	if errs := wscutils.WscValidate(in, apierr.ValidationVals); len(errs) > 0 {
+		t.Fatalf("a packet without a format must validate: %+v", errs)
+	}
+	n, err := normalize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.formatType != "GENERAL" {
+		t.Fatalf("format = %q, want GENERAL", n.formatType)
+	}
+	in.FormatType = "NOT_A_FORMAT"
+	if errs := wscutils.WscValidate(in, apierr.ValidationVals); len(errs) == 0 {
+		t.Fatal("an unknown format must still be rejected")
+	}
+}

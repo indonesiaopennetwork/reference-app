@@ -1,0 +1,90 @@
+# Local stack for qr-service: its own PostgreSQL (qr_db), a one-shot
+# migration job, and the service on :8088.
+#
+#   task up        # or: docker compose up --build -d
+#
+# Admin calls use ADMIN_DEV_TOKEN (no Zitadel in this stack); set
+# ZITADEL_ISSUER (and unset ADMIN_DEV_TOKEN) to test real tokens.
+# Merchant coverage is checked by the buyer app (reference-app's
+# bap-application on the host, :8083); see COVERAGE_BAP_URL below.
+name: ion-qr-code
+
+services:
+  qr-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: qr_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5442:5432"
+    volumes:
+      - qr-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d qr_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  qr-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.migrate
+    environment:
+      PGHOST: qr-postgres
+      PGPORT: "5432"
+      PGDATABASE: qr_db
+      PGUSER: postgres
+      PGPASSWORD: postgres
+    depends_on:
+      qr-postgres:
+        condition: service_healthy
+    restart: "no"
+
+  qr-service:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8088:8088"
+    environment:
+      APP_PORT: "8088"
+      APP_ENV: development
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DB_HOST: qr-postgres
+      DB_PORT: "5432"
+      DB_NAME: qr_db
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      TENANT_ID: ion-ref-bap
+      TENANT_NAME: ION Reference BAP
+      TENANT_APP_SCHEME_URL: ion://
+      TENANT_WEB_BASE_URL: ${TENANT_WEB_BASE_URL:-http://localhost:3000}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8088}
+      ZITADEL_ISSUER: ${ZITADEL_ISSUER:-}
+      ZITADEL_INTERNAL_URL: ${ZITADEL_INTERNAL_URL:-}
+      ZITADEL_PROJECT_ID: ${ZITADEL_PROJECT_ID:-}
+      ADMIN_DEV_TOKEN: ${ADMIN_DEV_TOKEN:-dev-admin-token}
+      SERVICE_API_KEYS: ${SERVICE_API_KEYS:-bap-application:dev-service-key-bap-application-0001}
+      # Merchant coverage through the buyer app (reference-app bap-application
+      # on the host, :8083), which runs the Beckn discover through its ONIX
+      # adapter. The key must equal the buyer app's QR_COVERAGE_KEY. Set
+      # COVERAGE_BAP_URL= (empty) to turn coverage checks off.
+      COVERAGE_BAP_URL: ${COVERAGE_BAP_URL-http://host.docker.internal:8083/api/v1/qr/coverage}
+      COVERAGE_BAP_KEY: ${COVERAGE_BAP_KEY:-dev-service-key-qr-service-0001}
+      COVERAGE_BAP_TIMEOUT: ${COVERAGE_BAP_TIMEOUT:-75s}
+      REQUIRE_COVERAGE_FOR_ACTIVATION: ${REQUIRE_COVERAGE_FOR_ACTIVATION:-false}
+      IP_HASH_SECRET: ${IP_HASH_SECRET:-dev-ip-hash-secret-change-me-0000000000}
+      APPLE_APP_IDS: ${APPLE_APP_IDS:-}
+      ANDROID_PACKAGE_NAME: ${ANDROID_PACKAGE_NAME:-}
+      ANDROID_SHA256_CERT_FINGERPRINTS: ${ANDROID_SHA256_CERT_FINGERPRINTS:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      qr-migrate:
+        condition: service_completed_successfully
+
+volumes:
+  qr-pgdata:

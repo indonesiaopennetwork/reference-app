@@ -1,0 +1,23 @@
+# gitleaks configuration: the default rule set, plus allowlists for values
+# that look like secrets but are not.
+#
+# Used by the pre-commit hook (.githooks/pre-commit) and the Secret scan
+# workflow (.github/workflows/gitleaks.yml).
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Local development placeholders, not secrets"
+regexTarget = "match"
+regexes = [
+  # README curl examples pass headers through shell variables
+  # (ADMIN='Authorization: Bearer dev-admin-token'; curl -H "$ADMIN").
+  '''-H\s+"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"''',
+  # The documented dev credentials in docker-compose.yml,
+  # cmd/server/.env.example and the Postman collection. Real deployments set
+  # their own values, which are NOT allowed by these patterns.
+  '''dev-admin-token''',
+  '''dev-service-key-[a-z0-9-]+-\d{4}''',
+  '''dev-ip-hash-secret-change-me-0+''',
+]

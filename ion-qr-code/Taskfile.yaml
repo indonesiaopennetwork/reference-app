@@ -1,0 +1,94 @@
+version: "3"
+
+# qr-service tasks. Run `task --list` for descriptions.
+
+vars:
+  SQLC_IMAGE: sqlc/sqlc:1.29.0
+  SWAG: github.com/swaggo/swag/cmd/swag@v1.16.4
+
+tasks:
+  up:
+    desc: Build and start Postgres, run migrations, start qr-service on :8088.
+    cmds:
+      - docker compose up --build -d
+
+  phone-ip:
+    desc: Point QR links at this PC's current LAN IP (phone testing on the same Wi-Fi); restarts qr-service if it changed.
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/phone-ip.ps1
+
+  down:
+    desc: Stop the stack (keeps the qr-pgdata volume).
+    cmds:
+      - docker compose down
+
+  reset:
+    desc: Stop the stack and delete the database volume.
+    cmds:
+      - docker compose down -v
+
+  logs:
+    desc: Follow qr-service logs.
+    cmds:
+      - docker compose logs -f qr-service
+
+  db:
+    desc: Start only Postgres and apply migrations (for `task run`).
+    cmds:
+      - docker compose up --build -d qr-postgres qr-migrate
+
+  run:
+    desc: Run qr-service on the host against the compose Postgres (reads cmd/server/.env).
+    dir: cmd/server
+    cmds:
+      - go run .
+
+  build:
+    desc: Compile the server binary to ./bin/qr-service.
+    cmds:
+      - go build -o bin/qr-service ./cmd/server
+
+  test:
+    desc: Run unit tests.
+    cmds:
+      - go test ./...
+
+  vet:
+    desc: go vet + gofmt check.
+    cmds:
+      - go vet ./...
+      - test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+  sqlc:
+    desc: Regenerate db/sqlc from db/queries + db/migrations (runs sqlc in Docker).
+    dir: db
+    cmds:
+      - docker run --rm -v "{{.USER_WORKING_DIR}}/db:/src" -w /src {{.SQLC_IMAGE}} generate
+
+  migrate:
+    desc: Apply migrations with a local tern (PG* env vars or tern.conf defaults).
+    dir: db/migrations
+    cmds:
+      - tern migrate --config tern.conf
+
+  migrate:status:
+    desc: Show the current migration version.
+    dir: db/migrations
+    cmds:
+      - tern status --config tern.conf
+
+  docs:api:
+    desc: |
+      Regenerate docs/api/qr-service.yaml (Swagger/OpenAPI 2.0) from the swag
+      annotations on the handlers. Re-run after changing a handler's
+      annotations or its apidoc.go types.
+    cmds:
+      - mkdir -p docs/api
+      - go run {{.SWAG}} init -g cmd/server/main.go -o docs/api --outputTypes yaml --parseInternal
+      - mv docs/api/swagger.yaml docs/api/qr-service.yaml
+
+  hooks:install:
+    desc: Enable the repo's git hooks (gitleaks secret scan before every commit).
+    cmds:
+      - git config core.hooksPath .githooks
+      - echo "Git hooks enabled. Commits containing secrets will now be blocked."

@@ -1,0 +1,137 @@
+{
+  "info": {
+    "name": "ION qr-service",
+    "description": "Packet admin, service read, scans and deep links. Set baseUrl, adminToken (ADMIN_DEV_TOKEN locally, or a Zitadel access token with ion_admin) and serviceKey. Create Packet stores packetId/version for the following requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8088" },
+    { "key": "adminToken", "value": "dev-admin-token" },
+    { "key": "serviceKey", "value": "dev-service-key-bap-application-0001" },
+    { "key": "packetId", "value": "" },
+    { "key": "version", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+    },
+    {
+      "name": "Create Packet",
+      "event": [{
+        "listen": "test",
+        "script": { "exec": [
+          "const d = pm.response.json().data;",
+          "pm.collectionVariables.set('packetId', d.packet.id);",
+          "pm.collectionVariables.set('version', d.packet.version);"
+        ] }
+      }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/packets",
+        "body": { "mode": "raw", "raw": "{\n  \"data\": {\n    \"title\": \"Kos Melati - Paket Malam\",\n    \"format_type\": \"KOS_KOSAN\",\n    \"radius_meters\": 3000,\n    \"min_basket_value\": 15000,\n    \"items\": [\n      {\"match_type\": \"GTIN\", \"match_value\": \"8998866200301\", \"display_name\": \"Indomie Goreng\"},\n      {\"match_type\": \"TEXT_QUERY\", \"match_value\": \"aqua 600ml\", \"display_name\": \"Aqua 600ml\"},\n      {\"match_type\": \"TEXT_QUERY\", \"match_value\": \"chitato\", \"display_name\": \"Chitato Sapi Panggang\"}\n    ]\n  }\n}" }
+      }
+    },
+    {
+      "name": "List Packets",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": { "raw": "{{baseUrl}}/api/v1/packets?status=DRAFT&page=1&limit=20", "host": ["{{baseUrl}}"], "path": ["api", "v1", "packets"], "query": [{ "key": "status", "value": "DRAFT" }, { "key": "page", "value": "1" }, { "key": "limit", "value": "20" }] }
+      }
+    },
+    {
+      "name": "Get Packet (X-Service-Key)",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "X-Service-Key", "value": "{{serviceKey}}" }],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}"
+      }
+    },
+    {
+      "name": "Update Packet",
+      "event": [{ "listen": "test", "script": { "exec": ["pm.collectionVariables.set('version', pm.response.json().data.packet.version);"] } }],
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}",
+        "body": { "mode": "raw", "raw": "{\n  \"data\": {\n    \"version\": {{version}},\n    \"title\": \"Kos Melati - Paket Malam (v2)\",\n    \"format_type\": \"KOS_KOSAN\",\n    \"radius_meters\": 3000,\n    \"min_basket_value\": 15000,\n    \"items\": [\n      {\"match_type\": \"GTIN\", \"match_value\": \"8998866200301\", \"display_name\": \"Indomie Goreng\"},\n      {\"match_type\": \"TEXT_QUERY\", \"match_value\": \"aqua 600ml\", \"display_name\": \"Aqua 600ml\"}\n    ]\n  }\n}" }
+      }
+    },
+    {
+      "name": "Validate (activate) Packet",
+      "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) pm.collectionVariables.set('version', pm.response.json().data.packet.version);"] } }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}/validate",
+        "body": { "mode": "raw", "raw": "{\"data\": {\"version\": {{version}}}}" }
+      }
+    },
+    {
+      "name": "Pause Packet",
+      "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) pm.collectionVariables.set('version', pm.response.json().data.packet.version);"] } }],
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}/pause",
+        "body": { "mode": "raw", "raw": "{\"data\": {\"version\": {{version}}}}" }
+      }
+    },
+    {
+      "name": "Retire Packet",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Authorization", "value": "Bearer {{adminToken}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}/retire",
+        "body": { "mode": "raw", "raw": "{\"data\": {\"version\": {{version}}}}" }
+      }
+    },
+    {
+      "name": "QR PNG",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}/qr.png?size=512"
+      }
+    },
+    {
+      "name": "QR SVG",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+        "url": "{{baseUrl}}/api/v1/packets/{{packetId}}/qr.svg"
+      }
+    },
+    {
+      "name": "Record Scan (public)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/v1/scans",
+        "body": { "mode": "raw", "raw": "{\"data\": {\"packet_id\": \"{{packetId}}\", \"scan_source\": \"UNIVERSAL_LINK\", \"client_scan_key\": \"{{$guid}}\"}}" }
+      }
+    },
+    {
+      "name": "Deep link /p/:id",
+      "protocolProfileBehavior": { "followRedirects": false },
+      "request": { "method": "GET", "url": "{{baseUrl}}/p/{{packetId}}" }
+    }
+  ]
+}
