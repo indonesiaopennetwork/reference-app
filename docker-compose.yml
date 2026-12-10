@@ -132,6 +132,7 @@ services:
   redis-bap:
     image: redis:alpine
     container_name: redis-bap
+    restart: unless-stopped
     networks:
       - beckn
     healthcheck:
@@ -143,6 +144,7 @@ services:
   redis-bpp:
     image: redis:alpine
     container_name: redis-bpp
+    restart: unless-stopped
     networks:
       - beckn
     healthcheck:
