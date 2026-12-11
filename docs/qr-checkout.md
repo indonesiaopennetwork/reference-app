@@ -104,7 +104,7 @@ The swag annotations on `internal/qrsvc/handler.go` hold the full contract
 1. Start qr-service from the ion-qr-code repo: `task up` (port 8088). Its `TENANT_WEB_BASE_URL` default `http://localhost:3000` is this frontend, so a scan lands here.
 2. Start this stack as usual. The compose defaults already point bap at qr-service.
 3. Open <http://localhost:3000/qr-admin>, log in, create a packet whose items match products in discovery, then **Validate against discovery**.
-4. Use **Open buyer page**, or scan the printed QR (for a phone, set qr-service's `PUBLIC_BASE_URL` / `TENANT_WEB_BASE_URL` to your PC's LAN IP).
+4. Use **Simulate scan**, or scan the printed QR (for a phone, set qr-service's `PUBLIC_BASE_URL` / `TENANT_WEB_BASE_URL` to your PC's LAN IP).
 
 ## Not done yet
 

@@ -746,10 +746,6 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// buyerUrl opens the buyer page straight from this BAP (recorded as a
-// DIRECT_RESOLVE scan); the printed QR goes through qr-service's /p/:id.
-const buyerUrl = id => `${window.location.origin}${basePath}?packet_id=${encodeURIComponent(id)}`;
-
 function QrStudio({ packet, navigate }) {
   const [size, setSize] = useState(512);
   const [copied, setCopied] = useState(false);
@@ -773,9 +769,6 @@ function QrStudio({ packet, navigate }) {
           <Button size="sm" variant="secondary" onClick={copy}><Copy className="w-3.5 h-3.5" /> {copied ? 'Copied' : 'Link'}</Button>
         </div>
         <Button className="w-full" onClick={() => navigate(`/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>
-        <a href={buyerUrl(packet.id)} target="_blank" rel="noreferrer" className="w-full">
-          <Button variant="secondary" className="w-full"><ExternalLink className="w-4 h-4" /> Open buyer page</Button>
-        </a>
       </div>
     </Card>
   );
