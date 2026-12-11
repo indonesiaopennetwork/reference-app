@@ -9,7 +9,7 @@ import {
   ArrowRight, Circle, Star, Ticket, Ban, Wand2,
   BookOpen, Send, ArrowLeft, ExternalLink,
   ChevronDown, Copy, Check, Scale, Pencil, Compass, Lock,
-  PauseCircle, PlayCircle, Layers, FileText,
+  PauseCircle, PlayCircle, Layers, FileText, MapPin,
 } from 'lucide-react'
 import { captureTokenFromUrl, getToken, getIdToken, clearToken, redirectToLogin, basePath } from './auth.js'
 import Tour from './Tour.jsx'
@@ -723,6 +723,75 @@ function OverviewPage({ onNav }) {
 
 // ─── Orders ───────────────────────────────────────────────────────────────────
 
+// BPS province codes (IONAddress.provinsiCode) to names.
+const PROVINCE_NAMES = {
+  'BPS-11': 'Aceh', 'BPS-12': 'Sumatera Utara', 'BPS-13': 'Sumatera Barat', 'BPS-14': 'Riau',
+  'BPS-15': 'Jambi', 'BPS-16': 'Sumatera Selatan', 'BPS-17': 'Bengkulu', 'BPS-18': 'Lampung',
+  'BPS-19': 'Kepulauan Bangka Belitung', 'BPS-21': 'Kepulauan Riau', 'BPS-31': 'DKI Jakarta',
+  'BPS-32': 'Jawa Barat', 'BPS-33': 'Jawa Tengah', 'BPS-34': 'DI Yogyakarta', 'BPS-35': 'Jawa Timur',
+  'BPS-36': 'Banten', 'BPS-51': 'Bali', 'BPS-52': 'Nusa Tenggara Barat', 'BPS-53': 'Nusa Tenggara Timur',
+  'BPS-61': 'Kalimantan Barat', 'BPS-62': 'Kalimantan Tengah', 'BPS-63': 'Kalimantan Selatan',
+  'BPS-64': 'Kalimantan Timur', 'BPS-65': 'Kalimantan Utara', 'BPS-71': 'Sulawesi Utara',
+  'BPS-72': 'Sulawesi Tengah', 'BPS-73': 'Sulawesi Selatan', 'BPS-74': 'Sulawesi Tenggara',
+  'BPS-75': 'Gorontalo', 'BPS-76': 'Sulawesi Barat', 'BPS-81': 'Maluku', 'BPS-82': 'Maluku Utara',
+  'BPS-91': 'Papua Barat', 'BPS-92': 'Papua Barat Daya', 'BPS-94': 'Papua',
+}
+
+const ADDRESS_TYPE_LABELS = {
+  HOME: 'Home', OFFICE: 'Office', APARTMENT: 'Apartment', BOARDING_HOUSE: 'Boarding house (kost)',
+  WAREHOUSE: 'Warehouse', PO_BOX: 'PO box', PICKUP_POINT: 'Pickup point', OTHER: 'Other',
+}
+
+// The buyer's delivery address (GET /orders/:id "delivery"): the END stop of
+// the contract's IONTradePerformance, or its deliveryDetails.
+function DeliveryAddressCard({ delivery }) {
+  const { t } = useI18n()
+  const a = delivery.address || {}
+  const ion = delivery.ion || {}
+  const rtrw = ion.rt || ion.rw ? `RT ${ion.rt || '-'} / RW ${ion.rw || '-'}` : ''
+  const region = ion.provinsiCode
+    ? `${PROVINCE_NAMES[ion.provinsiCode] || a.addressRegion || ''} (${ion.provinsiCode})`
+    : a.addressRegion
+  const rows = [
+    [t('Recipient'), [delivery.contact?.name, delivery.contact?.phone].filter(Boolean).join(' · ')],
+    [t('Street'), [a.streetAddress, ion.blockUnit, a.extendedAddress].filter(Boolean).join(', ')],
+    [t('RT / RW'), rtrw],
+    [t('Kelurahan'), ion.kelurahan],
+    [t('Kecamatan'), ion.kecamatan],
+    [t('City / regency'), [a.addressLocality, ion.kabupatenCode && `(${ion.kabupatenCode})`].filter(Boolean).join(' ')],
+    [t('Province'), region],
+    [t('Postal code'), [a.postalCode, a.addressCountry].filter(Boolean).join(' · ')],
+    [t('Address type'), ion.addressType && t(ADDRESS_TYPE_LABELS[ion.addressType] || ion.addressType)],
+    [t('Landmark'), ion.landmark],
+    [t('Instructions'), delivery.instructions],
+  ].filter(([, v]) => v)
+  const geo = delivery.geo
+  return (
+    <section>
+      <SectionTitle>{t('Delivery Address')}</SectionTitle>
+      <Card className="divide-y divide-white/[0.05]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex items-start justify-between gap-4 px-4 py-2.5 text-sm">
+            <span className="text-slate-500 shrink-0 w-28">{k}</span>
+            <span className="text-slate-200 text-right break-words">{v}</span>
+          </div>
+        ))}
+        {geo && (
+          <div className="flex items-center justify-between px-4 py-2.5 text-sm">
+            <span className="text-slate-500 shrink-0 w-28">{t('Pin')}</span>
+            <a href={`https://www.google.com/maps/search/?api=1&query=${geo.latitude},${geo.longitude}`}
+              target="_blank" rel="noopener noreferrer"
+              className="flex items-center gap-1 text-cyan-400 hover:text-cyan-300 font-mono text-xs">
+              <MapPin size={12} /> {geo.latitude}, {geo.longitude}
+              {ion.gpsAccuracyMeters != null && <span className="text-slate-500"> ±{ion.gpsAccuracyMeters} m</span>}
+            </a>
+          </div>
+        )}
+      </Card>
+    </section>
+  )
+}
+
 function OrderDetailDrawer({ order, onClose }) {
   const { t } = useI18n()
   const { data, loading, reload } = useApi(order?.id ? `/orders/${order.id}` : null, [order?.id], { live: true })
@@ -800,6 +869,8 @@ function OrderDetailDrawer({ order, onClose }) {
                       ))}
                     </Card>
                   </section>
+
+                  {data?.delivery && <DeliveryAddressCard delivery={data.delivery} />}
 
                   {/* Performance Actions */}
                   {data?.contract?.status === 'ACTIVE' && (

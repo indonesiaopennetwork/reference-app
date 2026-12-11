@@ -473,12 +473,12 @@ func buildSelectMessage(items []SelectItem, bapID string) ([]byte, error) {
 							"streetAddress":   "TBD",
 							"addressLocality": "TBD",
 							"addressRegion":   "TBD",
-							"postalCode":      "000000",
-							"addressCountry":  "IN",
+							"postalCode":      "00000",
+							"addressCountry":  "ID",
 						},
 						"contact": map[string]interface{}{
 							"name":  "Buyer",
-							"phone": "+910000000000",
+							"phone": "+620000000000",
 						},
 					},
 					"operatingHours": []map[string]interface{}{
@@ -557,17 +557,34 @@ func sanitizeOfferAttributes(raw json.RawMessage) map[string]interface{} {
 }
 
 // billingInfo holds the buyer billing details submitted by the frontend.
-// Address fields follow Schema.org naming to map directly into the Beckn
-// performanceAttributes.deliveryDetails.address structure.
+// The Beckn address fields follow Schema.org PostalAddress naming; the rest
+// are the Indonesian address details of ION's IONAddress
+// (common/Address/v1), sent as the delivery stop's ionAddressAttributes in
+// IONTradePerformance (see delivery_address.go).
 type billingInfo struct {
 	Name            string `json:"name"`
 	Email           string `json:"email"`
 	Phone           string `json:"phone"`
 	StreetAddress   string `json:"streetAddress"`
+	ExtendedAddress string `json:"extendedAddress"`
 	AddressLocality string `json:"addressLocality"`
 	AddressRegion   string `json:"addressRegion"`
 	PostalCode      string `json:"postalCode"`
 	AddressCountry  string `json:"addressCountry"`
+
+	ProvinsiCode         string   `json:"provinsiCode"`
+	KabupatenCode        string   `json:"kabupatenCode"`
+	Kecamatan            string   `json:"kecamatan"`
+	Kelurahan            string   `json:"kelurahan"`
+	RT                   string   `json:"rt"`
+	RW                   string   `json:"rw"`
+	AddressType          string   `json:"addressType"`
+	Landmark             string   `json:"landmark"`
+	BlockUnit            string   `json:"blockUnit"`
+	ReceiverInstructions string   `json:"receiverInstructions"`
+	Latitude             *float64 `json:"latitude"`
+	Longitude            *float64 `json:"longitude"`
+	GPSAccuracyMeters    *float64 `json:"gpsAccuracyMeters"`
 }
 
 // Init initiates an Init action to the ONIX BAP adapter.
@@ -622,7 +639,11 @@ func (s *ClientService) Init(ctx context.Context, req *ClientInitRequest) error 
 func (s *ClientService) buildInitMessage(ctx context.Context, q *dbsqlc.Queries, txnID uuid.UUID, req *ClientInitRequest) ([]byte, error) {
 	var billing billingInfo
 	if err := json.Unmarshal(req.Billing, &billing); err != nil {
-		return nil, fmt.Errorf("parse billing: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrInvalidBilling, err)
+	}
+	billing.normalize()
+	if err := billing.validate(); err != nil {
+		return nil, err
 	}
 
 	snapshot, err := q.GetLatestContractSnapshot(ctx, txnID)
@@ -771,40 +792,6 @@ func patchBuyerParticipant(contract map[string]interface{}, bapID string, b bill
 			person["telephone"] = b.Phone
 		}
 		attrs["person"] = person
-	}
-}
-
-// patchPerformanceDelivery replaces the placeholder delivery address and contact
-// in every performance block with real values from the buyer's billing form.
-func patchPerformanceDelivery(contract map[string]interface{}, b billingInfo) {
-	performances, _ := contract["performance"].([]interface{})
-	for _, raw := range performances {
-		p, ok := raw.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		attrs, ok := p["performanceAttributes"].(map[string]interface{})
-		if !ok {
-			attrs = map[string]interface{}{}
-			p["performanceAttributes"] = attrs
-		}
-		country := b.AddressCountry
-		if country == "" {
-			country = "IN"
-		}
-		attrs["deliveryDetails"] = map[string]interface{}{
-			"address": map[string]interface{}{
-				"streetAddress":   b.StreetAddress,
-				"addressLocality": b.AddressLocality,
-				"addressRegion":   b.AddressRegion,
-				"postalCode":      b.PostalCode,
-				"addressCountry":  country,
-			},
-			"contact": map[string]interface{}{
-				"name":  b.Name,
-				"phone": b.Phone,
-			},
-		}
 	}
 }
 

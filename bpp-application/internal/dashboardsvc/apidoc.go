@@ -211,6 +211,8 @@ type OrderDetailResponse struct {
 	Contract       OrderContract        `json:"contract" binding:"required"`
 	Commitments    []OrderCommitment    `json:"commitments" binding:"required"`
 	Considerations []OrderConsideration `json:"considerations" binding:"required"`
+	// The buyer's delivery address; null when the contract carries none.
+	Delivery *DeliveryAddress `json:"delivery" extensions:"x-nullable"`
 }
 
 // ---------------------------------------------------------------------------

@@ -543,6 +543,86 @@ definitions:
     - resource_count
     - today_orders
     type: object
+  dashboardsvc.DeliveryAddress:
+    properties:
+      address:
+        allOf:
+        - $ref: '#/definitions/dashboardsvc.DeliveryPostalAddress'
+        description: Beckn Address 2.0 (Schema.org PostalAddress).
+      contact:
+        $ref: '#/definitions/dashboardsvc.DeliveryContact'
+      geo:
+        allOf:
+        - $ref: '#/definitions/dashboardsvc.DeliveryGeo'
+        description: Delivery pin from the stop's GeoJSON Point; absent when not sent.
+      instructions:
+        type: string
+      ion:
+        allOf:
+        - $ref: '#/definitions/dashboardsvc.DeliveryIONAddress'
+        description: IONAddress (common/Address/v1) Indonesian details; absent when
+          the buyer app sent none.
+      source:
+        description: 'Where it was read from: stops (the END stop) or deliveryDetails.'
+        enum:
+        - stops
+        - deliveryDetails
+        type: string
+    type: object
+  dashboardsvc.DeliveryContact:
+    properties:
+      name:
+        type: string
+      phone:
+        type: string
+    type: object
+  dashboardsvc.DeliveryGeo:
+    properties:
+      latitude:
+        type: number
+      longitude:
+        type: number
+    type: object
+  dashboardsvc.DeliveryIONAddress:
+    properties:
+      addressType:
+        type: string
+      blockUnit:
+        type: string
+      gpsAccuracyMeters:
+        type: number
+      kabupatenCode:
+        type: string
+      kecamatan:
+        type: string
+      kelurahan:
+        type: string
+      landmark:
+        type: string
+      provinsiCode:
+        type: string
+      receiverInstructions:
+        type: string
+      rt:
+        type: string
+      rw:
+        type: string
+    type: object
+  dashboardsvc.DeliveryPostalAddress:
+    properties:
+      addressCountry:
+        type: string
+      addressLocality:
+        type: string
+      addressRegion:
+        type: string
+      extendedAddress:
+        type: string
+      postalCode:
+        type: string
+      streetAddress:
+        type: string
+    type: object
   dashboardsvc.FulfillmentStatusRequest:
     properties:
       status:
@@ -831,6 +911,12 @@ definitions:
         type: array
       contract:
         $ref: '#/definitions/dashboardsvc.OrderContract'
+      delivery:
+        allOf:
+        - $ref: '#/definitions/dashboardsvc.DeliveryAddress'
+        description: The buyer's delivery address; null when the contract carries
+          none.
+        x-nullable: true
     required:
     - commitments
     - considerations
@@ -2876,8 +2962,10 @@ paths:
       - orders
   /api/v1/orders/{id}:
     get:
-      description: Returns one of the seller's contracts with its commitments (and
-        their offers) and its considerations.
+      description: 'Returns one of the seller''s contracts with its commitments (and
+        their offers), its considerations, and the buyer''s delivery address read
+        from the contract''s delivery performance (IONTradePerformance: the END stop
+        of stops, falling back to deliveryDetails; null when there is none).'
       operationId: getOrder
       parameters:
       - description: Contract (order) id

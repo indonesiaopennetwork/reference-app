@@ -168,11 +168,11 @@ func (h *Handler) HandleListOrders(c *gin.Context) {
 // ---------------------------------------------------------------------------
 
 // HandleGetOrder returns the full detail for a single contract, including
-// commitments and considerations.
+// commitments, considerations and the buyer's delivery address.
 //
 //	@Summary		Get one order with commitments and considerations
 //	@ID			getOrder
-//	@Description	Returns one of the seller's contracts with its commitments (and their offers) and its considerations.
+//	@Description	Returns one of the seller's contracts with its commitments (and their offers), its considerations, and the buyer's delivery address read from the contract's delivery performance (IONTradePerformance: the END stop of stops, falling back to deliveryDetails; null when there is none).
 //	@Tags			orders
 //	@Produce		json
 //	@Security		BearerAuth
@@ -217,10 +217,21 @@ func (h *Handler) HandleGetOrder(c *gin.Context) {
 		return
 	}
 
+	// contract_attributes holds the full contract only once a status update,
+	// return or cancellation has stored it; LatestContract falls back to the
+	// last init/confirm message. No address is not an error.
+	var delivery *DeliveryAddress
+	if full, err := cancellation.LatestContract(ctx, h.pool, contract.TransactionID, contract.ContractAttributes); err == nil {
+		if b, err := json.Marshal(full); err == nil {
+			delivery = deliveryAddressFromContract(b)
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"contract":       contract,
 		"commitments":    commitments,
 		"considerations": considerations,
+		"delivery":       delivery,
 	})
 }
 

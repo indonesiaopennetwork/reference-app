@@ -75,10 +75,10 @@ func (h *ClientHandler) HandleSelect(c *gin.Context) {
 //	@Produce		json
 //	@Param			request body ClientInitRequest{billing=Billing} true "Request body"
 //	@Success		200 {object} ActionStatusResponse "Init sent (status INIT_SENT)."
-//	@Failure		400 {object} ErrorResponse "Request body missing, not JSON, or missing a required field."
+//	@Failure		400 {object} ErrorResponse "Request body missing, not JSON, or missing a required field; or billing doesn't fit the ION address schema (invalid billing details: e.g. kodepos not 5 digits, unknown provinsiCode)."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Failure		409 {object} ErrorResponse "The quote is no longer available (an item was marked CLOSED by the seller, or the quote has no price)."
-//	@Failure		500 {object} ErrorResponse "Transaction or on_select snapshot not found, invalid billing, DB error, or adapter failure."
+//	@Failure		500 {object} ErrorResponse "Transaction or on_select snapshot not found, DB error, or adapter failure."
 //	@Security		BearerAuth
 //	@Router			/api/v1/init [post]
 func (h *ClientHandler) HandleInit(c *gin.Context) {
@@ -91,7 +91,10 @@ func (h *ClientHandler) HandleInit(c *gin.Context) {
 	if err := h.svc.Init(c.Request.Context(), &req); err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("init failed")
 		status := http.StatusInternalServerError
-		if errors.Is(err, ErrQuoteUnavailable) {
+		switch {
+		case errors.Is(err, ErrInvalidBilling):
+			status = http.StatusBadRequest
+		case errors.Is(err, ErrQuoteUnavailable):
 			status = http.StatusConflict
 		}
 		c.JSON(status, gin.H{"error": err.Error()})

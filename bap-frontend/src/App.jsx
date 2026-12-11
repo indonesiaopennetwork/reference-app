@@ -999,43 +999,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
                     className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
                   />
                 </div>
-                <div className="relative">
-                  <Home className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    type="text" placeholder={t('Street address')}
-                    value={billing.streetAddress}
-                    onChange={e => setBilling(p => ({ ...p, streetAddress: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text" placeholder={t('City')}
-                    value={billing.addressLocality}
-                    onChange={e => setBilling(p => ({ ...p, addressLocality: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                  <input
-                    type="text" placeholder={t('State')}
-                    value={billing.addressRegion}
-                    onChange={e => setBilling(p => ({ ...p, addressRegion: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <input
-                    type="text" placeholder={t('Pincode')}
-                    value={billing.postalCode}
-                    onChange={e => setBilling(p => ({ ...p, postalCode: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                  <input
-                    type="text" placeholder={t('Country (e.g. IN)')}
-                    value={billing.addressCountry}
-                    onChange={e => setBilling(p => ({ ...p, addressCountry: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
+                <DeliveryAddressFields billing={billing} setBilling={setBilling} />
               </div>
             </motion.div>
           </div>
@@ -1065,7 +1029,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               <p><span className="text-slate-400">{t('Name:')}</span> {billing.name || t('Customer')}</p>
               <p><span className="text-slate-400">{t('Phone:')}</span> {billing.phone || '—'}</p>
               {billing.email && <p><span className="text-slate-400">{t('Email:')}</span> {billing.email}</p>}
-              <p><span className="text-slate-400">{t('Address:')}</span> {[billing.streetAddress, billing.addressLocality, billing.addressRegion, billing.postalCode].filter(Boolean).join(', ') || '—'}</p>
+              <p><span className="text-slate-400">{t('Address:')}</span> {formatBillingAddress(billing) || '—'}</p>
             </div>
           </motion.div>
         )}
@@ -1252,38 +1216,206 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
   );
 }
 
+/* ─────────────────── Delivery address (ION) ────────────────────────────── */
+
+// The buyer's delivery address in the shape of ION's IONAddress
+// (common/Address/v1): the Beckn/Schema.org PostalAddress fields plus the
+// Indonesian details. The BAP sends it as the delivery performance's
+// deliveryDetails and END stop (IONTradePerformance).
+const EMPTY_BILLING = {
+  name: '', email: '', phone: '',
+  streetAddress: '', extendedAddress: '', addressLocality: '', addressRegion: '',
+  postalCode: '', addressCountry: 'ID',
+  provinsiCode: '', kabupatenCode: '', kecamatan: '', kelurahan: '', rt: '', rw: '',
+  addressType: '', landmark: '', blockUnit: '', receiverInstructions: '',
+  latitude: null, longitude: null, gpsAccuracyMeters: null,
+};
+
+// BPS province codes, IONAddress.provinsiCode's enum.
+const PROVINCES = [
+  ['BPS-11', 'Aceh'], ['BPS-12', 'Sumatera Utara'], ['BPS-13', 'Sumatera Barat'],
+  ['BPS-14', 'Riau'], ['BPS-15', 'Jambi'], ['BPS-16', 'Sumatera Selatan'],
+  ['BPS-17', 'Bengkulu'], ['BPS-18', 'Lampung'], ['BPS-19', 'Kepulauan Bangka Belitung'],
+  ['BPS-21', 'Kepulauan Riau'], ['BPS-31', 'DKI Jakarta'], ['BPS-32', 'Jawa Barat'],
+  ['BPS-33', 'Jawa Tengah'], ['BPS-34', 'DI Yogyakarta'], ['BPS-35', 'Jawa Timur'],
+  ['BPS-36', 'Banten'], ['BPS-51', 'Bali'], ['BPS-52', 'Nusa Tenggara Barat'],
+  ['BPS-53', 'Nusa Tenggara Timur'], ['BPS-61', 'Kalimantan Barat'], ['BPS-62', 'Kalimantan Tengah'],
+  ['BPS-63', 'Kalimantan Selatan'], ['BPS-64', 'Kalimantan Timur'], ['BPS-65', 'Kalimantan Utara'],
+  ['BPS-71', 'Sulawesi Utara'], ['BPS-72', 'Sulawesi Tengah'], ['BPS-73', 'Sulawesi Selatan'],
+  ['BPS-74', 'Sulawesi Tenggara'], ['BPS-75', 'Gorontalo'], ['BPS-76', 'Sulawesi Barat'],
+  ['BPS-81', 'Maluku'], ['BPS-82', 'Maluku Utara'], ['BPS-91', 'Papua Barat'],
+  ['BPS-92', 'Papua Barat Daya'], ['BPS-94', 'Papua'],
+];
+
+const ADDRESS_TYPES = [
+  ['HOME', 'Home'], ['OFFICE', 'Office'], ['APARTMENT', 'Apartment'],
+  ['BOARDING_HOUSE', 'Boarding house (kost)'], ['WAREHOUSE', 'Warehouse'],
+  ['PO_BOX', 'PO box'], ['PICKUP_POINT', 'Pickup point'], ['OTHER', 'Other'],
+];
+
+function formatBillingAddress(b) {
+  const rtrw = b.rt || b.rw ? `RT ${b.rt || '-'}/RW ${b.rw || '-'}` : '';
+  return [b.streetAddress, b.blockUnit, rtrw, b.kelurahan, b.kecamatan,
+    b.addressLocality, b.addressRegion, b.postalCode].filter(Boolean).join(', ');
+}
+
+const FIELD_CLS = 'w-full bg-slate-900 border border-white/10 rounded-lg px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors';
+
+function DeliveryAddressFields({ billing, setBilling }) {
+  const { t } = useI18n();
+  const [locating, setLocating] = useState(false);
+  const [locError, setLocError] = useState('');
+  const set = (k) => (e) => setBilling(p => ({ ...p, [k]: e.target.value }));
+  const digits = (k, max) => (e) => setBilling(p => ({ ...p, [k]: e.target.value.replace(/\D/g, '').slice(0, max) }));
+  const isID = (billing.addressCountry || 'ID').toUpperCase() === 'ID';
+  const postalBad = isID && billing.postalCode && !/^[0-9]{5}$/.test(billing.postalCode);
+  const kabBad = billing.kabupatenCode && billing.provinsiCode &&
+    billing.kabupatenCode.length === 4 && billing.kabupatenCode.slice(0, 2) !== billing.provinsiCode.slice(4);
+  const hasPin = billing.latitude != null && billing.longitude != null;
+
+  const pickProvince = (e) => {
+    const code = e.target.value;
+    const name = PROVINCES.find(([c]) => c === code)?.[1];
+    setBilling(p => ({ ...p, provinsiCode: code, addressRegion: name || p.addressRegion }));
+  };
+
+  const locate = () => {
+    if (!navigator.geolocation) { setLocError(t('Location is not available in this browser.')); return; }
+    setLocating(true); setLocError('');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setBilling(p => ({
+          ...p,
+          latitude: +pos.coords.latitude.toFixed(6),
+          longitude: +pos.coords.longitude.toFixed(6),
+          gpsAccuracyMeters: Math.round(pos.coords.accuracy),
+        }));
+        setLocating(false);
+      },
+      (err) => { setLocError(err.message); setLocating(false); },
+      { enableHighAccuracy: true, timeout: 15000 },
+    );
+  };
+
+  return (
+    <>
+      <div className="relative">
+        <Home className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+        <input type="text" placeholder={t('Street address')} value={billing.streetAddress}
+          onChange={set('streetAddress')} className={`${FIELD_CLS} pl-9`} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input type="text" placeholder={t('Block / floor / unit')} value={billing.blockUnit}
+          onChange={set('blockUnit')} className={FIELD_CLS} />
+        <select value={billing.addressType} onChange={set('addressType')} className={FIELD_CLS}>
+          <option value="">{t('Address type')}</option>
+          {ADDRESS_TYPES.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+        </select>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <input type="text" inputMode="numeric" placeholder="RT" value={billing.rt}
+          onChange={digits('rt', 3)} className={FIELD_CLS} />
+        <input type="text" inputMode="numeric" placeholder="RW" value={billing.rw}
+          onChange={digits('rw', 3)} className={FIELD_CLS} />
+        <input type="text" placeholder={t('Kelurahan / desa')} value={billing.kelurahan}
+          onChange={set('kelurahan')} className={`${FIELD_CLS} col-span-2`} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input type="text" placeholder={t('Kecamatan')} value={billing.kecamatan}
+          onChange={set('kecamatan')} className={FIELD_CLS} />
+        <input type="text" placeholder={t('City / regency')} value={billing.addressLocality}
+          onChange={set('addressLocality')} className={FIELD_CLS} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <select value={billing.provinsiCode} onChange={pickProvince} className={FIELD_CLS}>
+          <option value="">{t('Province')}</option>
+          {PROVINCES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
+        </select>
+        <input type="text" inputMode="numeric" placeholder={t('Regency/city code (BPS, 4 digits)')}
+          value={billing.kabupatenCode} onChange={digits('kabupatenCode', 4)}
+          className={`${FIELD_CLS} ${kabBad ? 'border-rose-500/50' : ''}`} />
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <input type="text" inputMode="numeric" placeholder={t('Postal code')} value={billing.postalCode}
+          onChange={set('postalCode')} className={`${FIELD_CLS} ${postalBad ? 'border-rose-500/50' : ''}`} />
+        <input type="text" placeholder={t('Country (e.g. ID)')} value={billing.addressCountry}
+          onChange={set('addressCountry')} className={FIELD_CLS} />
+      </div>
+      {(postalBad || kabBad) && (
+        <p className="text-[11px] text-rose-400">
+          {postalBad ? t('Indonesian postal codes have 5 digits.') : t('This regency/city code is not in the selected province.')}
+        </p>
+      )}
+      <input type="text" placeholder={t('Landmark (e.g. next to the mosque)')} value={billing.landmark}
+        onChange={set('landmark')} className={FIELD_CLS} />
+      <textarea rows={2} maxLength={500} placeholder={t('Delivery instructions')}
+        value={billing.receiverInstructions} onChange={set('receiverInstructions')}
+        className={`${FIELD_CLS} resize-none`} />
+      <div className="flex items-center gap-2 text-[11px]">
+        <button type="button" onClick={locate} disabled={locating}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10 disabled:opacity-50 transition-colors">
+          <MapPin className="w-3 h-3" /> {locating ? t('Locating…') : hasPin ? t('Update pin') : t('Pin my location')}
+        </button>
+        {hasPin && (
+          <>
+            <span className="text-slate-400 font-mono">
+              {billing.latitude}, {billing.longitude}{billing.gpsAccuracyMeters != null ? ` ±${billing.gpsAccuracyMeters} m` : ''}
+            </span>
+            <button type="button" className="text-slate-500 hover:text-rose-400"
+              onClick={() => setBilling(p => ({ ...p, latitude: null, longitude: null, gpsAccuracyMeters: null }))}>
+              {t('Remove')}
+            </button>
+          </>
+        )}
+        {locError && <span className="text-rose-400">{locError}</span>}
+      </div>
+    </>
+  );
+}
+
 /* ─────────────────── Sample billing profiles ───────────────────────────── */
 
 const BILLING_PROFILES = [
   {
+    ...EMPTY_BILLING,
     name: 'Reza Pratama',
     email: 'reza.pratama@example.id',
     phone: '+6281234567890',
-    streetAddress: 'Jl. Sudirman No. 52, Senayan',
-    addressLocality: 'Jakarta Selatan',
+    streetAddress: 'Jl. Pintu Satu Senayan No. 52',
+    addressLocality: 'Jakarta Pusat',
     addressRegion: 'DKI Jakarta',
     postalCode: '10270',
-    addressCountry: 'ID',
+    provinsiCode: 'BPS-31', kabupatenCode: '3173',
+    kecamatan: 'Tanah Abang', kelurahan: 'Gelora', rt: '02', rw: '03',
+    addressType: 'OFFICE', landmark: 'Seberang Gelora Bung Karno',
   },
   {
+    ...EMPTY_BILLING,
     name: 'Siti Rahmawati',
     email: 'siti.rahmawati@example.id',
     phone: '+6282112345678',
-    streetAddress: 'Jl. Ir. H. Juanda No. 88, Dago',
-    addressLocality: 'Bandung',
+    streetAddress: 'Jl. Ir. H. Juanda No. 88',
+    addressLocality: 'Kota Bandung',
     addressRegion: 'Jawa Barat',
     postalCode: '40135',
-    addressCountry: 'ID',
+    provinsiCode: 'BPS-32', kabupatenCode: '3273',
+    kecamatan: 'Coblong', kelurahan: 'Dago', rt: '05', rw: '01',
+    addressType: 'HOME', landmark: 'Dekat Taman Cikapayang',
+    receiverInstructions: 'Telepon dulu sebelum sampai.',
   },
   {
+    ...EMPTY_BILLING,
     name: 'Budi Santoso',
     email: 'budi.santoso@example.id',
     phone: '+6281398765432',
-    streetAddress: 'Jl. Tunjungan No. 21, Genteng',
-    addressLocality: 'Surabaya',
+    streetAddress: 'Jl. Tunjungan No. 21',
+    addressLocality: 'Kota Surabaya',
     addressRegion: 'Jawa Timur',
     postalCode: '60275',
-    addressCountry: 'ID',
+    provinsiCode: 'BPS-35', kabupatenCode: '3578',
+    kecamatan: 'Genteng', kelurahan: 'Genteng', rt: '01', rw: '04',
+    addressType: 'APARTMENT', blockUnit: 'Tower B Lantai 7 Unit 12',
+    receiverInstructions: 'Titipkan di resepsionis lobi.',
   },
 ];
 let _billingIdx = 0;
@@ -2545,10 +2677,7 @@ export default function App() {
   const [searchNoResponse, setSearchNoResponse] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
   const [sortBy, setSortBy] = useState('default');
-  const [billing, setBilling] = useState({
-    name: '', email: '', phone: '',
-    streetAddress: '', addressLocality: '', addressRegion: '', postalCode: '', addressCountry: 'ID',
-  });
+  const [billing, setBilling] = useState({ ...EMPTY_BILLING });
   const debounceRef = useRef(null);
   const [authReady, setAuthReady] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -2631,7 +2760,7 @@ export default function App() {
           const snap = JSON.parse(localStorage.getItem(PENDING_PAYMENT_CART_KEY) || 'null');
           if (snap?.txnId === txnId) {
             if (Array.isArray(snap.cart)) setCart(snap.cart);
-            if (snap.billing) setBilling(snap.billing);
+            if (snap.billing) setBilling({ ...EMPTY_BILLING, ...snap.billing });
           }
         } catch { /* storage blocked or bad JSON: nothing to restore */ }
         setCartCheckout(true);
@@ -2896,13 +3025,12 @@ export default function App() {
         body: JSON.stringify({
           transaction_id: transaction.id,
           billing: {
+            ...billing,
             name: billing.name || 'Customer',
-            email: billing.email || '',
             phone: billing.phone || '9999999999',
             streetAddress: billing.streetAddress || 'TBD',
             addressLocality: billing.addressLocality || 'TBD',
             addressRegion: billing.addressRegion || 'TBD',
-            postalCode: billing.postalCode || '000000',
             addressCountry: billing.addressCountry || 'ID',
           },
         }),
@@ -3077,7 +3205,7 @@ export default function App() {
     setCartCheckout(false);
     setTransaction(null);
     setCart([]);
-    setBilling({ name: '', email: '', phone: '', streetAddress: '', addressLocality: '', addressRegion: '', postalCode: '', addressCountry: 'ID' });
+    setBilling({ ...EMPTY_BILLING });
     setIsCartOpen(false);
   };
 

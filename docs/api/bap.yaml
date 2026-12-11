@@ -49,20 +49,79 @@ definitions:
   clientsvc.Billing:
     properties:
       addressCountry:
+        description: ISO-3166-1 alpha-2; defaults to ID.
+        example: ID
         type: string
       addressLocality:
+        example: Jakarta Selatan
         type: string
       addressRegion:
+        example: DKI Jakarta
+        type: string
+      addressType:
+        enum:
+        - HOME
+        - OFFICE
+        - APARTMENT
+        - BOARDING_HOUSE
+        - WAREHOUSE
+        - PO_BOX
+        - PICKUP_POINT
+        - OTHER
+        type: string
+      blockUnit:
+        example: Blok A3 Lantai 12 Unit 05
         type: string
       email:
         type: string
+      extendedAddress:
+        example: Apt 4B
+        type: string
+      gpsAccuracyMeters:
+        example: 10
+        type: number
+      kabupatenCode:
+        description: 4-digit BPS kabupaten/kota code, within provinsiCode.
+        example: "3174"
+        type: string
+      kecamatan:
+        example: Kebayoran Baru
+        type: string
+      kelurahan:
+        example: Senayan
+        type: string
+      landmark:
+        type: string
+      latitude:
+        description: Delivery pin; latitude and longitude go together.
+        example: -6.2183
+        type: number
+      longitude:
+        example: 106.8027
+        type: number
       name:
         type: string
       phone:
         type: string
       postalCode:
+        description: 5-digit kodepos when addressCountry is ID.
+        example: "12190"
+        type: string
+      provinsiCode:
+        description: BPS province code; a bare two-digit code (31) is accepted too.
+        example: BPS-31
+        type: string
+      receiverInstructions:
+        description: At most 500 characters; also the stop's instructions.
+        type: string
+      rt:
+        example: "02"
+        type: string
+      rw:
+        example: "03"
         type: string
       streetAddress:
+        example: Jl. Sudirman No. 52
         type: string
     type: object
   clientsvc.CancelItem:
@@ -1414,7 +1473,9 @@ paths:
           schema:
             $ref: '#/definitions/clientsvc.ActionStatusResponse'
         "400":
-          description: Request body missing, not JSON, or missing a required field.
+          description: 'Request body missing, not JSON, or missing a required field;
+            or billing doesn''t fit the ION address schema (invalid billing details:
+            e.g. kodepos not 5 digits, unknown provinsiCode).'
           schema:
             $ref: '#/definitions/clientsvc.ErrorResponse'
         "401":
@@ -1428,8 +1489,8 @@ paths:
           schema:
             $ref: '#/definitions/clientsvc.ErrorResponse'
         "500":
-          description: Transaction or on_select snapshot not found, invalid billing,
-            DB error, or adapter failure.
+          description: Transaction or on_select snapshot not found, DB error, or adapter
+            failure.
           schema:
             $ref: '#/definitions/clientsvc.ErrorResponse'
       security:
