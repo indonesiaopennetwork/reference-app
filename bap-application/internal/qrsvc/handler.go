@@ -81,6 +81,9 @@ type SettingsResponse struct {
 	Enabled bool `json:"enabled"`
 	// The scan simulator's demo scenarios are available.
 	DemoEnabled bool `json:"demo_enabled"`
+	// Orders are paid online (PAYMENT_MODE=doku): placing one opens DOKU's
+	// payment page. Demo orders never are.
+	OnlinePayment bool `json:"online_payment"`
 }
 
 // HandleSettings tells the QR pages which options this BAP has.
@@ -92,7 +95,7 @@ type SettingsResponse struct {
 //	@Success		200	{object}	SettingsResponse
 //	@Router			/api/v1/qr/settings [get]
 func (h *Handler) HandleSettings(c *gin.Context) {
-	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled})
+	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled, OnlinePayment: h.svc.cfg.UsesDoku()})
 }
 
 // HandlePacket returns a packet's public view.
@@ -207,7 +210,7 @@ func (h *Handler) HandleCheckout(c *gin.Context) {
 //
 //	@Summary		Place a QR order (Beckn confirm)
 //	@ID				qrPlaceOrder
-//	@Description	Sends confirm for an order whose on_init is in (AWAITING_CONFIRM), at the total the buyer agreed to. Payment is not collected in this flow yet.
+//	@Description	Places an order whose on_init is in (AWAITING_CONFIRM), at the total the buyer agreed to. PAYMENT_MODE=direct (and demo orders): sends confirm with a mock payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT and the answer carries payment_url (DOKU's hosted payment page); DOKU's notification confirms it. An AWAITING_PAYMENT order can be placed again to retry the payment.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
@@ -216,6 +219,7 @@ func (h *Handler) HandleCheckout(c *gin.Context) {
 //	@Param			request				body		PlaceOrderRequest	true	"Request body"
 //	@Success		200					{object}	OrderView
 //	@Failure		409					{object}	ErrorResponse	"QUOTE_CHANGED / INVALID_STATE"
+//	@Failure		502					{object}	ErrorResponse	"PAYMENT_UNAVAILABLE"
 //	@Router			/api/v1/qr/orders/{id}/place [post]
 func (h *Handler) HandlePlaceOrder(c *gin.Context) {
 	var req PlaceOrderRequest

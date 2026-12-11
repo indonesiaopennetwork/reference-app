@@ -783,7 +783,7 @@ function QrStudio({ packet, navigate }) {
 
 const ORDER_TONE = {
   CONFIRMED: 'text-emerald-300', CONFIRM_SENT: 'text-emerald-200',
-  AWAITING_CONFIRM: 'text-amber-300', INIT_SENT: 'text-amber-200', QUOTED: 'text-slate-300', FAILED: 'text-rose-300',
+  AWAITING_CONFIRM: 'text-amber-300', AWAITING_PAYMENT: 'text-amber-300', INIT_SENT: 'text-amber-200', QUOTED: 'text-slate-300', FAILED: 'text-rose-300',
 };
 
 function PacketOrders({ packetId }) {

@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
-  MapPin, Minus, Plus, Store, Truck, HandCoins, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, LocateFixed, LocateOff,
+  MapPin, Minus, Plus, Store, Truck, HandCoins, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, LocateFixed, LocateOff, ExternalLink,
 } from 'lucide-react';
 import { LanguageToggle, useI18n } from '../i18n.jsx';
 import { basePath, captureTokenFromUrl, getToken } from '../auth.js';
@@ -18,17 +18,44 @@ import { cx, inputClass } from './styles.js';
 //   → details + checkout (Beckn init) → place order (Beckn confirm).
 // A packet has no location of its own: the same QR works anywhere, and
 // delivery goes to where the buyer scanned (the BAP fixes it at resolve).
-// Payment is not collected in this flow yet.
+// Payment: when the BAP takes payment online (PAYMENT_MODE=doku), placing
+// the order opens DOKU's payment page; DOKU sends the buyer back to
+// ?packet_id=…&qr_payment=<transaction id>, and the order is confirmed once
+// DOKU reports the payment. Otherwise the order is confirmed at once.
 // Progress is kept in sessionStorage so a reload resumes the same checkout.
 
 const SESSION_KEY = id => `qr.checkout.${id}`;
 const BUYER_KEY = 'qr.buyer';
+// PENDING_PAY_KEY keeps { packetId, session } while the buyer is on DOKU's
+// page, in case the browser comes back in a new tab (sessionStorage gone).
+const PENDING_PAY_KEY = 'qr.pendingPayment';
 
 function readJSON(storage, key) {
   try { return JSON.parse(storage.getItem(key) || 'null'); } catch { return null; }
 }
 function writeJSON(storage, key, value) {
   try { value == null ? storage.removeItem(key) : storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ }
+}
+
+// sessionOnLoad is this tab's checkout for the packet. Coming back from DOKU
+// (?qr_payment=<transaction id>), the checkout saved before leaving is put
+// back if this tab lost it, and the payment params leave the URL.
+function sessionOnLoad(packetId) {
+  let s = readJSON(sessionStorage, SESSION_KEY(packetId));
+  const params = new URLSearchParams(window.location.search);
+  const paying = params.get('qr_payment');
+  if (!paying) return s;
+  const saved = readJSON(localStorage, PENDING_PAY_KEY);
+  if (s?.transactionId !== paying && saved?.packetId === packetId && saved.session?.transactionId === paying) {
+    s = saved.session;
+    writeJSON(sessionStorage, SESSION_KEY(packetId), s);
+  }
+  writeJSON(localStorage, PENDING_PAY_KEY, null);
+  params.delete('qr_payment');
+  params.delete('qr_payment_back');
+  const qs = params.toString();
+  window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
+  return s;
 }
 
 // The map (Leaflet) loads only when the buyer has to place the pin.
@@ -101,7 +128,11 @@ export default function QrBuyer() {
   const [resolved, setResolved] = useState(null);
   const [quote, setQuote] = useState(null);
   const [amount, setAmount] = useState(null); // order total to place (resumed order)
-  const [session, setSessionState] = useState(() => readJSON(sessionStorage, SESSION_KEY(packetId)));
+  const [session, setSessionState] = useState(() => sessionOnLoad(packetId));
+  // Orders are paid on DOKU's page (never a demo order's).
+  const [onlinePayment, setOnlinePayment] = useState(false);
+  const pays = onlinePayment && !demo;
+  const [paymentUrl, setPaymentUrl] = useState(null); // DOKU page to open in a new tab (framed only)
   const [error, setError] = useState(() => (packetId ? null : new QrError(404, 'PACKET_NOT_FOUND', 'This link has no packet id')));
   const [notice, setNotice] = useState(null);
 
@@ -190,11 +221,12 @@ export default function QrBuyer() {
     if (new URLSearchParams(window.location.search).get('token')) captureTokenFromUrl();
     if (!packetId) return;
     qrApi.packet(packetId).then(setPacket).catch(() => {});
+    qrApi.settings().then(st => setOnlinePayment(Boolean(st?.online_payment))).catch(() => {});
     const s = readJSON(sessionStorage, SESSION_KEY(packetId));
     if (s?.transactionId && s?.guestToken) {
       qrApi.order(s.transactionId, s.guestToken).then(o => {
         if (o.state === 'AWAITING_CONFIRM') { setAmount(o.total); setStage('place'); }
-        else if (['CONFIRM_SENT', 'CONFIRMED', 'FAILED'].includes(o.state)) setStage('order');
+        else if (['AWAITING_PAYMENT', 'CONFIRM_SENT', 'CONFIRMED', 'FAILED'].includes(o.state)) setStage('order');
         else resolve();
       }).catch(() => resolve());
     } else {
@@ -228,9 +260,25 @@ export default function QrBuyer() {
     }
   };
 
-  // Beckn confirm at the agreed total; errors go back to the caller.
+  // Place the order at the agreed total; errors go back to the caller. With
+  // online payment the answer has DOKU's payment_url: the browser goes there
+  // (the returned promise never settles, so buttons stay busy meanwhile).
+  // Inside a frame (the console's scan simulator) the payment page opens in a
+  // new tab instead (payment pages refuse to be framed): the buyer clicks
+  // "Open payment page" (a click, so no popup blocker), and this frame waits
+  // on the order like a phone that came back.
   const placeOrder = async total => {
-    await qrApi.placeOrder(session.transactionId, total, session.guestToken);
+    const o = await qrApi.placeOrder(session.transactionId, total, session.guestToken);
+    if (o?.payment_url) {
+      writeJSON(localStorage, PENDING_PAY_KEY, { packetId, session });
+      if (window.top !== window.self) {
+        setPaymentUrl(o.payment_url);
+        setStage('order');
+        return;
+      }
+      window.location.assign(o.payment_url);
+      return new Promise(() => {});
+    }
     setStage('order');
   };
 
@@ -291,12 +339,13 @@ export default function QrBuyer() {
             quote={quote}
             guestToken={session?.guestToken}
             onBack={() => setStage('choose')}
+            pays={pays}
             onPlace={placeOrder}
             onExpired={restart}
           />
         )}
-        {stage === 'place' && session && <PlaceOrder amount={amount} onPlace={placeOrder} onExpired={restart} />}
-        {stage === 'order' && session && <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} onNew={restart} />}
+        {stage === 'place' && session && <PlaceOrder amount={amount} pays={pays} onPlace={placeOrder} onExpired={restart} />}
+        {stage === 'order' && session && <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} paymentUrl={paymentUrl} onPay={placeOrder} onNew={restart} />}
       </main>
     </div>
   );
@@ -681,7 +730,7 @@ const Row = ({ label, value }) => (
   <div className="flex justify-between text-slate-300"><dt>{label}</dt><dd>{value}</dd></div>
 );
 
-function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
+function Review({ quote, guestToken, pays, onBack, onPlace, onExpired }) {
   const { t } = useI18n();
   const nodeOk = quote.node.allow_node_as_delivery;
   const saved = readJSON(localStorage, BUYER_KEY) || {};
@@ -739,7 +788,7 @@ function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
           <PriceRows pricing={changed.pricing} />
           {failure && <Alert tone="error" title={t('Couldn\'t place the order')}><p>{failure.message}</p></Alert>}
           <Button size="lg" className="w-full" busy={busy} onClick={acceptChanged}>
-            {t('Accept and place order · {total}', { total: rupiah(changed.pricing.grand_total) })}
+            {t(pays ? 'Accept and pay · {total}' : 'Accept and place order · {total}', { total: rupiah(changed.pricing.grand_total) })}
           </Button>
           <Button variant="ghost" className="w-full" onClick={onExpired}>{t('Cancel and start over')}</Button>
         </div>
@@ -809,7 +858,9 @@ function Review({ quote, guestToken, onBack, onPlace, onExpired }) {
       )}
 
       <Button type="submit" size="lg" className="w-full" busy={busy}>
-        {busy ? t('Placing your order…') : t('Place order · {total}', { total: rupiah(quote.pricing.grand_total) })}
+        {busy
+          ? t(pays ? 'Opening the payment page…' : 'Placing your order…')
+          : t(pays ? 'Continue to payment · {total}' : 'Place order · {total}', { total: rupiah(quote.pricing.grand_total) })}
       </Button>
     </form>
   );
@@ -830,7 +881,7 @@ function ModeOption({ active, disabled, onClick, icon, title, detail }) {
 
 // PlaceOrder: an order whose checkout is done but not yet placed (e.g. the
 // page was reloaded in between). Placing sends Beckn confirm.
-function PlaceOrder({ amount, onPlace, onExpired }) {
+function PlaceOrder({ amount, pays, onPlace, onExpired }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -844,9 +895,9 @@ function PlaceOrder({ amount, onPlace, onExpired }) {
       <div className="flex flex-col items-center gap-3 text-center">
         <p className="text-xs font-bold tracking-[0.2em] text-slate-400 uppercase">{t('Ready to order')}</p>
         <p className="text-3xl font-bold text-white">{rupiah(amount)}</p>
-        <p className="text-sm text-slate-400">{t('Your details are with the merchant. Place the order to confirm it.')}</p>
+        <p className="text-sm text-slate-400">{pays ? t('Your details are with the merchant. Pay to place the order.') : t('Your details are with the merchant. Place the order to confirm it.')}</p>
         {error && <Alert tone="error" title={t('Couldn\'t place the order')}><p>{error.message}</p></Alert>}
-        <Button size="lg" className="w-full" busy={busy} onClick={place}>{t('Place order')}</Button>
+        <Button size="lg" className="w-full" busy={busy} onClick={place}>{t(pays ? 'Continue to payment' : 'Place order')}</Button>
         <Button variant="ghost" className="w-full" onClick={onExpired}>{t('Cancel and start over')}</Button>
       </div>
     </Card>
@@ -860,7 +911,54 @@ const FULFILMENT_LABELS = {
   OUT_FOR_DELIVERY: 'Out for delivery', IN_TRANSIT: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Delivered',
 };
 
-function OrderTracking({ transactionId, guestToken, onNew }) {
+// AwaitingPayment: the order is waiting for its DOKU payment. The page keeps
+// polling; DOKU's notification moves it on (paid → confirmed). The buyer can
+// open the payment page again (came back without paying, or it failed).
+function AwaitingPayment({ order, paymentUrl, onPay, onNew }) {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const pay = async () => {
+    setBusy(true);
+    setError(null);
+    try { await onPay(order.total); } catch (e) { setError(e); } finally { setBusy(false); }
+  };
+  const paid = order.payment_status === 'PAID';
+  const failed = ['FAILED', 'EXPIRED'].includes(order.payment_status);
+  return (
+    <Card>
+      <div className="flex flex-col items-center gap-3 text-center">
+        {paid ? <Spinner /> : failed ? <AlertCircle className="w-12 h-12 text-amber-300" /> : <Receipt className="w-12 h-12 text-brand" />}
+        <p className="text-xl font-bold text-white">
+          {paid ? t('Payment received') : failed ? t('Payment didn\'t go through') : t('Waiting for your payment')}
+        </p>
+        <p className="text-sm text-slate-400">
+          {paid ? t('Confirming your order with {m}…', { m: order.provider_name })
+            : failed ? t('No money was taken for this attempt. You can try again.')
+              : t('If you have paid, this page updates in a moment.')}
+        </p>
+        <p className="text-3xl font-bold text-white">{rupiah(order.total)}</p>
+        {error && <Alert tone="error" title={t('Couldn\'t open the payment page')}><p>{error.message}</p></Alert>}
+        {!paid && (
+          <>
+            {paymentUrl && !failed ? (
+              <Button size="lg" className="w-full" onClick={() => window.open(paymentUrl, '_blank', 'noopener')}>
+                {t('Open payment page')} <ExternalLink className="w-4 h-4" />
+              </Button>
+            ) : (
+              <Button size="lg" className="w-full" busy={busy} onClick={pay}>
+                {failed ? t('Try again · {total}', { total: rupiah(order.total) }) : t('Pay · {total}', { total: rupiah(order.total) })}
+              </Button>
+            )}
+            <Button variant="ghost" className="w-full" onClick={onNew}>{t('Cancel and start over')}</Button>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function OrderTracking({ transactionId, guestToken, paymentUrl, onPay, onNew }) {
   const { t } = useI18n();
   const [order, setOrder] = useState(null);
   const [error, setError] = useState(null);
@@ -869,10 +967,14 @@ function OrderTracking({ transactionId, guestToken, onNew }) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const id = setInterval(() => { if (!document.hidden) load(); }, 5000);
-    return () => clearInterval(id);
+    // Back on this tab (e.g. after paying in another one): refresh at once.
+    const onVisible = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
   }, [load]);
 
   if (!order) return error ? <Alert tone="error">{error.message}</Alert> : <Card><div className="flex justify-center py-8"><Spinner /></div></Card>;
+  if (order.state === 'AWAITING_PAYMENT') return <AwaitingPayment order={order} paymentUrl={paymentUrl} onPay={onPay} onNew={onNew} />;
 
   const confirmed = order.state === 'CONFIRMED' || ['CONFIRMED', 'COMPLETE', 'STATUS_SENT', 'UPDATE_SENT', 'CANCEL_SENT', 'RATE_SENT', 'SUPPORT_SENT'].includes(order.transaction_status);
   const cancelled = order.transaction_status === 'CANCELLED';

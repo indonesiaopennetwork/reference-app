@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -367,9 +368,6 @@ func (s *Service) Quote(ctx context.Context, req QuoteRequest, guestToken string
 	if c.demoScenario != "" {
 		return s.quoteDemo(ctx, c, lines)
 	}
-	if err := s.paymentSupported(); err != nil {
-		return nil, err
-	}
 	if buyerSubject == nil {
 		buyerSubject = c.buyerSubject
 	}
@@ -479,7 +477,7 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 		return nil, newErr(400, "INVALID_UNIT", "House / room / landmark can be up to 100 characters")
 	}
 
-	billing := map[string]string{
+	billing := map[string]any{
 		"name": name, "phone": phone, "email": strings.TrimSpace(req.BuyerEmail),
 		"addressRegion": "", "postalCode": "00000", "addressCountry": "ID",
 	}
@@ -493,6 +491,9 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 		}
 		billing["streetAddress"] = deliveryStreet(unit, o.node)
 		billing["addressLocality"] = o.node.Title
+		if o.node.Lat != 0 || o.node.Lon != 0 {
+			billing["latitude"], billing["longitude"] = o.node.Lat, o.node.Lon
+		}
 	case FulfillSelfPickup:
 		unit = ""
 		billing["streetAddress"] = "Self pickup at " + o.providerName
@@ -557,22 +558,23 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 // Place order (Beckn confirm)
 // ---------------------------------------------------------------------------
 
-// PlaceOrder sends confirm for an order whose on_init is in, at the total the
-// buyer agreed to (expectedAmount must equal it, or 409 QUOTE_CHANGED).
-// Payment is not collected in this flow yet; a payment step goes before
-// this call.
+// PlaceOrder places an order whose on_init is in, at the total the buyer
+// agreed to (expectedAmount must equal it, or 409 QUOTE_CHANGED).
+//
+// PAYMENT_MODE=direct (and demo orders): confirm goes out at once with a mock
+// payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT and the
+// answer carries DOKU's payment_url; DOKU's notification confirms it
+// (internal/dokunotifysvc), and Order follows it to CONFIRM_SENT. Placing an
+// AWAITING_PAYMENT order again starts a new payment attempt (the buyer came
+// back without paying, or the payment failed).
 func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRequest, guestToken string) (*OrderView, error) {
 	o, err := s.authorizedOrder(ctx, txnID, guestToken)
 	if err != nil {
 		return nil, err
 	}
-	if o.state != StateAwaitingConfirm {
+	paysOnline := o.demoScenario == "" && s.cfg.UsesDoku()
+	if o.state != StateAwaitingConfirm && !(paysOnline && o.state == StateAwaitingPayment) {
 		return nil, newErr(409, "INVALID_STATE", "This order can't be placed now (it is "+strings.ToLower(o.state)+")")
-	}
-	if o.demoScenario == "" {
-		if err := s.paymentSupported(); err != nil {
-			return nil, err
-		}
 	}
 	if o.total == nil || !sameAmount(*o.total, req.ExpectedAmount) {
 		e := newErr(409, "QUOTE_CHANGED", "The total changed, please review it")
@@ -580,6 +582,9 @@ func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRe
 			e.data = map[string]any{"grand_total": *o.total, "currency": o.currency}
 		}
 		return nil, e
+	}
+	if paysOnline {
+		return s.startPayment(ctx, o, txnID, guestToken)
 	}
 	// Claim the order so a double tap sends one confirm.
 	tag, err := s.pool.Exec(ctx,
@@ -592,6 +597,49 @@ func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRe
 		s.sendConfirm(context.WithoutCancel(ctx), o.txnID, o.demoScenario)
 	}
 	return s.Order(ctx, txnID, guestToken)
+}
+
+// startPayment moves o to AWAITING_PAYMENT and opens a DOKU Checkout session
+// for it (the same as the shop's POST /payment/checkout). DOKU sends the
+// buyer back to this QR order's page: {DOKU_CALLBACK_BASE_URL}/?packet_id=…
+// &qr_payment=<transaction id>, plus &qr_payment_back=1 when they left before
+// paying. A query on the root, not a path, for the reason given in
+// clientsvc.InitiatePayment.
+func (s *Service) startPayment(ctx context.Context, o *storedOrder, txnID, guestToken string) (*OrderView, error) {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE qr_orders SET state = $2, last_error = NULL, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
+		o.txnID, StateAwaitingPayment, o.state)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, newErr(409, "INVALID_STATE", "This order just changed, please reload the page")
+	}
+	returnURL := qrPaymentReturnURL(s.cfg.DokuCallbackBaseURL, o.packetID, o.txnID)
+	res, err := s.beckn.StartDokuCheckout(ctx, o.txnID, returnURL, returnURL+"&qr_payment_back=1")
+	switch {
+	case errors.Is(err, clientsvc.ErrAlreadyPaid), errors.Is(err, clientsvc.ErrPaymentNotAllowed):
+		// Paid already (DOKU's notification is on its way or confirmed it):
+		// the order page follows it from here.
+		return s.Order(ctx, txnID, guestToken)
+	case err != nil:
+		s.log().Err().Error(err).Log("QR payment checkout failed")
+		return nil, newErr(502, "PAYMENT_UNAVAILABLE", "Couldn't open the payment page, please try again")
+	}
+	v, err := s.Order(ctx, txnID, guestToken)
+	if err != nil {
+		return nil, err
+	}
+	v.PaymentURL = res.PaymentURL
+	return v, nil
+}
+
+// qrPaymentReturnURL is where DOKU sends a QR buyer back to: bap-frontend's
+// root with the packet (main.jsx opens the QR page for packet_id) and the
+// order being paid.
+func qrPaymentReturnURL(base, packetID string, txnID uuid.UUID) string {
+	q := url.Values{"packet_id": {packetID}, "qr_payment": {txnID.String()}}
+	return strings.TrimRight(base, "/") + "/?" + q.Encode()
 }
 
 // sendConfirm sends Beckn confirm (or the demo stand-in). A failure leaves
@@ -627,6 +675,23 @@ func (s *Service) Order(ctx context.Context, txnID, guestToken string) (*OrderVi
 	var txnStatus string
 	_ = s.pool.QueryRow(ctx, `SELECT status::text FROM transactions WHERE transaction_id = $1`, o.txnID).Scan(&txnStatus)
 
+	// Paying on DOKU: its notification sent confirm (the transaction moved
+	// past payment), so follow it as an order placed directly.
+	var paymentStatus string
+	if o.state == StateAwaitingPayment {
+		if paymentSettled(txnStatus) {
+			if _, err := s.pool.Exec(ctx,
+				`UPDATE qr_orders SET state = $2, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
+				o.txnID, StateConfirmSent, StateAwaitingPayment); err == nil {
+				o.state = StateConfirmSent
+			}
+		} else {
+			_ = s.pool.QueryRow(ctx,
+				`SELECT status::text FROM payment_sessions WHERE transaction_id = $1 ORDER BY created_at DESC LIMIT 1`,
+				o.txnID).Scan(&paymentStatus)
+		}
+	}
+
 	if o.state == StateConfirmSent && txnStatus != "" && txnStatus != "CONFIRM_SENT" {
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE qr_orders SET state = $2, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
@@ -641,6 +706,7 @@ func (s *Service) Order(ctx context.Context, txnID, guestToken string) (*OrderVi
 		FulfillmentMode: o.fulfillmentMode, UnitLabel: o.unitLabel,
 		BuyerName: o.buyerName, LastError: o.lastError, Node: o.node, CreatedAt: o.createdAt,
 		UpdatedAt: o.updatedAt, Lines: []LineView{}, DemoScenario: o.demoScenario,
+		PaymentStatus: paymentStatus,
 	}
 	for _, l := range o.lines {
 		v.Lines = append(v.Lines, l.view())
@@ -831,13 +897,13 @@ func nonNil(s []string) []string {
 	return s
 }
 
-// paymentSupported refuses a real (non-demo) QR checkout when this BAP takes
-// payment through DOKU (PAYMENT_MODE=doku): QR orders have no DOKU payment
-// step yet, and ClientService.Confirm refuses an order without a PAID DOKU
-// session, so the order would only fail after the buyer placed it.
-func (s *Service) paymentSupported() error {
-	if s.cfg.UsesDoku() {
-		return newErr(409, "PAYMENT_UNAVAILABLE", "QR orders can't be paid online yet, please order from the shop")
+// paymentSettled reports whether a QR order paying on DOKU has gone past
+// payment: its transaction moved on from INIT_RECEIVED / AWAITING_PAYMENT
+// (DOKU's notification sent confirm).
+func paymentSettled(txnStatus string) bool {
+	switch txnStatus {
+	case "", "SELECT_SENT", "QUOTE_RECEIVED", "INIT_SENT", "INIT_RECEIVED", "AWAITING_PAYMENT":
+		return false
 	}
-	return nil
+	return true
 }
