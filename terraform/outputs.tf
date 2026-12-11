@@ -135,6 +135,26 @@ output "zitadel_domain_dns_records" {
   description = "DNS records to create at your registrar for var.zitadel_domain."
 }
 
+output "qr_service_url" {
+  value       = google_cloud_run_v2_service.qr_service.uri
+  description = "qr-service's Cloud Run URL (health: <this>/health, readiness: <this>/ready)."
+}
+
+output "qr_public_base_url" {
+  value       = local.qr_public_base_url
+  description = "Base URL every QR image encodes ({this}/p/{packet id}) -- var.qr_domain if set, else the run.app URL."
+}
+
+output "qr_app_env" {
+  value       = var.qr_app_env
+  description = "qr-service admin mode: staging (shared qr-admin-token, any logged-in bap user) or production (Zitadel qr_admin_role)."
+}
+
+output "qr_domain_dns_records" {
+  value       = var.qr_domain != "" ? google_cloud_run_domain_mapping.qr_service[0].status[0].resource_records : null
+  description = "DNS records to create at your registrar for var.qr_domain (null while qr_domain is unset)."
+}
+
 output "zitadel_machinekey_bucket" {
   value       = google_storage_bucket.zitadel_machinekey.name
   description = "Read the first-boot automation PAT from here, e.g.: gsutil cat gs://<this>/pat.txt -- used by scripts/setup-zitadel-cloud.sh."

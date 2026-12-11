@@ -206,6 +206,9 @@ task deploy:state-bucket PROJECT_ID=<YOUR_PROJECT_ID> REGION=<YOUR_REGION>
 Not committed (already git-ignored). Override `project_id` and supply the
 identity variables that have no default, the Zitadel admin account,
 **and all seven domain variables** — set everything now, not later.
+qr-service needs nothing here by default (`qr_app_env = "staging"`).
+`qr_zitadel_project_id` is only required with `qr_app_env = "production"`
+(see ["qr-service"](#qr-service-qr-code-packets)).
 `cds_discover_url` is optional — by default `bap`'s `CDS_DISCOVER_URL`
 points at the `discovery-service` Cloud Run service this module deploys (a
 same-project, same-operator service, not an external registry endpoint),
@@ -288,7 +291,7 @@ gitignored — never commit it with real values filled in. Then run:
 task deploy:seed-secrets PROJECT_ID=<YOUR_PROJECT_ID>
 ```
 
-### 5. Build and push all 12 images
+### 5. Build and push all 14 images
 
 ```sh
 task deploy:build-all PROJECT_ID=<YOUR_PROJECT_ID> REGION=<YOUR_REGION>
@@ -359,10 +362,10 @@ PROJECT_ID=<YOUR_PROJECT_ID> \
   targeted apply). Fix: `terraform apply -target=google_sql_user.trade` to
   resync, then retry step 1.
 
-### 7. First full apply — expect it to fail on `bap`/`bpp`
+### 7. First full apply — expect it to fail on `bap`/`bpp`/`qr-service`
 
-The databases have no schema yet, and both apps exit if a required startup
-query fails. This is normal for a first deploy:
+The databases have no schema yet, and the apps exit if a required startup
+query fails (`bap` also waits on `qr-service`, whose URL it needs). This is normal for a first deploy:
 
 ```sh
 task deploy:full-apply
@@ -608,6 +611,171 @@ terraform output bap_domain_dns_records
 terraform output landing_page_domain_dns_records
 terraform output zitadel_domain_dns_records
 ```
+
+## qr-service (QR code packets)
+
+`ion-qr-code/` runs as the Cloud Run service `qr-service` (port 8088) with:
+
+- its database `qr_db` on the shared Cloud SQL instance, reached through a `cloudsql-proxy` sidecar;
+- the `migrate-qr` job for its schema;
+- five secrets that Terraform generates itself: `qr-ip-hash-secret`, `qr-bap-service-key`,
+  `qr-service-api-keys`, `qr-coverage-key` and `qr-admin-token`. `seed-secrets.sh` does not change.
+
+`bap` gets `QR_SERVICE_URL`, `QR_SERVICE_KEY` and `QR_COVERAGE_KEY` (plus
+`QR_ADMIN_TOKEN` in staging), which turn on its `/api/v1/qr` routes and the
+`/qr-admin` console. Flow and APIs:
+[docs/qr-checkout.md](../docs/qr-checkout.md), [ion-qr-code/README.md](../ion-qr-code/README.md).
+
+| File | What |
+|---|---|
+| `cloud-run-qr-service.tf` | the service and all its env vars |
+| `cloud-run-jobs.tf` | `migrate-qr` |
+| `sql.tf` | `google_sql_database.qr` |
+| `secrets.tf` | `random_password.qr_*` + secret versions |
+| `cloud-run-bap.tf` | bap's `QR_*` env vars |
+| `iam-invoker.tf` | public invoker (scans are unauthenticated) |
+| `domain-mapping.tf` | optional mapping, only when `qr_domain` is set |
+
+**QR URL.** Every QR image encodes `PUBLIC_BASE_URL/p/<id>`. With `qr_domain`
+unset that is `https://qr-service-<project number>.<region>.run.app` (see
+`terraform output qr_public_base_url`). You can add a domain later. QRs printed
+before the switch keep the run.app URL, and it keeps working while the service
+exists. Switch before printing QRs for real use.
+
+**Admin mode (`qr_app_env`).**
+
+| | `staging` (default) | `production` |
+|---|---|---|
+| Who can manage packets in `/qr-admin` | any user who can log in to the buyer app | only Zitadel users with the `ion_admin` role |
+| How | bap sends the shared `qr-admin-token` (`QR_ADMIN_TOKEN`), which qr-service accepts as `ADMIN_DEV_TOKEN` | bap forwards the user's own token; qr-service checks the role and `qr_zitadel_project_id` |
+| Zitadel setup needed | none | role, grants, "Assert Roles on Authentication", project ID |
+
+Security notes for staging: all packet changes are logged as one "dev admin"
+subject, not the real user. The token lives only in Secret Manager and
+Terraform state. qr-service is public, so anyone holding the token can call its
+admin API directly. Don't use staging for real users or real QR printing.
+
+### Adding qr-service to a running deployment (manual steps)
+
+Prerequisites: run from the repo root, with `gcloud auth login` and
+`gcloud auth application-default login` done and Docker running. Replace
+`<project>` / `<region>` with your own values (`terraform output project_id` / `region`).
+Each step shows the task and the raw commands it runs; use either.
+
+**1. Check tfvars.** No new values are needed for staging.
+```sh
+task tfvars:pull
+```
+Only edit `terraform/terraform.tfvars` to override the default
+(`qr_app_env = "staging"`). No Zitadel setup is needed in staging.
+
+**2. Build and push the two qr images**
+```sh
+task deploy:build-qr PROJECT_ID=<project> REGION=<region>
+# raw:
+gcloud auth configure-docker <region>-docker.pkg.dev --quiet
+cd ion-qr-code
+docker build -t <region>-docker.pkg.dev/<project>/beckn-app/qr-service:latest -f Dockerfile .
+docker push   <region>-docker.pkg.dev/<project>/beckn-app/qr-service:latest
+docker build -t <region>-docker.pkg.dev/<project>/beckn-app/qr-service-migrate:latest -f Dockerfile.migrate .
+docker push   <region>-docker.pkg.dev/<project>/beckn-app/qr-service-migrate:latest
+cd ..
+```
+
+**3. Create the secrets, `qr_db` and the migration job (targeted apply)**
+```sh
+task deploy:qr-prereqs
+# raw: cd terraform && terraform apply -target=... (the targets listed in the task)
+```
+It shows a plan and asks for confirmation. Type `yes` **only if** the plan creates
+exactly 21 items and changes or destroys nothing:
+- 4 `random_password`
+- 5 `google_secret_manager_secret`: `qr-ip-hash-secret`, `qr-bap-service-key`,
+  `qr-service-api-keys`, `qr-coverage-key`, `qr-admin-token`
+- 5 secret versions and 5 `…accessor[...]` bindings
+- `google_sql_database.qr`
+- `google_cloud_run_v2_job.migrate_qr`
+
+**4. Create the qr_db schema.** This must succeed before step 5, because
+qr-service seeds its tenant at startup.
+```sh
+task deploy:migrate-qr
+# raw:
+gcloud run jobs execute migrate-qr --project=<project> --region=<region> --wait
+```
+
+**5. Create qr-service and update bap.** Review first (read-only):
+```sh
+cd terraform && terraform plan && cd ..
+```
+Expect:
+- `+ google_cloud_run_v2_service.qr_service`, with `APP_ENV = "staging"` and an
+  `ADMIN_DEV_TOKEN` env from a secret
+- `+ google_cloud_run_v2_service_iam_member.qr_service_public_invoker`
+- `~ google_cloud_run_v2_service.bap`, with 4 new env vars: `QR_SERVICE_URL`,
+  `QR_SERVICE_KEY`, `QR_COVERAGE_KEY`, `QR_ADMIN_TOKEN`
+- `-/+ null_resource.wire_service_urls` (always replaced; normal)
+- **nothing else destroyed**. If anything else shows up, stop.
+
+Then apply:
+```sh
+task deploy:full-apply      # applies its own saved plan WITHOUT asking
+# raw alternative that DOES ask:
+cd terraform && terraform apply && cd ..
+```
+bap's new revision keeps its current image (`ignore_changes`).
+
+**6. Verify**
+```sh
+QR=$(cd terraform && terraform output -raw qr_service_url)
+curl -s $QR/health; echo; curl -s $QR/ready; echo                    # both OK
+curl -s -o /dev/null -w '%{http_code}\n' $QR/api/v1/packets           # 401 = admin API is protected
+gcloud run jobs executions list --job=migrate-qr --project=<project> --region=<region>
+```
+1. Open `https://<ion_landing_page_domain>/tsp/remiges/cn/qr-admin`. Log in as
+   **any** user, create a packet and activate it. Activation runs the
+   qr-service → bap coverage check.
+2. Download its QR PNG. It should encode
+   `https://qr-service-<project number>.<region>.run.app/p/<id>`.
+3. `curl -si $QR/p/<id>` should return a `302` to
+   `…/tsp/remiges/cn/?packet_id=…&scan_id=…`. Scan it with a phone and check
+   that the buyer page loads the packet.
+
+If something fails:
+- Logs: `gcloud run services logs read qr-service --project=<project> --region=<region>`
+- The revision never becomes ready and the logs say `failed to register tenant`
+  → step 4 didn't run or failed.
+- 401 on `/qr-admin` actions → bap has no `QR_ADMIN_TOKEN` (step 5 not applied).
+- Coverage `NOT_CONFIGURED` → bap is missing `QR_COVERAGE_KEY` (step 5 not applied).
+
+### Later operations
+
+| When | Do |
+|---|---|
+| qr-service code changed | `task redeploy:qr-service` |
+| New migration in `ion-qr-code/db/migrations` | `task redeploy:migrate-qr`, then `task redeploy:qr-service` |
+| Rotate the shared admin token | `cd terraform && terraform apply -replace=random_password.qr_admin_token`, then `task redeploy:qr-service` **and** `task redeploy:bap`. Both must restart to read the new `latest` version. |
+| Custom QR domain (before printing real QRs) | Verify the domain in Search Console. Set `qr_domain = "qr.<domain>"` in tfvars, run `terraform plan` → `task deploy:full-apply`, then create the records from `terraform output qr_domain_dns_records` |
+
+### Switching qr-service to production
+
+1. **Zitadel console** (`https://<zitadel_domain>`): open the project that
+   `setup-zitadel-cloud.sh` created.
+   - Add the role `ion_admin` and grant it to the packet admins.
+   - Turn on **Assert Roles on Authentication**.
+   - Copy the **Project ID**.
+2. **tfvars:** set `qr_app_env = "production"` and
+   `qr_zitadel_project_id = "<id>"`, then run `task tfvars:push`. Terraform refuses
+   production without the project ID.
+3. **Review:** `cd terraform && terraform plan`. Expect only:
+   - `~ qr_service`: `APP_ENV` becomes `production`, `ADMIN_DEV_TOKEN` is removed,
+     `ZITADEL_PROJECT_ID` is set
+   - `~ bap`: `QR_ADMIN_TOKEN` is removed
+   - the usual `wire_service_urls`
+4. **Apply:** `task deploy:full-apply`. Do step 1 first: after this apply only
+   `ion_admin` users can manage packets.
+5. **Verify:** in `/qr-admin`, a user without the role gets 403 and a user with
+   it can manage packets.
 
 ## Working as a team
 

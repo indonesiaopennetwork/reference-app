@@ -126,6 +126,12 @@ variable "db_name_zitadel" {
   default = "zitadel"
 }
 
+variable "db_name_qr" {
+  description = "qr-service's database on the shared Cloud SQL instance (see sql.tf)."
+  type        = string
+  default     = "qr_db"
+}
+
 # --- Beckn network identity ---
 # Single source of truth per side: this value appears BOTH in context.bapId/
 # bppId (every outbound message) AND as onix-bap/onix-bpp's own keyManager
@@ -312,6 +318,72 @@ variable "zitadel_client_id" {
   description = "landing-page's Zitadel OIDC client ID. Placeholder until scripts/setup-zitadel-cloud.sh has run — see its output for the real value."
   type        = string
   default     = "placeholder"
+}
+
+# --- qr-service (ion-qr-code/, see cloud-run-qr-service.tf) ---
+# PUBLIC_BASE_URL is what every QR image encodes ({base}/p/{id}), so QRs
+# printed under one base URL keep it forever. Empty qr_domain = the
+# service's own *.run.app URL. Setting it later adds a domain mapping
+# (domain-mapping.tf); QRs printed before the switch keep working on the
+# run.app URL as long as the qr-service Cloud Run service exists.
+
+variable "qr_domain" {
+  description = "Optional custom domain for qr-service (e.g. qr.your-domain.example). Empty = use its *.run.app URL. Same Search Console verification requirement as the other domains."
+  type        = string
+  default     = ""
+}
+
+# Admin access mode. staging: qr-service accepts one Terraform-generated
+# shared token (secret qr-admin-token) as ADMIN_DEV_TOKEN and bap sends it as
+# QR_ADMIN_TOKEN for any logged-in user -- no Zitadel role setup needed.
+# production: qr-service refuses that token and only accepts Zitadel tokens
+# carrying qr_admin_role; bap forwards the user's own token. See
+# terraform/README.md "qr-service" for the switch.
+variable "qr_app_env" {
+  description = "qr-service APP_ENV. staging = shared generated admin token (qr-admin-token), no Zitadel role needed; production = Zitadel login with qr_admin_role only."
+  type        = string
+  default     = "staging"
+
+  validation {
+    condition     = contains(["staging", "production"], var.qr_app_env)
+    error_message = "qr_app_env must be \"staging\" or \"production\"."
+  }
+}
+
+variable "qr_zitadel_project_id" {
+  description = "ID of the Zitadel project whose qr_admin_role grants qr-service admin access (ZITADEL_PROJECT_ID). Required when qr_app_env = \"production\"; optional in staging. The project is the one scripts/setup-zitadel-cloud.sh created."
+  type        = string
+  default     = ""
+}
+
+variable "qr_admin_role" {
+  description = "Zitadel project role qr-service requires on admin API calls (ADMIN_ROLE)."
+  type        = string
+  default     = "ion_admin"
+}
+
+variable "qr_require_coverage" {
+  description = "qr-service's REQUIRE_COVERAGE_FOR_ACTIVATION: true = a packet only activates after bap's merchant coverage check passes; false lets it activate without one (testing only)."
+  type        = bool
+  default     = true
+}
+
+variable "qr_apple_app_ids" {
+  description = "qr-service's APPLE_APP_IDS (iOS Universal Links, <TEAMID>.<bundle id>). Empty = /.well-known/apple-app-site-association returns 404."
+  type        = list(string)
+  default     = []
+}
+
+variable "qr_android_package_name" {
+  description = "qr-service's ANDROID_PACKAGE_NAME (Android App Links). Empty = /.well-known/assetlinks.json returns 404."
+  type        = string
+  default     = ""
+}
+
+variable "qr_android_sha256_cert_fingerprints" {
+  description = "qr-service's ANDROID_SHA256_CERT_FINGERPRINTS for the app named by qr_android_package_name."
+  type        = list(string)
+  default     = []
 }
 
 # --- Secrets ---

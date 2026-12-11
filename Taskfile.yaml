@@ -344,6 +344,59 @@ tasks:
     cmds:
       - PROJECT_ID={{.PROJECT_ID}} REGION={{.REGION}} ./scripts/build-and-push.sh
 
+  # ───────────────────────────────────────────────────────────────────────
+  # qr-service (ion-qr-code/) on an ALREADY-RUNNING deployment. Order:
+  #   deploy:build-qr -> deploy:qr-prereqs -> deploy:migrate-qr -> deploy:full-apply
+  # (see terraform/README.md "qr-service"). A fresh deploy needs none of
+  # these: build-all, deploy:migrate and full-apply already include it.
+  # ───────────────────────────────────────────────────────────────────────
+
+  deploy:build-qr:
+    desc: "qr-service: build and push only its two images (tag latest). Usage: task deploy:build-qr PROJECT_ID=... REGION=..."
+    requires:
+      vars: [PROJECT_ID, REGION]
+    vars:
+      REGISTRY: "{{.REGION}}-docker.pkg.dev/{{.PROJECT_ID}}/beckn-app"
+    dir: ion-qr-code
+    cmds:
+      - gcloud auth configure-docker {{.REGION}}-docker.pkg.dev --quiet
+      - docker build -t {{.REGISTRY}}/qr-service:latest -f Dockerfile .
+      - docker push {{.REGISTRY}}/qr-service:latest
+      - docker build -t {{.REGISTRY}}/qr-service-migrate:latest -f Dockerfile.migrate .
+      - docker push {{.REGISTRY}}/qr-service-migrate:latest
+
+  deploy:qr-prereqs:
+    desc: >-
+      qr-service: create its secrets, the qr_db database and the migrate-qr
+      job (targeted apply). Interactive: review the plan, then type yes.
+    dir: terraform
+    cmds:
+      - task: tfvars:check
+      - >-
+        terraform apply
+        -target=random_password.qr_ip_hash_secret
+        -target=random_password.qr_bap_service_key
+        -target=random_password.qr_coverage_key
+        -target=random_password.qr_admin_token
+        -target=google_secret_manager_secret_version.qr_ip_hash_secret
+        -target=google_secret_manager_secret_version.qr_bap_service_key
+        -target=google_secret_manager_secret_version.qr_service_api_keys
+        -target=google_secret_manager_secret_version.qr_coverage_key
+        -target=google_secret_manager_secret_version.qr_admin_token
+        -target=google_secret_manager_secret_iam_member.accessor
+        -target=google_sql_database.qr
+        -target=google_cloud_run_v2_job.migrate_qr
+
+  deploy:migrate-qr:
+    desc: "qr-service: run the migrate-qr job (creates/updates qr_db's schema)."
+    vars:
+      PROJECT_ID:
+        sh: cd terraform && terraform output -raw project_id
+      REGION:
+        sh: cd terraform && terraform output -raw region
+    cmds:
+      - gcloud run jobs execute migrate-qr --project={{.PROJECT_ID}} --region={{.REGION}} --wait
+
   deploy:infra:
     desc: "Step 6: create the network, Cloud SQL, and Redis (slow — budget 5-10 min)."
     dir: terraform
@@ -540,7 +593,7 @@ tasks:
       - rm -f full.tfplan  # saved plans hold secrets in plain text
 
   deploy:migrate:
-    desc: "Step 8: run both migration jobs (self-derives PROJECT_ID/REGION — by this point terraform apply has run)."
+    desc: "Step 8: run the bap, bpp and qr migration jobs (self-derives PROJECT_ID/REGION — by this point terraform apply has run)."
     vars:
       PROJECT_ID:
         sh: cd terraform && terraform output -raw project_id
@@ -549,6 +602,7 @@ tasks:
     cmds:
       - gcloud run jobs execute migrate-bap --project={{.PROJECT_ID}} --region={{.REGION}} --wait
       - gcloud run jobs execute migrate-bpp --project={{.PROJECT_ID}} --region={{.REGION}} --wait
+      - gcloud run jobs execute migrate-qr --project={{.PROJECT_ID}} --region={{.REGION}} --wait
 
   # ───────────────────────────────────────────────────────────────────────
   # Per-service redeploy — each rebuilds, pushes, and forces a new revision
@@ -671,6 +725,18 @@ tasks:
       - task: _redeploy-service
         vars: {CONTEXT_DIR: discovery-service, IMAGE: discovery-service, SERVICE: discovery-service, CONTAINER: discovery-service}
 
+  redeploy:qr-service:
+    desc: Rebuild, push, and redeploy ONLY qr-service.
+    cmds:
+      - task: _redeploy-service
+        vars: {CONTEXT_DIR: ion-qr-code, IMAGE: qr-service, SERVICE: qr-service, CONTAINER: qr-service}
+
+  redeploy:migrate-qr:
+    desc: Rebuild, push, update, and run the qr-service migration job.
+    cmds:
+      - task: _redeploy-job
+        vars: {CONTEXT_DIR: ion-qr-code, IMAGE: qr-service-migrate, DOCKERFILE: Dockerfile.migrate, JOB: migrate-qr}
+
   redeploy:migrate-bap:
     desc: Rebuild, push, update, and run the bap migration job.
     cmds:
@@ -684,7 +750,7 @@ tasks:
         vars: {CONTEXT_DIR: bpp-application, IMAGE: bpp-application-migrate, DOCKERFILE: Dockerfile.migrate, JOB: migrate-bpp}
 
   redeploy:all:
-    desc: Rebuild and redeploy every service (not the two migrate jobs — those only run when a migration actually changed).
+    desc: Rebuild and redeploy every service (not the migrate jobs — those only run when a migration actually changed).
     cmds:
       - task: redeploy:bap
       - task: redeploy:bpp
@@ -697,3 +763,4 @@ tasks:
       - task: redeploy:landing-page
       - task: redeploy:ion-landing-page
       - task: redeploy:discovery-service
+      - task: redeploy:qr-service

@@ -37,7 +37,18 @@ locals {
     "doku-secret-key",
   ]
 
-  all_secret_ids = concat(["postgres-password", "zitadel-masterkey", "zitadel-admin-password"], local.externally_seeded_secret_ids)
+  # qr-service <-> bap shared secrets. Only our own two services use them,
+  # so Terraform generates the values itself (random_password below), like
+  # postgres-password -- scripts/seed-secrets.sh is unchanged.
+  #   qr-ip-hash-secret   -> qr-service IP_HASH_SECRET
+  #   qr-bap-service-key  -> bap QR_SERVICE_KEY (the bare key)
+  #   qr-service-api-keys -> qr-service SERVICE_API_KEYS ("bap-application:<same key>")
+  #   qr-coverage-key     -> qr-service COVERAGE_BAP_KEY and bap QR_COVERAGE_KEY
+  #   qr-admin-token      -> qr-service ADMIN_DEV_TOKEN and bap QR_ADMIN_TOKEN
+  #                          (staging only; created in both modes, unread in production)
+  qr_secret_ids = ["qr-ip-hash-secret", "qr-bap-service-key", "qr-service-api-keys", "qr-coverage-key", "qr-admin-token"]
+
+  all_secret_ids = concat(["postgres-password", "zitadel-masterkey", "zitadel-admin-password"], local.qr_secret_ids, local.externally_seeded_secret_ids)
 }
 
 resource "google_secret_manager_secret" "this" {
@@ -65,6 +76,60 @@ resource "google_secret_manager_secret_version" "zitadel_masterkey" {
 resource "google_secret_manager_secret_version" "zitadel_admin_password" {
   secret      = google_secret_manager_secret.this["zitadel-admin-password"].id
   secret_data = random_password.zitadel_admin_password.result
+}
+
+# --- qr-service (ion-qr-code/) ---
+# special = false: SERVICE_API_KEYS is parsed as "name:key,name:key", so a
+# ':' or ',' inside a key would break it. 48 chars clears qr-service's
+# production minimum of 32 (internal/config/config.go validate()).
+# Rotate with `terraform apply -replace=random_password.<name>`, then
+# redeploy qr-service and bap so they read the new "latest" version.
+resource "random_password" "qr_ip_hash_secret" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "qr_bap_service_key" {
+  length  = 48
+  special = false
+}
+
+resource "random_password" "qr_coverage_key" {
+  length  = 48
+  special = false
+}
+
+# Shared admin token for qr_app_env = "staging" (see variables.tf).
+resource "random_password" "qr_admin_token" {
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret_version" "qr_ip_hash_secret" {
+  secret      = google_secret_manager_secret.this["qr-ip-hash-secret"].id
+  secret_data = random_password.qr_ip_hash_secret.result
+}
+
+resource "google_secret_manager_secret_version" "qr_bap_service_key" {
+  secret      = google_secret_manager_secret.this["qr-bap-service-key"].id
+  secret_data = random_password.qr_bap_service_key.result
+}
+
+# Same key as qr_bap_service_key above, in qr-service's name:key format, so
+# the two sides can never drift apart.
+resource "google_secret_manager_secret_version" "qr_service_api_keys" {
+  secret      = google_secret_manager_secret.this["qr-service-api-keys"].id
+  secret_data = "bap-application:${random_password.qr_bap_service_key.result}"
+}
+
+resource "google_secret_manager_secret_version" "qr_coverage_key" {
+  secret      = google_secret_manager_secret.this["qr-coverage-key"].id
+  secret_data = random_password.qr_coverage_key.result
+}
+
+resource "google_secret_manager_secret_version" "qr_admin_token" {
+  secret      = google_secret_manager_secret.this["qr-admin-token"].id
+  secret_data = random_password.qr_admin_token.result
 }
 
 resource "google_secret_manager_secret_iam_member" "accessor" {

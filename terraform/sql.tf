@@ -70,6 +70,15 @@ resource "google_sql_database" "zitadel" {
   instance = google_sql_database_instance.postgres.name
 }
 
+# qr-service (ion-qr-code/) gets its own database on the same instance and,
+# like zitadel above, reuses the trade user. Schema comes from the
+# migrate-qr job (cloud-run-jobs.tf), not from the service itself.
+resource "google_sql_database" "qr" {
+  name     = var.db_name_qr
+  project  = var.project_id
+  instance = google_sql_database_instance.postgres.name
+}
+
 resource "random_password" "postgres" {
   length  = 32
   special = false

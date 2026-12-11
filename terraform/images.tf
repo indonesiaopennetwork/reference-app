@@ -14,6 +14,8 @@ locals {
     landing_page         = "${local.registry}/landing-page:${var.image_tag}"
     ion_landing_page     = "${local.registry}/ion-landing-page:${var.image_tag}"
     otel_collector       = "${local.registry}/otel-collector:${var.image_tag}"
+    qr_service           = "${local.registry}/qr-service:${var.image_tag}"
+    qr_service_migrate   = "${local.registry}/qr-service-migrate:${var.image_tag}"
   }
 
   # Mirrored into this project's own Artifact Registry (local.registry),

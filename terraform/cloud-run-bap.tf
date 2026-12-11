@@ -19,7 +19,7 @@ resource "google_cloud_run_v2_service" "bap" {
   # targeted apply can't create this service before the password has a
   # value -- see the longer comment on the same pattern in
   # cloud-run-zitadel.tf.
-  depends_on = [google_project_service.apis, google_compute_subnetwork_iam_member.network_user, google_secret_manager_secret_iam_member.accessor, google_sql_database_instance.postgres, google_secret_manager_secret_version.postgres_password]
+  depends_on = [google_project_service.apis, google_compute_subnetwork_iam_member.network_user, google_secret_manager_secret_iam_member.accessor, google_sql_database_instance.postgres, google_secret_manager_secret_version.postgres_password, google_secret_manager_secret_version.qr_bap_service_key, google_secret_manager_secret_version.qr_coverage_key, google_secret_manager_secret_version.qr_admin_token]
 
   template {
     service_account = google_service_account.cloud_run_sa.email
@@ -212,6 +212,49 @@ resource "google_cloud_run_v2_service" "bap" {
           secret_key_ref {
             secret  = google_secret_manager_secret.this["doku-secret-key"].secret_id
             version = "latest"
+          }
+        }
+      }
+      # QR packet checkout + /qr-admin console (internal/qrsvc, see
+      # cloud-run-qr-service.tf). QR_ADMIN_TOKEN (below) is set only when
+      # var.qr_app_env = "staging": bap then sends that shared token to
+      # qr-service's admin APIs for any logged-in user. In production it is
+      # unset and bap forwards the user's own Zitadel token instead, which
+      # needs qr-service's admin role.
+      env {
+        name  = "QR_SERVICE_URL"
+        value = google_cloud_run_v2_service.qr_service.uri
+      }
+      env {
+        name = "QR_SERVICE_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.this["qr-bap-service-key"].secret_id
+            version = "latest"
+          }
+        }
+      }
+      env {
+        # Authenticates qr-service's calls to POST /api/v1/qr/coverage --
+        # same secret as qr-service's COVERAGE_BAP_KEY.
+        name = "QR_COVERAGE_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.this["qr-coverage-key"].secret_id
+            version = "latest"
+          }
+        }
+      }
+      dynamic "env" {
+        for_each = var.qr_app_env == "staging" ? [1] : []
+        content {
+          # Same secret as qr-service's ADMIN_DEV_TOKEN.
+          name = "QR_ADMIN_TOKEN"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.this["qr-admin-token"].secret_id
+              version = "latest"
+            }
           }
         }
       }

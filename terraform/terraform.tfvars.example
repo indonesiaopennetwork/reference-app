@@ -108,3 +108,20 @@ region     = "asia-southeast1"
 # payment_mode         = "doku"
 # doku_base_url        = "https://api-sandbox.doku.com" # https://api.doku.com in production
 # doku_hold_settlement = true
+
+# --- qr-service (all optional, defaults in variables.tf) ---
+# qr_app_env: "staging" (default) = admin access through a shared token
+# Terraform generates; any logged-in buyer-app user can manage packets, no
+# Zitadel setup. "production" = only Zitadel users with the ion_admin role;
+# then qr_zitadel_project_id is required (the project
+# scripts/setup-zitadel-cloud.sh created) -- see README.md "qr-service".
+# qr_app_env            = "staging"
+# qr_zitadel_project_id = "123456789012345678"
+# qr_domain: empty = QR codes encode qr-service's *.run.app URL. Set it (a
+# verified domain, like the ones above) BEFORE printing QRs for real use --
+# printed QRs keep whichever base URL was live when they were downloaded.
+# qr_domain           = "qr.your-domain.example"
+# qr_require_coverage = true   # false = packets may activate without bap's merchant coverage check
+# qr_apple_app_ids                    = ["TEAMID.com.example.app"]
+# qr_android_package_name             = "com.example.app"
+# qr_android_sha256_cert_fingerprints = ["AA:BB:..."]

@@ -105,3 +105,20 @@ resource "google_cloud_run_domain_mapping" "zitadel" {
     route_name = google_cloud_run_v2_service.zitadel.name
   }
 }
+
+# Optional: only created once var.qr_domain is set (see variables.tf). Until
+# then qr-service is reached -- and QR images point -- at its *.run.app URL.
+resource "google_cloud_run_domain_mapping" "qr_service" {
+  count    = var.qr_domain != "" ? 1 : 0
+  name     = var.qr_domain
+  location = var.region
+  project  = var.project_id
+
+  metadata {
+    namespace = var.project_id
+  }
+
+  spec {
+    route_name = google_cloud_run_v2_service.qr_service.name
+  }
+}

@@ -94,6 +94,17 @@ resource "google_cloud_run_v2_service_iam_member" "ion_landing_page_public_invok
   member   = "allUsers"
 }
 
+# Public on purpose: /p/{id} (phone scans) and POST /api/v1/scans have no
+# auth. The admin and packet-read APIs enforce their own (Zitadel token /
+# X-Service-Key) inside qr-service.
+resource "google_cloud_run_v2_service_iam_member" "qr_service_public_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.qr_service.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
 # dedi_static lives in a different region (asia-southeast1, hardcoded in
 # cloud-run-dedi-static.tf) than var.region — it can't share the single
 # `location = var.region` blocks above, which assume every entry is in the
