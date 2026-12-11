@@ -52,6 +52,7 @@ const (
 	StateQuoted          = "QUOTED"
 	StateInitSent        = "INIT_SENT"
 	StateAwaitingConfirm = "AWAITING_CONFIRM" // on_init in; the buyer can place the order
+	StateAwaitingPayment = "AWAITING_PAYMENT" // placed in PAYMENT_MODE=doku: the buyer is paying on DOKU's page
 	StateConfirmSent     = "CONFIRM_SENT"
 	StateConfirmed       = "CONFIRMED"
 	StateFailed          = "FAILED"
@@ -292,19 +293,25 @@ type OrderView struct {
 	State             string `json:"state"`
 	TransactionStatus string `json:"transaction_status"`
 	// The seller's fulfilment stage from its latest contract (e.g. PACKED).
-	FulfillmentStatus string     `json:"fulfillment_status,omitempty"`
-	ContractID        string     `json:"contract_id,omitempty"`
-	Total             *float64   `json:"total"`
-	Currency          string     `json:"currency"`
-	FulfillmentMode   string     `json:"fulfillment_mode,omitempty"`
-	UnitLabel         string     `json:"unit_label,omitempty"`
-	BuyerName         string     `json:"buyer_name,omitempty"`
-	LastError         string     `json:"last_error,omitempty"`
-	Lines             []LineView `json:"lines"`
-	Node              node       `json:"node"`
-	DemoScenario      string     `json:"demo_scenario,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	FulfillmentStatus string   `json:"fulfillment_status,omitempty"`
+	ContractID        string   `json:"contract_id,omitempty"`
+	Total             *float64 `json:"total"`
+	Currency          string   `json:"currency"`
+	FulfillmentMode   string   `json:"fulfillment_mode,omitempty"`
+	UnitLabel         string   `json:"unit_label,omitempty"`
+	BuyerName         string   `json:"buyer_name,omitempty"`
+	LastError         string   `json:"last_error,omitempty"`
+	// PaymentStatus is the latest DOKU payment attempt (PENDING, PAID, FAILED,
+	// EXPIRED) while the order is AWAITING_PAYMENT; empty when none was made.
+	PaymentStatus string `json:"payment_status,omitempty"`
+	// PaymentURL is DOKU's hosted payment page, only in the place-order
+	// answer that started a payment: the buyer's browser goes there.
+	PaymentURL   string     `json:"payment_url,omitempty"`
+	Lines        []LineView `json:"lines"`
+	Node         node       `json:"node"`
+	DemoScenario string     `json:"demo_scenario,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // ErrorResponse is every /api/v1/qr error.

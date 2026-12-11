@@ -905,6 +905,36 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		}
 		return &InitiatePaymentResult{Mode: config.PaymentModeDirect, Status: "CONFIRM_SENT"}, nil
 	}
+	// Redirect to the domain root, not a nested path: bap-frontend's build
+	// uses a relative vite asset base (base: './' -- see vite.config.js) so
+	// it works both at a domain root and behind ion-landing-page's path
+	// prefix, which means a full top-level navigation landing on a nested
+	// path (e.g. /payment/return) resolves its JS/CSS against that nested
+	// path instead of the asset root and never loads -- a blank page with
+	// no console error, since the app's own JS never runs. The root path
+	// always loads correctly, so mark this as a DOKU return via a query
+	// param instead of a route (see App.jsx's resume block).
+	//
+	// Two URLs, because the buyer comes back for two different reasons:
+	//   - callback_url_result (returnURL): "Back to Merchant" on DOKU's
+	//     result page, after a payment attempt -- DOKU's notification may
+	//     still be on its way, so the frontend waits for it.
+	//   - callback_url (backURL, &doku_back=1): "Back to Merchant" on the
+	//     main checkout page, before paying -- no notification is coming,
+	//     so the frontend checks only briefly before offering a retry.
+	returnURL := fmt.Sprintf("%s/?doku_return=1&transaction_id=%s", strings.TrimRight(s.cfg.DokuCallbackBaseURL, "/"), transactionID)
+	backURL := returnURL + "&doku_back=1"
+	return s.StartDokuCheckout(ctx, txnID, returnURL, backURL)
+}
+
+// StartDokuCheckout is InitiatePayment's DOKU path with the caller's own
+// return URLs: returnURL is DOKU's callback_url_result (back after a payment
+// attempt), backURL its callback_url (back before paying). The QR checkout
+// (internal/qrsvc) uses it to bring the buyer back to the QR order page
+// rather than the shop. The order is confirmed later, from DOKU's
+// notification (internal/dokunotifysvc), as for a shop order.
+func (s *ClientService) StartDokuCheckout(ctx context.Context, txnID uuid.UUID, returnURL, backURL string) (*InitiatePaymentResult, error) {
+	transactionID := txnID.String()
 	q := dbsqlc.New(s.pool)
 
 	txn, err := q.GetTransaction(ctx, txnID)
@@ -936,25 +966,6 @@ func (s *ClientService) InitiatePayment(ctx context.Context, transactionID strin
 		return nil, err
 	}
 
-	// Redirect to the domain root, not a nested path: bap-frontend's build
-	// uses a relative vite asset base (base: './' -- see vite.config.js) so
-	// it works both at a domain root and behind ion-landing-page's path
-	// prefix, which means a full top-level navigation landing on a nested
-	// path (e.g. /payment/return) resolves its JS/CSS against that nested
-	// path instead of the asset root and never loads -- a blank page with
-	// no console error, since the app's own JS never runs. The root path
-	// always loads correctly, so mark this as a DOKU return via a query
-	// param instead of a route (see App.jsx's resume block).
-	//
-	// Two URLs, because the buyer comes back for two different reasons:
-	//   - callback_url_result (returnURL): "Back to Merchant" on DOKU's
-	//     result page, after a payment attempt -- DOKU's notification may
-	//     still be on its way, so the frontend waits for it.
-	//   - callback_url (backURL, &doku_back=1): "Back to Merchant" on the
-	//     main checkout page, before paying -- no notification is coming,
-	//     so the frontend checks only briefly before offering a retry.
-	returnURL := fmt.Sprintf("%s/?doku_return=1&transaction_id=%s", strings.TrimRight(s.cfg.DokuCallbackBaseURL, "/"), transactionID)
-	backURL := returnURL + "&doku_back=1"
 	// The transaction id is DOKU's invoice number, so the DOKU Back Office,
 	// check-status and release all name the order directly. Every attempt
 	// for this order (the first checkout and each Retry) sends the same

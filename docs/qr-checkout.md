@@ -22,7 +22,7 @@ Every exchange between network participants goes over Beckn through the ONIX ada
 | Finding merchants (resolve), and qr-service's coverage check before activating a packet | `discover` → `on_discover` through onix-bap (`QR_DISCOVER_METHOD=POST`, the default) |
 | Quote | `select` → `on_select` |
 | Checkout | `init` → `on_init` |
-| Place order | `confirm` → `on_confirm` (same settlement as the shop's Pay & Confirm) |
+| Place order | `PAYMENT_MODE=doku`: DOKU Checkout, then `confirm` → `on_confirm` from DOKU's notification. `direct`: `confirm` at once with a mock payment (same as the shop) |
 | Order page: check status, cancel, rate, get help | `status`, `cancel`, `rate`, `support` and their `on_*` answers |
 
 qr-service has no Beckn identity: it asks the BAP (`POST /api/v1/qr/coverage`), which runs the discover. Calls inside the BAP (browser → BAP, BAP → its qr-service) are not Beckn exchanges. Demo scenarios send no Beckn messages (the BAP plays the merchant). The console's simulator shows each order's Beckn messages (**Beckn messages** on a Live activity row).
@@ -49,7 +49,7 @@ bap-application /api/v1/qr ─ resolve ─► qr-service GET /api/v1/packets/{id
 | Resolve | `POST /api/v1/qr/resolve` | Body includes the buyer's `lat`/`lon` (required) and `area_label` (the area name the page looked up). `FAST_CHECKOUT` (one merchant: straight to choosing items), `SELECT_MERCHANT` (ranked list) or `NO_MERCHANT` (with the reason). Each merchant's lines are priced for one unit. Returns the guest token |
 | Quote | `POST /api/v1/qr/quote` | Body: `candidate_id` and `items` (`packet_item_id`, `quantity`): what the buyer chose. Their subtotal must reach the packet's minimum basket (`422 BELOW_MIN_BASKET`). Select + wait for on_select. An item the seller marks `CLOSED` gives `409 QUOTE_UNAVAILABLE` |
 | Checkout | `POST /api/v1/qr/checkout` | Init + wait for on_init. Delivery goes to the scan location stored at resolve; the buyer only adds `unit_label` (house / room / landmark, required for delivery, `400 UNIT_REQUIRED`). The seller gets `"{unit_label}, {area}, GPS lat,lon"` as the street address. A different total gives `409 QUOTE_CHANGED`, which the buyer must accept |
-| Place order | `POST /api/v1/qr/orders/:id/place` | Body `expected_amount` (the on_init total the buyer agreed to; else `409 QUOTE_CHANGED`). Sends confirm. No payment is collected yet |
+| Place order | `POST /api/v1/qr/orders/:id/place` | Body `expected_amount` (the on_init total the buyer agreed to; else `409 QUOTE_CHANGED`). `PAYMENT_MODE=direct` (and demo orders): sends confirm. `PAYMENT_MODE=doku`: the order becomes `AWAITING_PAYMENT` and the answer has `payment_url` (DOKU's page); placing it again retries the payment. `502 PAYMENT_UNAVAILABLE` if DOKU can't be reached |
 | Track | `GET /api/v1/qr/orders/:transaction_id` | State and the seller's fulfilment status |
 | After the order | `POST /api/v1/qr/orders/:id/status`, `/cancel` (`reason_code`), `/rate` (`rating` 1–5, `feedback`), `/support` (`description`) | Beckn `status` / `cancel` / `rate` / `support`. Cancel follows the seller's cancellation policy (`409 CANCEL_NOT_ALLOWED`) |
 | Beckn trail | `GET /api/v1/qr/orders/:id/beckn` | The order's logged Beckn messages (login required) |
@@ -104,11 +104,11 @@ The swag annotations on `internal/qrsvc/handler.go` hold the full contract
 1. Start qr-service from the ion-qr-code repo: `task up` (port 8088). Its `TENANT_WEB_BASE_URL` default `http://localhost:3000` is this frontend, so a scan lands here.
 2. Start this stack as usual. The compose defaults already point bap at qr-service.
 3. Open <http://localhost:3000/qr-admin>, log in, create a packet whose items match products in discovery, then **Validate against discovery**.
-4. Use **Open buyer page**, or scan the printed QR (for a phone, set qr-service's `PUBLIC_BASE_URL` / `TENANT_WEB_BASE_URL` to your PC's LAN IP).
+4. Use **Simulate scan**, or scan the printed QR (for a phone, set qr-service's `PUBLIC_BASE_URL` / `TENANT_WEB_BASE_URL` to your PC's LAN IP).
 
 ## Not done yet
 
-- **Payment.** The QR flow collects no payment: **Place order** sends confirm straight after on_init. A payment step (e.g. QRIS through a PJP gateway) belongs between checkout and place order, and is being built separately.
+- **Payment.** Follows the BAP's `PAYMENT_MODE`, like the shop. `doku`: **Place order** opens DOKU Checkout; DOKU sends the buyer back to `/?packet_id=…&qr_payment=<transaction id>` (the QR page, not the shop), and the order is confirmed when DOKU's notification reports the payment (`internal/dokunotifysvc`). The order page shows waiting / failed (retry) / paid while it polls. `direct`: confirm goes out at once with a mock payment. Demo orders never pay.
 - **Seller locations.** bpp-frontend's catalog publish sends no `availableAt` geo, so distances show as unknown and the radius can't exclude those merchants (see `QR_ALLOW_UNLOCATED_MERCHANTS`).
 - **Self pickup** goes to the seller as a delivery whose address reads "Self pickup at …". The select message only offers the `DELIVERY` performance mode.
 - **Timing.** Quote and checkout wait for on_select / on_init for up to 60s inside one request, which fits nginx's 90s proxy timeout only when the adapters are warm.
