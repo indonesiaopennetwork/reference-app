@@ -1,8 +1,9 @@
 // API client for the packet console. Calls go to bap-application's
 // /api/v1/qr/* (this app's nginx forwards /api/ to the BAP), and the BAP
-// forwards /api/v1/qr/admin/packets/* to qr-service. Needs a login.
+// forwards /api/v1/qr/admin/packets/* to qr-service. Needs a login, or in
+// access-key mode the shared access key.
 
-import { basePath, getToken } from '../auth.js';
+import { basePath, clearConsoleKey, getConsoleKey, getToken, keyMode } from '../auth.js';
 
 const BASE = `${basePath}api/v1/qr`;
 
@@ -62,6 +63,8 @@ const ERRCODE_TEXT = {
   UNAUTHORIZED: 'qr-service rejected the admin credentials (QR_ADMIN_TOKEN).',
   FORBIDDEN: 'Your login lacks qr-service\'s ion_admin role.',
   LOGIN_REQUIRED: 'Log in to manage QR packets.',
+  INVALID_CONSOLE_KEY: 'Wrong access key.',
+  QR_ADMIN_TOKEN_REQUIRED: 'The BAP has no QR_ADMIN_TOKEN, which access-key login needs.',
   QR_NOT_CONFIGURED: 'QR packets are not configured on this BAP (QR_SERVICE_URL).',
   QR_SERVICE_UNAVAILABLE: 'qr-service is unreachable. Is it running?',
   invalid_json: 'Request body is not valid JSON.',
@@ -76,8 +79,36 @@ export function describeMessage(m) {
 }
 
 function adminHeaders(extra = {}) {
+  if (keyMode) {
+    const key = getConsoleKey();
+    return { Accept: 'application/json', ...(key ? { 'X-QR-Console-Key': key } : {}), ...extra };
+  }
   const token = getToken();
   return { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra };
+}
+
+// The key was changed on the BAP while this tab held the old one: forget
+// it, so the console asks for the new one.
+function dropStaleKey(code) {
+  if (keyMode && code === 'INVALID_CONSOLE_KEY') {
+    clearConsoleKey();
+    window.location.reload();
+  }
+}
+
+// checkConsoleKey asks the BAP whether key is the console's access key.
+// Resolves true or false; throws AdminError when the BAP can't say.
+export async function checkConsoleKey(key) {
+  let res;
+  try {
+    res = await fetch(`${BASE}/admin/packets?page=1&limit=1`, { headers: { Accept: 'application/json', 'X-QR-Console-Key': key } });
+  } catch {
+    throw new AdminError(0, [{ errcode: 'NETWORK', vals: ['bap-application unreachable'] }]);
+  }
+  if (res.ok) return true;
+  const data = await readJSON(res);
+  if (data?.code === 'INVALID_CONSOLE_KEY') return false;
+  throw new AdminError(res.status, data?.messages || (data?.code ? [{ errcode: data.code }] : []));
 }
 
 async function adminCall(path, { method = 'GET', body, signal } = {}) {
@@ -90,7 +121,10 @@ async function adminCall(path, { method = 'GET', body, signal } = {}) {
     throw new AdminError(0, [{ errcode: 'NETWORK', vals: ['bap-application unreachable'] }]);
   }
   const data = await readJSON(res);
-  if (data && data.code && !data.status) throw new AdminError(res.status, [{ errcode: data.code, vals: [] }]);
+  if (data && data.code && !data.status) {
+    dropStaleKey(data.code);
+    throw new AdminError(res.status, [{ errcode: data.code, vals: [] }]);
+  }
   if (!res.ok || data?.status === 'error') throw new AdminError(res.status, data?.messages || [], data?.data ?? null);
   return data?.data;
 }
@@ -99,6 +133,7 @@ async function adminBlob(path, signal) {
   const res = await fetch(`${BASE}/admin/${path}`, { headers: adminHeaders(), signal });
   if (!res.ok) {
     const data = await readJSON(res);
+    dropStaleKey(data?.code);
     throw new AdminError(res.status, data?.messages || (data?.code ? [{ errcode: data.code }] : []));
   }
   return res.blob();
@@ -138,6 +173,7 @@ export const adminApi = {
   orders: async (id, signal) => {
     const res = await fetch(`${BASE}/packet-orders/${encodeURIComponent(id)}`, { headers: adminHeaders(), signal });
     const data = await readJSON(res);
+    if (!res.ok) dropStaleKey(data?.code);
     if (!res.ok) throw new AdminError(res.status, [{ errcode: data?.code || `HTTP ${res.status}`, vals: [] }]);
     return data;
   },

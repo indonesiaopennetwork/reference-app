@@ -46,7 +46,10 @@ locals {
   #   qr-coverage-key     -> qr-service COVERAGE_BAP_KEY and bap QR_COVERAGE_KEY
   #   qr-admin-token      -> qr-service ADMIN_DEV_TOKEN and bap QR_ADMIN_TOKEN
   #                          (staging only; created in both modes, unread in production)
-  qr_secret_ids = ["qr-ip-hash-secret", "qr-bap-service-key", "qr-service-api-keys", "qr-coverage-key", "qr-admin-token"]
+  #   qr-console-key      -> bap QR_CONSOLE_KEY: the access key people type
+  #                          into the Oleh-oleh console at
+  #                          <ion_landing_page_domain>/qr-console/ (no Zitadel)
+  qr_secret_ids = ["qr-ip-hash-secret", "qr-bap-service-key", "qr-service-api-keys", "qr-coverage-key", "qr-admin-token", "qr-console-key"]
 
   all_secret_ids = concat(["postgres-password", "zitadel-masterkey", "zitadel-admin-password"], local.qr_secret_ids, local.externally_seeded_secret_ids)
 }
@@ -105,6 +108,14 @@ resource "random_password" "qr_admin_token" {
   special = false
 }
 
+# Access key for the Oleh-oleh console without a Zitadel login (/qr-console/).
+# Read it with:
+#   gcloud secrets versions access latest --secret=qr-console-key
+resource "random_password" "qr_console_key" {
+  length  = 32
+  special = false
+}
+
 resource "google_secret_manager_secret_version" "qr_ip_hash_secret" {
   secret      = google_secret_manager_secret.this["qr-ip-hash-secret"].id
   secret_data = random_password.qr_ip_hash_secret.result
@@ -130,6 +141,11 @@ resource "google_secret_manager_secret_version" "qr_coverage_key" {
 resource "google_secret_manager_secret_version" "qr_admin_token" {
   secret      = google_secret_manager_secret.this["qr-admin-token"].id
   secret_data = random_password.qr_admin_token.result
+}
+
+resource "google_secret_manager_secret_version" "qr_console_key" {
+  secret      = google_secret_manager_secret.this["qr-console-key"].id
+  secret_data = random_password.qr_console_key.result
 }
 
 resource "google_secret_manager_secret_iam_member" "accessor" {

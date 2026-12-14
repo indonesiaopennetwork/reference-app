@@ -40,16 +40,24 @@ function writeJSON(storage, key, value) {
 
 // The Oleh-oleh console (oleh-oleh-frontend), whose scan simulator runs this
 // page in a frame. Same origin as this app in the cloud, another port locally.
-const CONSOLE_URL = new URL(window.__env__?.QR_CONSOLE_URL || 'http://localhost:3004/', window.location.href);
+// Two URLs serve it: the Zitadel-login one (QR_CONSOLE_URL) and the
+// access-key one (QR_KEY_CONSOLE_URL, optional).
+const CONSOLE_URLS = [
+  window.__env__?.QR_CONSOLE_URL || 'http://localhost:3004/',
+  window.__env__?.QR_KEY_CONSOLE_URL,
+].filter(Boolean).map(u => new URL(u, window.location.href));
 
-// inConsoleFrame: this page is the console's simulator frame.
+// inConsoleFrame: this page is a console's simulator frame.
 function inConsoleFrame() {
   if (window.top === window.self) return false;
   try {
-    return window.parent.location.href.startsWith(CONSOLE_URL.href);
+    const href = window.parent.location.href;
+    return CONSOLE_URLS.some(u => href.startsWith(u.href));
   } catch {
     // Cross-origin parent: only its origin is known, from the referrer.
-    return Boolean(document.referrer) && new URL(document.referrer).origin === CONSOLE_URL.origin;
+    if (!document.referrer) return false;
+    const origin = new URL(document.referrer).origin;
+    return CONSOLE_URLS.some(u => origin === u.origin);
   }
 }
 

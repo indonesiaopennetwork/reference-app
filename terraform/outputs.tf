@@ -145,6 +145,11 @@ output "qr_public_base_url" {
   description = "Base URL every QR image encodes ({this}/p/{packet id}) -- var.qr_domain if set, else the run.app URL."
 }
 
+output "qr_console_url" {
+  value       = "https://${var.ion_landing_page_domain}/qr-console/"
+  description = "Oleh-oleh QR console without the Zitadel login: asks for the access key (gcloud secrets versions access latest --secret=qr-console-key)."
+}
+
 output "qr_app_env" {
   value       = var.qr_app_env
   description = "qr-service admin mode: staging (shared qr-admin-token, any logged-in bap user) or production (Zitadel qr_admin_role)."

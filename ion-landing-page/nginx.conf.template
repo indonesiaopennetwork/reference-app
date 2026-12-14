@@ -190,6 +190,49 @@ server {
         proxy_set_header Host storage.googleapis.com;
     }
 
+    # ---- /qr-console/: the same console in access-key mode ----
+    # The same oleh-oleh/ files, outside the Zitadel login: its
+    # env-config.js sets ACCESS_MODE "key", so the console asks for the
+    # shared access key (bap's QR_CONSOLE_KEY) instead of sending the user
+    # to landing-page. Top-level on purpose, not under /tsp/remiges/, which
+    # is landing-page's (Zitadel) area.
+    location = /qr-console {
+        absolute_redirect off;
+        return 301 /qr-console/;
+    }
+
+    location /qr-console/api/ {
+        proxy_pass https://${BAP_UPSTREAM}/api/;
+        proxy_ssl_server_name on;
+        proxy_http_version 1.1;
+        proxy_set_header Host              ${BAP_UPSTREAM};
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 90s;
+    }
+
+    location = /qr-console/env-config.js {
+        alias /usr/share/nginx/env-config-out/qr-console/env-config.js;
+        add_header Cache-Control "no-cache";
+    }
+
+    location = /qr-console/ {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/index.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
+    location /qr-console/ {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+        proxy_intercept_errors on;
+        error_page 404 = /__oleh_oleh_index_fallback;
+    }
+
     # GCS has no real "index" concept for a bare bucket-root request --
     # fetch the index.html object explicitly.
     location = / {

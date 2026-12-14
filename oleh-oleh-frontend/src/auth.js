@@ -6,6 +6,20 @@ import { config } from './config.js'
 
 const TOKEN_KEY = 'oo.accessToken'
 const ID_TOKEN_KEY = 'oo.idToken'
+const CONSOLE_KEY = 'oo.consoleKey'
+
+// Access-key mode (config.accessMode === 'key'): no Zitadel login, the
+// shared access key stands in for it. Kept for the browser session only.
+export const keyMode = config.accessMode === 'key'
+export function getConsoleKey() {
+  return sessionStorage.getItem(CONSOLE_KEY)
+}
+export function setConsoleKey(key) {
+  sessionStorage.setItem(CONSOLE_KEY, key)
+}
+export function clearConsoleKey() {
+  sessionStorage.removeItem(CONSOLE_KEY)
+}
 
 // Path this app is mounted at, with a trailing slash: '/' at a domain root,
 // '/tsp/remiges/oleh-oleh/' behind ion-landing-page's proxy. Derived from
@@ -48,7 +62,13 @@ export function redirectToLogin() {
 }
 
 // landing-page owns the Zitadel session, so it ends it (its /logout route).
+// In access-key mode there is no session: forget the key and ask again.
 export function logout() {
+  if (keyMode) {
+    clearConsoleKey()
+    window.location.reload()
+    return
+  }
   clearToken()
   window.location.href = `${config.landingPageUrl.replace(/\/$/, '')}/logout`
 }

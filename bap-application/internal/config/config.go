@@ -132,6 +132,13 @@ type Config struct {
 	// (oleh-oleh-frontend). Blank forwards the caller's own bearer token instead,
 	// which then needs qr-service's ion_admin role. Env: QR_ADMIN_TOKEN.
 	QRAdminToken string
+	// QRConsoleKey, when set, is a shared access key that opens the packet
+	// console without a Zitadel login: /api/v1/qr/admin/* and
+	// /api/v1/qr/packet-orders/* accept a matching X-QR-Console-Key header
+	// in place of a logged-in user. It needs QRAdminToken, since there is
+	// then no user token to forward to qr-service. Blank = login only.
+	// Env: QR_CONSOLE_KEY.
+	QRConsoleKey string
 	// QRAllowUnlocatedMerchants lets merchants whose catalog states no
 	// provider location (availableAt geo) serve a packet, ranked after the
 	// located ones with an unknown distance. Default true, since
@@ -232,6 +239,7 @@ func Load() (*Config, error) {
 		QRServiceURL:              strings.TrimRight(os.Getenv("QR_SERVICE_URL"), "/"),
 		QRServiceKey:              os.Getenv("QR_SERVICE_KEY"),
 		QRAdminToken:              os.Getenv("QR_ADMIN_TOKEN"),
+		QRConsoleKey:              os.Getenv("QR_CONSOLE_KEY"),
 		QRAllowUnlocatedMerchants: !strings.EqualFold(os.Getenv("QR_ALLOW_UNLOCATED_MERCHANTS"), "false"),
 		QRDemoEnabled:             strings.EqualFold(os.Getenv("QR_DEMO_ENABLED"), "true"),
 		QRDiscoverMethod:          strings.ToUpper(getEnv("QR_DISCOVER_METHOD", DiscoverMethodPost)),

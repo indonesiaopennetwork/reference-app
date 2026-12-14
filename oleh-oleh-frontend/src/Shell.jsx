@@ -1,5 +1,5 @@
 import { LayoutGrid, LogOut } from 'lucide-react';
-import { logout, profileName } from './auth.js';
+import { keyMode, logout, profileName } from './auth.js';
 import { config } from './config.js';
 
 // Shell is the app frame. Its header is the same as landing-page's (the
@@ -31,9 +31,13 @@ export default function Shell({ nav, children }) {
           </nav>
           <div className="ml-auto flex items-center gap-3">
             {name && <span className="hidden max-w-[14rem] truncate pr-2 text-sm text-grey lg:inline">{name}</span>}
-            <a href={config.landingPageUrl} title="Choose another app" className={PILL}>
-              <LayoutGrid className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">All apps</span>
-            </a>
+            {/* The app picker is behind the Zitadel login: not offered here
+                in access-key mode. */}
+            {!keyMode && (
+              <a href={config.landingPageUrl} title="Choose another app" className={PILL}>
+                <LayoutGrid className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">All apps</span>
+              </a>
+            )}
             <button type="button" onClick={logout} title="Log out" className={PILL}>
               <LogOut className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">Log out</span>
             </button>

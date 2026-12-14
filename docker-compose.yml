@@ -599,6 +599,9 @@ services:
       # Bearer token for qr-service's admin APIs; blank forwards the
       # logged-in user's own token (needs qr-service's ion_admin role).
       QR_ADMIN_TOKEN: ${QR_ADMIN_TOKEN-dev-admin-token}
+      # Shared access key for the console without a Zitadel login (the
+      # qr-console service below); blank turns that login off.
+      QR_CONSOLE_KEY: ${QR_CONSOLE_KEY-dev-console-key}
       QR_ALLOW_UNLOCATED_MERCHANTS: ${QR_ALLOW_UNLOCATED_MERCHANTS:-true}
       # Scan simulator demo scenarios (fast checkout / several merchants /
       # changed price) played by the BAP itself, no Beckn calls. Local dev only;
@@ -657,6 +660,8 @@ services:
       # The Oleh-oleh console (oleh-oleh-frontend below). Its scan simulator
       # frames this app's QR page, which honours ?sim= (New scan) only inside that frame.
       QR_CONSOLE_URL: http://localhost:3004/
+      # The same console in access-key mode (qr-console below).
+      QR_KEY_CONSOLE_URL: http://localhost:3005/
     ports:
       - "3000:80"
     networks:
@@ -701,6 +706,28 @@ services:
       LANDING_PAGE_URL: http://localhost:3002
     ports:
       - "3004:80"
+    networks:
+      - beckn
+
+  # The same console outside the Zitadel login: it asks for the shared
+  # access key (bap's QR_CONSOLE_KEY, dev-console-key by default) instead of
+  # sending you to landing-page. In the cloud this is
+  # <ion_landing_page_domain>/qr-console/.
+  qr-console:
+    build:
+      context: ./oleh-oleh-frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - bap
+    environment:
+      BAP_URL: http://bap:8083
+      NGINX_RESOLVER: "127.0.0.11"
+      BUYER_APP_URL: http://localhost:3000
+      LANDING_PAGE_URL: http://localhost:3002
+      ACCESS_MODE: key
+    ports:
+      - "3005:80"
     networks:
       - beckn
 
