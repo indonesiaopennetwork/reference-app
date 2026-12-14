@@ -173,10 +173,12 @@ type ResolveRequest struct {
 	// client-generated key: the scan is recorded in qr-service as
 	// DIRECT_RESOLVE, idempotently on this key.
 	ClientScanKey string `json:"client_scan_key,omitempty"`
-	// Where the buyer is: the phone's location at scan time. Merchants are
-	// searched within the packet's radius of it, and delivery goes there.
-	Lat *float64 `json:"lat" binding:"required,min=-90,max=90" example:"-6.3625"`
-	Lon *float64 `json:"lon" binding:"required,min=-180,max=180" example:"106.8295"`
+	// Where the buyer is, optional (both or neither). With it, merchants are
+	// searched within the packet's radius of it. Without it, the packet's
+	// merchant is found wherever it is, and the buyer gives a delivery
+	// address or picks a collection centre at checkout.
+	Lat *float64 `json:"lat,omitempty" binding:"omitempty,min=-90,max=90" example:"-6.3625"`
+	Lon *float64 `json:"lon,omitempty" binding:"omitempty,min=-180,max=180" example:"106.8295"`
 	// The area name at that location (the page's reverse geocode), shown
 	// to the buyer and sent to the seller with the delivery address.
 	AreaLabel string `json:"area_label,omitempty" binding:"max=200" example:"Jl. Margonda Raya, Beji, Depok"`
@@ -249,6 +251,19 @@ type QuoteRequest struct {
 	// What the buyer chose from the candidate's lines. Their product subtotal
 	// must reach the packet's minimum basket.
 	Items []QuoteItem `json:"items" binding:"required,min=1,dive"`
+	// How the order reaches the buyer. The seller prices delivery from it:
+	// none for a pickup, by postal zone for a delivery. Checkout must then
+	// use the same. Without it the seller's flat delivery fee applies.
+	Fulfillment *QuoteFulfillment `json:"fulfillment,omitempty"`
+}
+
+// QuoteFulfillment is the fulfilment a quote is for.
+type QuoteFulfillment struct {
+	Mode string `json:"mode" binding:"required" enums:"DELIVERY_TO_QR_NODE,SELF_PICKUP"`
+	// Delivery: the buyer's 5-digit postal code.
+	PostalCode string `json:"postal_code,omitempty" example:"16424"`
+	// Pickup: the collection centre (settings' pickup_points[].id).
+	PickupPointID string `json:"pickup_point_id,omitempty" example:"BALI_DPS"`
 }
 
 // QuoteItem is one item the buyer chose: a candidate line (by its
@@ -289,13 +304,18 @@ type BreakupLine struct {
 type CheckoutRequest struct {
 	TransactionID   string `json:"transaction_id" binding:"required" format:"uuid"`
 	FulfillmentMode string `json:"fulfillment_mode" binding:"required" enums:"DELIVERY_TO_QR_NODE,SELF_PICKUP"`
-	// Delivery only (required): house number, room or a landmark at the scan
-	// location, e.g. "Kos Melati kamar 12". The rest of the address is the
-	// scan location itself and can't be changed.
-	UnitLabel  string `json:"unit_label,omitempty"`
-	BuyerName  string `json:"buyer_name" binding:"required"`
-	BuyerPhone string `json:"buyer_phone" binding:"required" example:"081234567890"`
-	BuyerEmail string `json:"buyer_email,omitempty"`
+	// Delivery only (required): the delivery address. With a scan location
+	// it is the house number, room or landmark there (e.g. "Kos Melati
+	// kamar 12"); without one, the full address.
+	UnitLabel string `json:"unit_label,omitempty"`
+	// Delivery only (required): the 5-digit Indonesian postal code.
+	PostalCode string `json:"postal_code,omitempty" example:"16424"`
+	// SELF_PICKUP only (required): the collection centre (settings'
+	// pickup_points[].id).
+	PickupPointID string `json:"pickup_point_id,omitempty" example:"BALI_DPS"`
+	BuyerName     string `json:"buyer_name" binding:"required"`
+	BuyerPhone    string `json:"buyer_phone" binding:"required" example:"081234567890"`
+	BuyerEmail    string `json:"buyer_email,omitempty"`
 }
 
 // CheckoutResponse answers POST /api/v1/qr/checkout (and the data of its

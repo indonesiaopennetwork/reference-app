@@ -117,6 +117,10 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 		return nil, e
 	}
 
+	if (req.Lat == nil) != (req.Lon == nil) {
+		return nil, newErr(400, "INVALID_LOCATION", "Send both lat and lon, or neither")
+	}
+
 	resp := &ResolveResponse{Packet: p.view(), Candidates: []CandidateView{}}
 
 	// Scan telemetry: qr-service's redirect already recorded a REDIRECT
@@ -149,8 +153,7 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 		return resp, nil
 	}
 
-	at := scanPoint(req)
-	m, err := s.match(ctx, p, &at, buyerSubject)
+	m, err := s.match(ctx, p, scanPoint(req), buyerSubject)
 	if err != nil {
 		s.log().Warn().Error(err).Log("discover for packet failed")
 		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't reach the ION network, try again shortly")
@@ -203,19 +206,27 @@ func resolveMode(candidates int) string {
 	return ModeFastCheckout
 }
 
-// scanPoint is where the buyer scanned (bind has checked lat/lon are set).
-func scanPoint(req ResolveRequest) point {
-	return point{Lat: *req.Lat, Lon: *req.Lon}
+// scanPoint is where the buyer scanned; nil when the page sent no location
+// (Resolve has checked lat and lon come together).
+func scanPoint(req ResolveRequest) *point {
+	if req.Lat == nil || req.Lon == nil {
+		return nil
+	}
+	return &point{Lat: *req.Lat, Lon: *req.Lon}
 }
 
 // packetNode is what each candidate carries into checkout: the packet's
-// rules and the scan location, which is the delivery point from here on.
+// rules and the scan location (zero without one), the delivery point when
+// there is one.
 func packetNode(p *Packet, req ResolveRequest) node {
-	at := scanPoint(req)
-	return node{
-		Title: p.Title, LocationLabel: strings.TrimSpace(req.AreaLabel), Lat: at.Lat, Lon: at.Lon,
+	nd := node{
+		Title: p.Title, LocationLabel: strings.TrimSpace(req.AreaLabel),
 		AllowNodeAsDelivery: p.AllowNodeAsDelivery, MinBasketValue: p.MinBasketValue,
 	}
+	if at := scanPoint(req); at != nil {
+		nd.Lat, nd.Lon = at.Lat, at.Lon
+	}
+	return nd
 }
 
 // chosenLines turns the buyer's choice into the lines to select: each
@@ -383,8 +394,12 @@ func (s *Service) Quote(ctx context.Context, req QuoteRequest, guestToken string
 	if err != nil {
 		return nil, err
 	}
+	perf, quoted, err := quotePerformance(req.Fulfillment, c.node)
+	if err != nil {
+		return nil, err
+	}
 	if c.demoScenario != "" {
-		return s.quoteDemo(ctx, c, lines)
+		return s.quoteDemo(ctx, c, lines, req.Fulfillment)
 	}
 	if buyerSubject == nil {
 		buyerSubject = c.buyerSubject
@@ -394,7 +409,7 @@ func (s *Service) Quote(ctx context.Context, req QuoteRequest, guestToken string
 	for i, l := range lines {
 		items[i] = l.Select
 	}
-	txn, err := s.beckn.Select(ctx, &clientsvc.ClientSelectRequest{Items: items}, buyerSubject)
+	txn, err := s.beckn.Select(ctx, &clientsvc.ClientSelectRequest{Items: items, Performance: perf}, buyerSubject)
 	if err != nil {
 		s.log().Warn().Error(err).Log("QR select failed")
 		return nil, newErr(502, "BECKN_FAILED", "The merchant couldn't be reached, try again or pick another")
@@ -419,7 +434,7 @@ func (s *Service) Quote(ctx context.Context, req QuoteRequest, guestToken string
 	if !ok {
 		return nil, newErr(409, "QUOTE_UNAVAILABLE", "The merchant didn't price this order")
 	}
-	if err := s.insertOrder(ctx, txnID, c, buyerSubject, pricing, lines); err != nil {
+	if err := s.insertOrder(ctx, txnID, c, buyerSubject, pricing, lines, quoted); err != nil {
 		return nil, fmt.Errorf("store order: %w", err)
 	}
 	return s.quoteResponse(txnID, c, lines, pricing), nil
@@ -491,8 +506,13 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 		return nil, newErr(400, "INVALID_PHONE", "Enter an Indonesian mobile number, e.g. 0812 3456 7890")
 	}
 	unit := strings.TrimSpace(req.UnitLabel)
-	if len(unit) > 100 {
-		return nil, newErr(400, "INVALID_UNIT", "House / room / landmark can be up to 100 characters")
+	if len(unit) > 200 {
+		return nil, newErr(400, "INVALID_UNIT", "The delivery address can be up to 200 characters")
+	}
+
+	// The price was for the fulfilment quoted: checkout can't switch it.
+	if o.quotedFulfillment != "" && o.quotedFulfillment != quotedFulfillment(req.FulfillmentMode, req.PostalCode, req.PickupPointID) {
+		return nil, newErr(409, "FULFILLMENT_CHANGED", "This price was for another delivery choice, get a new quote")
 	}
 
 	billing := map[string]any{
@@ -505,22 +525,37 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 			return nil, newErr(400, "NODE_DELIVERY_NOT_ALLOWED", "This packet doesn't offer delivery, choose self pickup")
 		}
 		if unit == "" {
-			return nil, newErr(400, "UNIT_REQUIRED", "Add your house number, room or a landmark so the courier can find you")
+			return nil, newErr(400, "UNIT_REQUIRED", "Enter the delivery address so the courier can find you")
+		}
+		pc := strings.TrimSpace(req.PostalCode)
+		if !postalCodeRe.MatchString(pc) {
+			return nil, newErr(400, "INVALID_POSTAL_CODE", "Enter the 5-digit postal code")
 		}
 		billing["streetAddress"] = deliveryStreet(unit, o.node)
+		billing["postalCode"] = pc
+		// The order keeps the whole address (shown back to the buyer).
+		unit = unit + ", " + pc
 		billing["addressLocality"] = o.node.Title
 		if o.node.Lat != 0 || o.node.Lon != 0 {
 			billing["latitude"], billing["longitude"] = o.node.Lat, o.node.Lon
 		}
 	case FulfillSelfPickup:
-		unit = ""
-		billing["streetAddress"] = "Self pickup at " + o.providerName
-		billing["addressLocality"] = o.node.LocationLabel
+		// Picked up at a collection centre: the merchant sends the order
+		// there. Its name is kept as the order's unit label, for the buyer.
+		pp := pickupPointByID(req.PickupPointID)
+		if pp == nil {
+			return nil, newErr(400, "PICKUP_POINT_REQUIRED", "Choose where you'll pick up your order")
+		}
+		unit = pp.Name
+		billing["streetAddress"] = fmt.Sprintf("Pickup at %s, %s", pp.Name, pp.Address)
+		billing["addressLocality"] = pp.City
+		billing["postalCode"] = pp.PostalCode
+		billing["latitude"], billing["longitude"] = pp.Lat, pp.Lon
 	default:
 		return nil, newErr(400, "INVALID_FULFILLMENT_MODE", "Choose delivery to your location or self pickup")
 	}
 	if o.demoScenario != "" {
-		return s.checkoutDemo(ctx, o, req.FulfillmentMode, unit, name, phone)
+		return s.checkoutDemo(ctx, o, req.FulfillmentMode, req.PostalCode, unit, name, phone)
 	}
 	billingJSON, _ := json.Marshal(billing)
 
@@ -778,7 +813,9 @@ func deliveryStreet(unit string, nd node) string {
 	if nd.LocationLabel != "" {
 		parts = append(parts, nd.LocationLabel)
 	}
-	parts = append(parts, fmt.Sprintf("GPS %.5f,%.5f", nd.Lat, nd.Lon))
+	if nd.Lat != 0 || nd.Lon != 0 {
+		parts = append(parts, fmt.Sprintf("GPS %.5f,%.5f", nd.Lat, nd.Lon))
+	}
 	return strings.Join(parts, ", ")
 }
 
@@ -924,4 +961,36 @@ func paymentSettled(txnStatus string) bool {
 		return false
 	}
 	return true
+}
+
+// quotePerformance checks the fulfilment a quote is for and turns it into
+// the select's performance (nil when the buyer hasn't said: the seller's
+// flat delivery fee), with the quotedFulfillment key the order keeps.
+func quotePerformance(f *QuoteFulfillment, nd node) (*clientsvc.SelectPerformance, string, error) {
+	if f == nil {
+		return nil, "", nil
+	}
+	switch f.Mode {
+	case FulfillDeliveryToNode:
+		if !nd.AllowNodeAsDelivery {
+			return nil, "", newErr(400, "NODE_DELIVERY_NOT_ALLOWED", "This packet doesn't offer delivery, choose pickup")
+		}
+		pc := strings.TrimSpace(f.PostalCode)
+		if !postalCodeRe.MatchString(pc) {
+			return nil, "", newErr(400, "INVALID_POSTAL_CODE", "Enter the 5-digit postal code")
+		}
+		return &clientsvc.SelectPerformance{Mode: "DELIVERY", PostalCode: pc},
+			quotedFulfillment(f.Mode, pc, ""), nil
+	case FulfillSelfPickup:
+		pp := pickupPointByID(f.PickupPointID)
+		if pp == nil {
+			return nil, "", newErr(400, "PICKUP_POINT_REQUIRED", "Choose where you'll pick up your order")
+		}
+		return &clientsvc.SelectPerformance{
+				Mode: "SELF_PICKUP", StreetAddress: pp.Name + ", " + pp.Address, AddressLocality: pp.City, PostalCode: pp.PostalCode,
+			},
+			quotedFulfillment(f.Mode, "", pp.ID), nil
+	default:
+		return nil, "", newErr(400, "INVALID_FULFILLMENT_MODE", "Choose delivery or pickup")
+	}
 }

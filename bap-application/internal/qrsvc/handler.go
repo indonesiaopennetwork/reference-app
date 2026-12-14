@@ -84,6 +84,8 @@ type SettingsResponse struct {
 	// Orders are paid online (PAYMENT_MODE=doku): placing one opens DOKU's
 	// payment page. Demo orders never are.
 	OnlinePayment bool `json:"online_payment"`
+	// The collection centres a QR order can be picked up from.
+	PickupPoints []PickupPoint `json:"pickup_points"`
 }
 
 // HandleSettings tells the QR pages which options this BAP has.
@@ -95,7 +97,7 @@ type SettingsResponse struct {
 //	@Success		200	{object}	SettingsResponse
 //	@Router			/api/v1/qr/settings [get]
 func (h *Handler) HandleSettings(c *gin.Context) {
-	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled, OnlinePayment: h.svc.cfg.UsesDoku()})
+	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled, OnlinePayment: h.svc.cfg.UsesDoku(), PickupPoints: pickupPoints})
 }
 
 // HandlePacket returns a packet's public view.
@@ -124,13 +126,13 @@ func (h *Handler) HandlePacket(c *gin.Context) {
 //
 //	@Summary		Resolve a scanned QR packet
 //	@ID				qrResolve
-//	@Description	Reads the packet, runs discover within its radius_meters of the buyer's location (lat/lon, required: packets have no location of their own) and ranks the merchants that sell at least one item (most items first, then nearest, then cheapest; missing_items lists what each lacks). One merchant: FAST_CHECKOUT (the buyer goes straight to choosing items). Several: SELECT_MERCHANT. None: NO_MERCHANT with the reason. Returns the guest token later calls need.
+//	@Description	Reads the packet, runs discover and ranks the merchants that sell at least one item (most items first, then nearest, then cheapest; missing_items lists what each lacks). One merchant: FAST_CHECKOUT (the buyer goes straight to choosing items). Several: SELECT_MERCHANT. None: NO_MERCHANT with the reason. lat/lon are optional (both or neither): the buyer page sends none, and a merchant packet's merchant is then found wherever it is, with no radius check; with a location, merchants are searched within the packet's radius_meters of it. Returns the guest token later calls need.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
 //	@Param			request	body		ResolveRequest	true	"Request body"
 //	@Success		200		{object}	ResolveResponse
-//	@Failure		400		{object}	ErrorResponse	"INVALID_REQUEST (e.g. no lat/lon)"
+//	@Failure		400		{object}	ErrorResponse	"INVALID_REQUEST / INVALID_LOCATION (only one of lat, lon)"
 //	@Failure		404		{object}	ErrorResponse	"PACKET_NOT_FOUND"
 //	@Failure		409		{object}	ErrorResponse	"PACKET_NOT_ACTIVE"
 //	@Failure		502		{object}	ErrorResponse	"DISCOVERY_FAILED / QR_SERVICE_UNAVAILABLE"
@@ -152,14 +154,14 @@ func (h *Handler) HandleResolve(c *gin.Context) {
 //
 //	@Summary		Quote a merchant for a QR packet (Beckn select)
 //	@ID				qrQuote
-//	@Description	Sends select for the items the buyer chose from the candidate (with quantities) and waits for on_select. The chosen items' subtotal must reach the packet's minimum basket. An item the seller can no longer supply fails the quote (409 QUOTE_UNAVAILABLE).
+//	@Description	Sends select for the items the buyer chose from the candidate (with quantities) and waits for on_select. The chosen items' subtotal must reach the packet's minimum basket. fulfillment (optional) says how the hamper reaches the buyer: DELIVERY_TO_QR_NODE with a 5-digit postal_code (the seller adds a postal-zone surcharge to its delivery fee) or SELF_PICKUP with a pickup_point_id (no delivery fee); checkout must then use the same choice (409 FULFILLMENT_CHANGED). An item the seller can no longer supply fails the quote (409 QUOTE_UNAVAILABLE).
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
 //	@Param			X-QR-Guest-Token	header		string			true	"Guest token from resolve"
 //	@Param			request				body		QuoteRequest	true	"Request body"
 //	@Success		200					{object}	QuoteResponse
-//	@Failure		400					{object}	ErrorResponse	"INVALID_ITEMS"
+//	@Failure		400					{object}	ErrorResponse	"INVALID_ITEMS / INVALID_POSTAL_CODE / PICKUP_POINT_REQUIRED / INVALID_FULFILLMENT_MODE"
 //	@Failure		403					{object}	ErrorResponse	"INVALID_GUEST_TOKEN"
 //	@Failure		409					{object}	ErrorResponse	"QUOTE_UNAVAILABLE"
 //	@Failure		422					{object}	ErrorResponse	"BELOW_MIN_BASKET"
@@ -183,7 +185,7 @@ func (h *Handler) HandleQuote(c *gin.Context) {
 //
 //	@Summary		Check out a QR order (Beckn init)
 //	@ID				qrCheckout
-//	@Description	Sends init with the buyer's name and phone and, for delivery, the location they scanned from (fixed at resolve) plus their house / room / landmark (unit_label, required) as the delivery address, or self pickup, and waits for on_init. A changed total answers 409 QUOTE_CHANGED with the new pricing; the order then waits to be placed at that total.
+//	@Description	Sends init with the buyer's name and phone and either a delivery address (unit_label and a 5-digit postal_code, both required) or, for SELF_PICKUP, a collection centre (pickup_point_id, from GET /api/v1/qr/settings' pickup_points), and waits for on_init. A changed total answers 409 QUOTE_CHANGED with the new pricing; the order then waits to be placed at that total.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
@@ -191,7 +193,7 @@ func (h *Handler) HandleQuote(c *gin.Context) {
 //	@Param			request				body		CheckoutRequest	true	"Request body"
 //	@Success		200					{object}	CheckoutResponse
 //	@Failure		400					{object}	ErrorResponse	"INVALID_PHONE / UNIT_REQUIRED / NODE_DELIVERY_NOT_ALLOWED"
-//	@Failure		409					{object}	ErrorResponse	"QUOTE_CHANGED (data: CheckoutResponse) / INVALID_STATE"
+//	@Failure		409					{object}	ErrorResponse	"QUOTE_CHANGED (data: CheckoutResponse) / INVALID_STATE / FULFILLMENT_CHANGED"
 //	@Router			/api/v1/qr/checkout [post]
 func (h *Handler) HandleCheckout(c *gin.Context) {
 	var req CheckoutRequest

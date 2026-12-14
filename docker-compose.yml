@@ -465,6 +465,9 @@ services:
       # BppCallerURL is the ONIX BPP caller base URL used for outbound on_* callbacks.
       BPP_CALLER_URL: http://onix-bpp:8082/bpp/caller
       CDS_PUBLISH_URL: http://onix-catalog-publish:8085/catalog/publish
+      # Postal code delivery fees are zoned from when a merchant has no
+      # published location (QR orders send the buyer's postal code).
+      DELIVERY_ORIGIN_POSTAL_CODE: ${DELIVERY_ORIGIN_POSTAL_CODE:-16424}
       # Where onix-catalog-publish actually wrote the index/catalog files --
       # same value as its own catalogBaseURL (config/catalog-publish.yaml).
       # Deliberately a SEPARATE var from CATALOG_BASE_URL (unset locally):

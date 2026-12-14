@@ -320,7 +320,7 @@ func (s *ClientService) Select(ctx context.Context, req *ClientSelectRequest, bu
 		}
 	}
 
-	msgJSON, err := buildSelectMessage(req.Items, s.cfg.BapID)
+	msgJSON, err := buildSelectMessage(req.Items, s.cfg.BapID, req.Performance)
 	if err != nil {
 		return "", fmt.Errorf("build select message: %w", err)
 	}
@@ -350,8 +350,10 @@ func (s *ClientService) Select(ctx context.Context, req *ClientSelectRequest, bu
 	return txnID.String(), nil
 }
 
-// buildSelectMessage constructs the Beckn v2 message.contract JSON for a select call.
-func buildSelectMessage(items []SelectItem, bapID string) ([]byte, error) {
+// buildSelectMessage constructs the Beckn v2 message.contract JSON for a
+// select call. perf (optional) states the fulfilment, so the seller can
+// price delivery; without it the delivery details are placeholders.
+func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformance) ([]byte, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("at least one item required")
 	}
@@ -493,7 +495,43 @@ func buildSelectMessage(items []SelectItem, bapID string) ([]byte, error) {
 		},
 	}
 
+	if perf != nil {
+		applySelectPerformance(contract, perf)
+	}
 	return json.Marshal(map[string]interface{}{"contract": contract})
+}
+
+// applySelectPerformance writes the known fulfilment into the select's
+// delivery performance: its mode, and the address it goes to or is
+// collected at (the seller prices delivery from the postal code).
+func applySelectPerformance(contract map[string]interface{}, perf *SelectPerformance) {
+	perfs, _ := contract["performance"].([]map[string]interface{})
+	if len(perfs) == 0 {
+		return
+	}
+	attrs, _ := perfs[0]["performanceAttributes"].(map[string]interface{})
+	if attrs == nil {
+		return
+	}
+	attrs["performanceMode"] = perf.Mode
+	attrs["supportedPerformanceModes"] = []string{perf.Mode}
+	details, _ := attrs["deliveryDetails"].(map[string]interface{})
+	if details == nil {
+		return
+	}
+	addr, _ := details["address"].(map[string]interface{})
+	if addr == nil {
+		return
+	}
+	if perf.StreetAddress != "" {
+		addr["streetAddress"] = perf.StreetAddress
+	}
+	if perf.AddressLocality != "" {
+		addr["addressLocality"] = perf.AddressLocality
+	}
+	if perf.PostalCode != "" {
+		addr["postalCode"] = perf.PostalCode
+	}
 }
 
 // isJSONObject reports whether raw is a non-empty JSON object.

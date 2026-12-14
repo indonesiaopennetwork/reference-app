@@ -76,14 +76,14 @@ func (s *Service) loadCandidate(ctx context.Context, id string) (*storedCandidat
 }
 
 // insertOrder stores a quoted order with the lines the buyer chose.
-func (s *Service) insertOrder(ctx context.Context, txnID uuid.UUID, c *storedCandidate, buyerSubject *string, pricing Pricing, lines []candidateLine) error {
+func (s *Service) insertOrder(ctx context.Context, txnID uuid.UUID, c *storedCandidate, buyerSubject *string, pricing Pricing, lines []candidateLine, quoted string) error {
 	linesJSON, _ := json.Marshal(lines)
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO qr_orders (transaction_id, candidate_id, packet_id, packet_version, scan_id, guest_token_hash,
-		    buyer_subject, provider_name, state, quoted_total, currency, demo_scenario, lines)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12, ''),$13)`,
+		    buyer_subject, provider_name, state, quoted_total, currency, demo_scenario, lines, quoted_fulfillment)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULLIF($12, ''),$13,NULLIF($14, ''))`,
 		txnID, c.id, c.packetID, c.packetVersion, c.scanID, c.tokenHash,
-		buyerSubject, c.providerName, StateQuoted, pricing.GrandTotal, pricing.Currency, c.demoScenario, linesJSON)
+		buyerSubject, c.providerName, StateQuoted, pricing.GrandTotal, pricing.Currency, c.demoScenario, linesJSON, quoted)
 	return err
 }
 
@@ -106,20 +106,22 @@ type storedOrder struct {
 	// The merchant's per-order delivery fee from its offers, if stated.
 	deliveryFee  *float64
 	demoScenario string
+	// How it was quoted (quotedFulfillment); "" for older orders.
+	quotedFulfillment string
 }
 
 const orderColumns = `
 	o.transaction_id, o.packet_id, o.guest_token_hash, o.provider_name, o.state, o.quoted_total::float8,
 	o.currency, COALESCE(o.fulfillment_mode, ''), COALESCE(o.unit_label, ''),
 	COALESCE(o.buyer_name, ''), COALESCE(o.last_error, ''), c.node, COALESCE(o.lines, c.lines), o.created_at, o.updated_at,
-	c.delivery_fee::float8, COALESCE(o.demo_scenario, '')`
+	c.delivery_fee::float8, COALESCE(o.demo_scenario, ''), COALESCE(o.quoted_fulfillment, '')`
 
 func scanOrder(row pgx.Row) (*storedOrder, error) {
 	o := &storedOrder{}
 	var nodeJSON, lines []byte
 	if err := row.Scan(&o.txnID, &o.packetID, &o.tokenHash, &o.providerName, &o.state, &o.total,
 		&o.currency, &o.fulfillmentMode, &o.unitLabel, &o.buyerName, &o.lastError,
-		&nodeJSON, &lines, &o.createdAt, &o.updatedAt, &o.deliveryFee, &o.demoScenario); err != nil {
+		&nodeJSON, &lines, &o.createdAt, &o.updatedAt, &o.deliveryFee, &o.demoScenario, &o.quotedFulfillment); err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal(nodeJSON, &o.node)
