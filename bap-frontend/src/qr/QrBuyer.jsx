@@ -93,6 +93,18 @@ function packetLines(packet) {
   }));
 }
 
+// oneOfEach: a hamper starting with one of every product (the buyer then
+// changes quantities or removes items).
+const oneOfEach = lines => Object.fromEntries(lines.map(l => [l.packet_item_id, 1]));
+
+// keepAvailable: the buyer's choice limited to what the merchant actually
+// has (its live lines); one of each when nothing of it is left.
+function keepAvailable(chosen, lines) {
+  const ids = new Set(lines.map(l => l.packet_item_id));
+  const kept = Object.fromEntries(Object.entries(chosen).filter(([id]) => ids.has(id)));
+  return Object.keys(kept).length ? kept : oneOfEach(lines);
+}
+
 // Which of the three steps a stage belongs to (0 = before / outside them).
 const STEP_OF = { pick: 1, choose: 1, fulfil: 2, pay: 3, payment: 3, place: 3 };
 
@@ -144,7 +156,7 @@ export default function QrBuyer() {
     setQuote(null);
     setCheckout(null);
     setCandidate(null);
-    setChosen({});
+    setChosen(packetRef.current?.merchant ? oneOfEach(packetLines(packetRef.current)) : {});
     quoting.current = null;
     setStage(packetRef.current?.merchant ? 'choose' : 'resolving');
     let scanKey = '';
@@ -166,6 +178,7 @@ export default function QrBuyer() {
       setSession({ guestToken: r.guest_token, transactionId: null });
       if (r.mode === 'FAST_CHECKOUT') {
         setCandidate(r.candidates[0]);
+        setChosen(c => keepAvailable(c, r.candidates[0].lines || []));
         setStage(s => (s === 'resolving' ? 'choose' : s));
       } else {
         setStage(s => (s === 'resolving' ? 'pick' : s));
@@ -185,7 +198,10 @@ export default function QrBuyer() {
     if (!packetId) return;
     qrApi.packet(packetId).then(p => {
       setPacket(p);
-      if (p.merchant) setStage(s => (s === 'resolving' ? 'choose' : s));
+      if (p.merchant) {
+        setChosen(c => (Object.keys(c).length ? c : oneOfEach(packetLines(p))));
+        setStage(s => (s === 'resolving' ? 'choose' : s));
+      }
     }).catch(() => {});
     qrApi.settings().then(setSettings).catch(() => {});
     const s = readJSON(sessionStorage, SESSION_KEY(packetId));
@@ -201,9 +217,10 @@ export default function QrBuyer() {
     }
   }, [packetId, resolve, setPacket]);
 
-  // Picking a merchant starts a fresh choice (its items and prices differ).
+  // Picking a merchant starts a fresh choice (its items and prices differ),
+  // with one of each of its products.
   const pick = c => {
-    if (c.candidate_id !== candidate?.candidate_id) setChosen({});
+    if (c.candidate_id !== candidate?.candidate_id) setChosen(oneOfEach(c.lines || []));
     setCandidate(c);
     setNotice(null);
     setStage('choose');
