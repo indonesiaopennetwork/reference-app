@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   MapPin, Minus, Plus, Store, Truck, HandCoins, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, LocateFixed, LocateOff, ExternalLink,
 } from 'lucide-react';
@@ -112,8 +112,8 @@ export default function QrBuyer() {
   const { t } = useI18n();
   const [packetId] = useState(packetIdFromUrl);
   const [scanId] = useState(() => new URLSearchParams(window.location.search).get("scan_id") || "");
-  // Scan simulator demo scenario (SINGLE | MULTI | QUOTE_CHANGED): the BAP
-  // plays the merchants itself. Only honoured when the BAP enables demos.
+  // Scan simulator demo (SINGLE): the BAP plays the packet's merchant itself.
+  // Only honoured when the BAP enables demos.
   const [demo] = useState(() => (new URLSearchParams(window.location.search).get("demo") || "").toUpperCase());
 
   const [packet, setPacket] = useState(null);
@@ -283,24 +283,28 @@ export default function QrBuyer() {
   };
 
   const restart = () => { setSession(null); resolve(); };
+  // The merchant a packet orders from (older packets have none: any nearby shop).
+  const merchantName = packet?.merchant ? (packet.merchant.name || packet.merchant.provider_id) : '';
 
   return (
     <div className="qr-scope min-h-screen pb-16">
       <header className="sticky top-0 z-20 glass border-b border-white/[0.06]">
-        <div className="mx-auto flex max-w-xl items-center gap-3 px-4 h-14">
+        <div className="mx-auto flex max-w-xl items-center gap-2 px-4 h-14 sm:gap-3">
           <a href={basePath} className="text-lg font-bold text-white">ION</a>
-          <span className="flex items-center gap-1.5 rounded-full bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand">
+          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand">
             <QrCode className="w-3.5 h-3.5" /> {t('QR order')}
           </span>
           {demo && (
-            <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-violet-200" title={t('Demo merchants: no real order is placed')}>
+            <span className="shrink-0 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-violet-200" title={t('Demo: no real order is placed')}>
               DEMO
             </span>
           )}
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
             {!['locating', 'location', 'resolving', 'order'].includes(stage) && (
-              <button type="button" onClick={restart} className="text-xs text-slate-400 hover:text-white flex items-center gap-1">
-                <RefreshCw className="w-3.5 h-3.5" /> {t('Start over')}
+              <button type="button" onClick={restart} title={t('Start over')} aria-label={t('Start over')}
+                className="flex items-center gap-1 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs text-slate-400 hover:bg-white/[0.06] hover:text-white">
+                {/* Icon only on narrow phones, where the label would wrap. */}
+                <RefreshCw className="w-3.5 h-3.5" /> <span className="hidden min-[400px]:inline">{t('Start over')}</span>
               </button>
             )}
             <LanguageToggle />
@@ -309,19 +313,21 @@ export default function QrBuyer() {
       </header>
 
       <main className="mx-auto max-w-xl space-y-4 px-4 pt-4">
-        <PacketHeader packet={packet} spot={stage === 'location' ? null : spot}
+        <PacketHeader packet={packet} merchantName={merchantName} spot={stage === 'location' ? null : spot}
           onChangeSpot={!simulated && SPOT_CHANGEABLE.includes(stage) ? changeSpot : null} />
 
         {stage === 'locating' && <Progress title={t('Finding your location…')} lines={[t('Asking your phone where you are'), t('Looking up your area')]} />}
         {stage === 'location' && pickFrom && (
-          <PickLocation key={`${pickFrom.reason}|${pickFrom.start?.lat}|${pickFrom.start?.lon}`} from={pickFrom}
+          <PickLocation key={`${pickFrom.reason}|${pickFrom.start?.lat}|${pickFrom.start?.lon}`} from={pickFrom} merchantName={merchantName}
             delivers={packet?.allow_node_as_delivery !== false} onPick={resolveAt}
             onCancel={pickFrom.back ? () => { setPickFrom(null); setStage(pickFrom.back); } : null} />
         )}
-        {stage === 'resolving' && <Progress title={t('Finding the nearest merchant…')} lines={[t('Searching shops near you on the ION network'), t('Checking which items each shop has')]} />}
-        {stage === 'quoting' && <Progress title={t('Asking the merchant for a price…')} lines={[t('Sending your basket to the merchant'), t('Waiting for their quote')]} />}
+        {stage === 'resolving' && (merchantName
+          ? <Progress title={t('Checking with {m}…', { m: merchantName })} lines={[t('Checking {m} delivers to your location', { m: merchantName }), t('Getting the latest prices')]} />
+          : <Progress title={t('Finding the nearest merchant…')} lines={[t('Searching shops near you on the ION network'), t('Checking which items each shop has')]} />)}
+        {stage === 'quoting' && <Progress title={merchantName ? t('Asking {m} for a price…', { m: merchantName }) : t('Asking the merchant for a price…')} lines={[t('Sending your basket to the merchant'), t('Waiting for their quote')]} />}
         {stage === 'error' && <ErrorScreen error={error} onRetry={resolve} />}
-        {stage === 'none' && <NoMerchant resolved={resolved} onRetry={resolve} />}
+        {stage === 'none' && <NoMerchant resolved={resolved} merchantName={merchantName} onRetry={resolve} onChangeSpot={simulated ? null : changeSpot} />}
         {stage === 'pick' && <PickMerchant resolved={resolved} notice={notice} onPick={pick} />}
         {stage === 'choose' && candidate && (
           <ChooseItems
@@ -340,6 +346,7 @@ export default function QrBuyer() {
             guestToken={session?.guestToken}
             onBack={() => setStage('choose')}
             pays={pays}
+            demo={Boolean(demo)}
             onPlace={placeOrder}
             onExpired={restart}
           />
@@ -355,13 +362,18 @@ export default function QrBuyer() {
 
 // PacketHeader: the packet, and where the buyer is (with "Change" while the
 // spot can still be moved).
-function PacketHeader({ packet, spot, onChangeSpot }) {
+function PacketHeader({ packet, merchantName, spot, onChangeSpot }) {
   const { t } = useI18n();
   if (!packet) return <div className="glass h-24 animate-pulse rounded-2xl" />;
   return (
     <section className="glass rounded-2xl p-4">
       <p className="text-[11px] font-bold tracking-[0.2em] text-brand uppercase">{t('Scan · Order · Delivered')}</p>
       <h1 className="mt-1 text-2xl text-white">{packet.title}</h1>
+      {merchantName && (
+        <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-300">
+          <Store className="w-4 h-4 shrink-0 text-brand" /> {t('From {m}', { m: merchantName })}
+        </p>
+      )}
       {spot && (
         <div className="mt-1 flex items-start gap-1.5 text-sm text-slate-400">
           <MapPin className="mt-0.5 w-4 h-4 shrink-0" />
@@ -394,11 +406,12 @@ function Progress({ title, lines }) {
       <div className="flex flex-col items-center gap-4 py-6 text-center">
         <Spinner className="w-8 h-8 text-brand" />
         <p className="text-base font-semibold text-white">{title}</p>
-        <ul className="space-y-1.5 text-sm">
+        {/* Steps read as a checklist: left-aligned, the icon on the first line. */}
+        <ul className="w-full max-w-xs space-y-2 text-left text-sm">
           {lines.map((l, n) => (
-            <li key={l} className={cx('flex items-center gap-2', n < i ? 'text-emerald-300' : n === i ? 'text-slate-200' : 'text-slate-600')}>
-              {n < i ? <CheckCircle2 className="w-4 h-4" /> : <span className="w-4 h-4 inline-block rounded-full border border-current" />}
-              {l}
+            <li key={l} className={cx('flex items-start gap-2.5', n < i ? 'text-emerald-300' : n === i ? 'text-slate-200' : 'text-slate-600')}>
+              {n < i ? <CheckCircle2 className="mt-0.5 w-4 h-4 shrink-0" /> : <span className="mt-0.5 inline-block w-4 h-4 shrink-0 rounded-full border border-current" />}
+              <span className="min-w-0 leading-snug">{l}</span>
             </li>
           ))}
         </ul>
@@ -414,7 +427,7 @@ function Progress({ title, lines }) {
 // where shops are searched and where the order goes; checkout only adds
 // house / room details, so the delivery address can't drift from the
 // searched area.
-function PickLocation({ from, delivers, onPick, onCancel }) {
+function PickLocation({ from, merchantName, delivers, onPick, onCancel }) {
   const { t } = useI18n();
   const { reason, start } = from;
   const [pin, setPin] = useState(() => (start
@@ -453,7 +466,7 @@ function PickLocation({ from, delivers, onPick, onCancel }) {
 
   const intro = {
     IMPRECISE: t('Your phone only knows roughly where you are. Drag the pin to your exact spot, then confirm.'),
-    CHANGE: t('Move the pin to where you are. Shops near it are searched again.'),
+    CHANGE: merchantName ? t('Move the pin to where you are. We check {m} delivers there.', { m: merchantName }) : t('Move the pin to where you are. Shops near it are searched again.'),
   }[reason] || t('Search your address, tap the map, or use your location.');
 
   return (
@@ -564,19 +577,39 @@ function ErrorScreen({ error, onRetry }) {
   );
 }
 
-function NoMerchant({ resolved, onRetry }) {
+// NoMerchant: nobody can take the order here. For a merchant packet: the
+// merchant doesn't deliver this far (the buyer can move the pin), or doesn't
+// have the items now. For an older packet: no shop nearby sells them.
+function NoMerchant({ resolved, merchantName, onRetry, onChangeSpot }) {
   const { t } = useI18n();
+  const reason = resolved?.reason;
+  const outOfRange = reason === 'OUT_OF_RANGE';
+  let title, body;
+  if (outOfRange) {
+    title = t("{m} doesn't deliver to your location", { m: merchantName });
+    body = resolved.merchant_distance_meters != null
+      ? t('{m} is {d} away and delivers within {r}.', { m: merchantName, d: formatDistance(resolved.merchant_distance_meters), r: formatDistance(resolved.packet?.radius_meters) })
+      : null;
+  } else if (reason === 'MERCHANT_UNAVAILABLE') {
+    title = t("{m} doesn't have these items right now", { m: merchantName });
+    body = t('Please check again a little later.');
+  } else {
+    title = t('No shop nearby sells these items right now');
+    body = resolved?.message;
+  }
   return (
     <Card>
       <div className="flex flex-col items-center gap-3 py-6 text-center">
         <Store className="w-10 h-10 text-amber-300" />
-        <p className="text-lg font-semibold text-white">{t('No shop nearby sells these items right now')}</p>
-        <p className="max-w-sm text-sm text-slate-400">{resolved?.message}</p>
-        {resolved?.missing_items?.length > 0 && (
+        <p className="text-lg font-semibold text-white">{title}</p>
+        {body && <p className="max-w-sm text-sm text-slate-400">{body}</p>}
+        {!merchantName && resolved?.missing_items?.length > 0 && (
           <p className="text-sm text-slate-300">{t('Not available nearby:')} <b>{resolved.missing_items.join(', ')}</b></p>
         )}
-        <div className="flex gap-2">
-          <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>
+        <div className="flex flex-wrap justify-center gap-2">
+          {outOfRange && onChangeSpot
+            ? <Button onClick={onChangeSpot}><MapPin className="w-4 h-4" /> {t('Change location')}</Button>
+            : <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>}
           <a href={basePath}><Button variant="secondary">{t('Browse the shop')}</Button></a>
         </div>
       </div>
@@ -639,6 +672,14 @@ function PickMerchant({ resolved, notice, onPick }) {
 
 /* ─────────────────────────── choose items ────────────────────────────────── */
 
+// MerchantPlace: how far the merchant is and where, when its catalog says;
+// nothing otherwise (the merchant is fixed, an unknown distance says nothing).
+function MerchantPlace({ m }) {
+  const { t } = useI18n();
+  const parts = [m.distance_meters != null && t('{d} away', { d: formatDistance(m.distance_meters) }), m.address].filter(Boolean);
+  return parts.length ? <p className="text-xs text-slate-400">{parts.join(' · ')}</p> : null;
+}
+
 // ChooseItems: the buyer picks which of the merchant's items to order and how
 // many. The subtotal must reach the packet's minimum basket before quoting.
 function ChooseItems({ candidate, minBasket, chosen, setChosen, notice, onBack, onNext }) {
@@ -656,9 +697,9 @@ function ChooseItems({ candidate, minBasket, chosen, setChosen, notice, onBack, 
           <div className="min-w-0 flex-1">
             <p className="text-xs text-slate-400">{t('Choose from')}</p>
             <p className="font-semibold text-white">{candidate.provider_name}</p>
-            <p className="text-xs text-slate-400">{candidate.distance_meters != null ? t('{d} away', { d: formatDistance(candidate.distance_meters) }) : t('Distance unknown')}{candidate.address && ` · ${candidate.address}`}</p>
+            <MerchantPlace m={candidate} />
           </div>
-          {onBack && <button type="button" onClick={onBack} className="text-xs text-brand hover:underline flex items-center gap-1"><ArrowLeft className="w-3 h-3" />{t('Change')}</button>}
+          {onBack && <button type="button" onClick={onBack} className="shrink-0 whitespace-nowrap text-xs text-brand hover:underline flex items-center gap-1"><ArrowLeft className="w-3 h-3" />{t('Change')}</button>}
         </div>
         <ul className="mt-4 divide-y divide-white/[0.06]">
           {candidate.lines.map(l => {
@@ -667,7 +708,7 @@ function ChooseItems({ candidate, minBasket, chosen, setChosen, notice, onBack, 
               <li key={l.packet_item_id} className="flex items-center gap-3 py-2.5">
                 {l.image ? <img src={l.image} alt="" className="h-12 w-12 rounded-lg object-cover" /> : <div className="h-12 w-12 rounded-lg bg-white/[0.06]" />}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-slate-100">{l.name}</p>
+                  <p className="text-sm leading-snug text-slate-100">{l.name}</p>
                   <p className="text-xs text-slate-400">{rupiah(l.unit_price)}</p>
                 </div>
                 {n === 0 ? (
@@ -692,7 +733,7 @@ function ChooseItems({ candidate, minBasket, chosen, setChosen, notice, onBack, 
 
       <div className="glass sticky bottom-3 rounded-2xl p-4">
         <div className="flex items-center justify-between text-sm">
-          <span className="text-slate-300">{t('{n} items', { n: count })}</span>
+          <span className="text-slate-300">{count === 0 ? t('No items yet') : count === 1 ? t('1 item') : t('{n} items', { n: count })}</span>
           <span className="font-semibold text-white">{rupiah(subtotal)}</span>
         </div>
         {minBasket > 0 && (
@@ -730,7 +771,7 @@ const Row = ({ label, value }) => (
   <div className="flex justify-between text-slate-300"><dt>{label}</dt><dd>{value}</dd></div>
 );
 
-function Review({ quote, guestToken, pays, onBack, onPlace, onExpired }) {
+function Review({ quote, guestToken, pays, demo, onBack, onPlace, onExpired }) {
   const { t } = useI18n();
   const nodeOk = quote.node.allow_node_as_delivery;
   const saved = readJSON(localStorage, BUYER_KEY) || {};
@@ -742,6 +783,10 @@ function Review({ quote, guestToken, pays, onBack, onPlace, onExpired }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState(null);
   const [changed, setChanged] = useState(null); // QUOTE_CHANGED data
+  // The checkout already sent for these details: when placing it failed
+  // (e.g. the payment page didn't open), trying again only places it again.
+  // The order has moved on (AWAITING_PAYMENT), so a second checkout is refused.
+  const checkedOut = useRef(null); // { key, total }
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
   const submit = async e => {
@@ -755,13 +800,18 @@ function Review({ quote, guestToken, pays, onBack, onPlace, onExpired }) {
     writeJSON(localStorage, BUYER_KEY, { name: form.name.trim(), phone: form.phone.trim(), unit: form.unit.trim() });
     setBusy(true);
     setFailure(null);
+    const details = {
+      transaction_id: quote.transaction_id, fulfillment_mode: form.mode,
+      unit_label: form.mode === 'DELIVERY_TO_QR_NODE' ? form.unit.trim() : '',
+      buyer_name: form.name.trim(), buyer_phone: form.phone.trim(),
+    };
+    const key = JSON.stringify(details);
     try {
-      const r = await qrApi.checkout({
-        transaction_id: quote.transaction_id, fulfillment_mode: form.mode,
-        unit_label: form.mode === 'DELIVERY_TO_QR_NODE' ? form.unit.trim() : '',
-        buyer_name: form.name.trim(), buyer_phone: form.phone.trim(),
-      }, guestToken);
-      await onPlace(r.pricing.grand_total);
+      if (checkedOut.current?.key !== key) {
+        const r = await qrApi.checkout(details, guestToken);
+        checkedOut.current = { key, total: r.pricing.grand_total };
+      }
+      await onPlace(checkedOut.current.total);
     } catch (err) {
       if (err.code === 'QUOTE_CHANGED' && err.data) setChanged(err.data);
       else if (err.code === 'INVALID_PHONE') setErrors({ phone: err.message });
@@ -805,24 +855,24 @@ function Review({ quote, guestToken, pays, onBack, onPlace, onExpired }) {
           <div className="min-w-0 flex-1">
             <p className="text-xs text-slate-400">{t('Your basket from')}</p>
             <p className="font-semibold text-white">{m.provider_name}</p>
-            <p className="text-xs text-slate-400">{m.distance_meters != null ? t('{d} away', { d: formatDistance(m.distance_meters) }) : t('Distance unknown')}{m.address && ` · ${m.address}`}</p>
+            <MerchantPlace m={m} />
           </div>
-          {onBack && <button type="button" onClick={onBack} className="text-xs text-brand hover:underline flex items-center gap-1"><ArrowLeft className="w-3 h-3" />{t('Change')}</button>}
+          {onBack && <button type="button" onClick={onBack} className="shrink-0 whitespace-nowrap text-xs text-brand hover:underline flex items-center gap-1"><ArrowLeft className="w-3 h-3" />{t('Edit items')}</button>}
         </div>
         <ul className="mt-4 space-y-2">
           {quote.lines.map(l => (
             <li key={l.packet_item_id + l.name} className="flex items-center gap-3 text-sm">
               {l.image ? <img src={l.image} alt="" className="h-10 w-10 rounded-lg object-cover" /> : <div className="h-10 w-10 rounded-lg bg-white/[0.06]" />}
               <div className="min-w-0 flex-1">
-                <p className="truncate text-slate-100">{l.name}</p>
-                <p className="truncate text-xs text-slate-500">{l.offer_name} · {rupiah(l.unit_price)} × {l.quantity}</p>
+                <p className="leading-snug text-slate-100">{l.name}</p>
+                <p className="text-xs text-slate-500">{l.offer_name && l.offer_name !== l.name ? `${l.offer_name} · ` : ''}{rupiah(l.unit_price)} × {l.quantity}</p>
               </div>
               <p className="text-slate-200">{rupiah(l.subtotal)}</p>
             </li>
           ))}
         </ul>
         <div className="mt-4"><PriceRows pricing={quote.pricing} /></div>
-        <p className="mt-2 flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="w-3.5 h-3.5" /> {t('Price quoted by the merchant over the ION network')}</p>
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="mt-px w-3.5 h-3.5 shrink-0" /> {demo ? t('Demo price: nothing is sent to the merchant') : t('Price quoted by the merchant over the ION network')}</p>
       </Card>
 
       <Card title={t('How do you want it?')}>
@@ -1016,14 +1066,14 @@ function OrderTracking({ transactionId, guestToken, paymentUrl, onPay, onNew }) 
       <Card title={t('Order details')}>
         <ul className="space-y-1.5 text-sm">
           {order.lines.map(l => (
-            <li key={l.packet_item_id + l.name} className="flex justify-between text-slate-300"><span>{l.name} ×{l.quantity}</span><span>{rupiah(l.subtotal)}</span></li>
+            <li key={l.packet_item_id + l.name} className="flex items-start justify-between gap-3 text-slate-300"><span className="min-w-0">{l.name} ×{l.quantity}</span><span className="shrink-0 whitespace-nowrap">{rupiah(l.subtotal)}</span></li>
           ))}
         </ul>
         <div className="mt-3 flex justify-between border-t border-white/10 pt-2 font-bold text-white"><span>{t('Total')}</span><span>{rupiah(order.total)}</span></div>
         <dl className="mt-4 space-y-1 text-xs text-slate-400">
-          <div className="flex items-center gap-2">{order.fulfillment_mode === 'SELF_PICKUP' ? <HandCoins className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5" />}
-            {order.fulfillment_mode === 'SELF_PICKUP' ? t('Self pickup at {m}', { m: order.provider_name }) : [order.unit_label, order.node.location_label || t('Your location')].filter(Boolean).join(', ')}</div>
-          <div className="flex items-center gap-2"><Receipt className="w-3.5 h-3.5" /> <span className="font-mono">{order.transaction_id}</span></div>
+          <div className="flex items-start gap-2">{order.fulfillment_mode === 'SELF_PICKUP' ? <HandCoins className="mt-px w-3.5 h-3.5 shrink-0" /> : <Truck className="mt-px w-3.5 h-3.5 shrink-0" />}
+            <span className="min-w-0">{order.fulfillment_mode === 'SELF_PICKUP' ? t('Self pickup at {m}', { m: order.provider_name }) : [order.unit_label, order.node.location_label || t('Your location')].filter(Boolean).join(', ')}</span></div>
+          <div className="flex items-start gap-2"><Receipt className="mt-px w-3.5 h-3.5 shrink-0" /><span className="min-w-0 break-all font-mono">{order.transaction_id}</span></div>
         </dl>
       </Card>
 

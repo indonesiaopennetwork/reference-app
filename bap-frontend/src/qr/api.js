@@ -156,8 +156,10 @@ export const adminApi = {
   qrPng: (id, size, signal) => adminBlob(`packets/${encodeURIComponent(id)}/qr.png?size=${size}`, signal),
   qrSvg: (id, signal) => adminBlob(`packets/${encodeURIComponent(id)}/qr.svg`, signal),
   // Product search for a packet's basket (a Beckn discover run by the BAP).
-  products: async ({ q, lat, lon, radius_meters }, signal) => {
+  // bpp_id + provider_id: only that merchant's products (a packet holds one merchant's).
+  products: async ({ q, lat, lon, radius_meters, bpp_id, provider_id }, signal) => {
     const qs = new URLSearchParams({ q });
+    if (bpp_id && provider_id) { qs.set('bpp_id', bpp_id); qs.set('provider_id', provider_id); }
     if (lat != null && lon != null) { qs.set('lat', String(lat)); qs.set('lon', String(lon)); qs.set('radius_meters', String(radius_meters || 3000)); }
     const res = await fetch(`${BASE}/products?${qs}`, { headers: adminHeaders(), signal });
     const data = await readJSON(res);
