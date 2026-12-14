@@ -670,14 +670,20 @@ function PacketForm({ id, navigate }) {
     adminApi.get(id).then(p => { setPacket(p); setForm(fromPacket(p)); }).catch(setLoadError);
   }, [editing, id]);
 
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  // clearError drops a field's error once the creator changes that field.
+  const clearError = k => setErrors(e => {
+    if (!e[k]) return e;
+    const { [k]: _gone, ...rest } = e;
+    return rest;
+  });
+  const set = (k, v) => { clearError(k); setForm(f => ({ ...f, [k]: v })); };
   const prefillPacket = name => {
     const p = PACKET_PRESETS.find(x => x.name === name);
-    if (p) setForm(f => ({ ...f, ...p.values }));
+    if (p) { setErrors({}); setForm(f => ({ ...f, ...p.values })); }
   };
   // The first picked product sets the packet's merchant; after that only that
   // merchant's products can be added (search shows only them anyway).
-  const addProduct = pr => setForm(f => {
+  const addProduct = pr => clearError('items') || setForm(f => {
     const m = f.merchant;
     if (m && (m.bpp_id !== pr.bpp_id || m.provider_id !== pr.provider_id)) return f;
     const item = {
@@ -705,18 +711,53 @@ function PacketForm({ id, navigate }) {
     set('title', suggestedTitle.current);
   };
 
-  const submit = async e => {
-    e.preventDefault();
+  // Which step shows, and the furthest one reached (a new packet's steps
+  // open in order; an edited packet's all open at once).
+  const [step, setStep] = useState(1);
+  const [reached, setReached] = useState(editing ? WIZARD_STEPS.length : 1);
+  const [region, setRegion] = useState('');
+  const [qrStyle, setQrStyle] = useState('branded');
+
+  // goTo opens a step, as far as the furthest reached.
+  const goTo = n => { setStep(n); setReached(r => Math.max(r, n)); window.scrollTo({ top: 0 }); };
+  // next checks this step's fields, then opens the following step.
+  const next = () => {
+    const errs = validatePacketForm(form);
+    const here = Object.fromEntries(Object.entries(errs).filter(([k]) => stepOfField(k) === step));
+    setErrors(here);
+    if (Object.keys(here).length) return;
+    goTo(step + 1);
+  };
+  // A city picked on step 1 suggests the title and opens step 2 on it.
+  const pickRegion = c => { setRegion(c); suggestTitle(c); };
+
+  // save creates (or updates) the packet; publish then checks it against the
+  // network and makes it live. Errors send the creator to the step that has
+  // them.
+  const save = async publish => {
     setSubmitError(null);
     const errs = validatePacketForm(form);
     setErrors(errs);
-    if (Object.keys(errs).length) return;
-    setSaving(true);
+    if (Object.keys(errs).length) { goTo(Math.min(...Object.keys(errs).map(stepOfField))); return; }
+    setSaving(publish ? 'publish' : 'save');
     try {
       const data = editing ? await adminApi.update(id, packet.version, toInput(form)) : await adminApi.create(toInput(form));
-      navigate(`/packets/${data.packet.id}`, { saved: editing ? 'updated' : 'created', warnings: data.warnings, coverage: data.coverage });
+      // An edit that leaves a live packet live has nothing left to publish.
+      if (publish && data.packet.status !== 'ACTIVE') {
+        // The packet is saved by now: a failed publish still opens it (as a
+        // draft), so a second click can't create it twice.
+        const result = await runAction(data.packet, 'validate')
+          .catch(e => ({ tone: 'error', title: 'Saved as a draft, but publishing failed', lines: [e.message] }));
+        navigate(`/packets/${data.packet.id}`, { result: { ...result, packet: undefined } });
+      } else {
+        navigate(`/packets/${data.packet.id}`, { saved: editing ? 'updated' : 'created', warnings: data.warnings, coverage: data.coverage });
+      }
     } catch (err) {
-      if (err instanceof AdminError) setErrors(serverFieldErrors(err));
+      if (err instanceof AdminError) {
+        const fields = serverFieldErrors(err);
+        setErrors(fields);
+        if (Object.keys(fields).length) goTo(Math.min(...Object.keys(fields).map(stepOfField)));
+      }
       setSubmitError(err);
     } finally {
       setSaving(false);
@@ -726,88 +767,190 @@ function PacketForm({ id, navigate }) {
   if (editing && loadError) return <ErrorNote error={loadError} title="Could not load packet" />;
   if (editing && !packet) return <div className="flex justify-center py-16 text-grey"><Spinner className="w-6 h-6" /></div>;
   const err = k => errors[k];
-
-  const submitLabel = editing ? 'Save changes' : 'Save as draft';
+  const subtotal = form.items.reduce((sum, it) => sum + (it.price || 0), 0);
+  const last = step === WIZARD_STEPS.length;
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-5">
+    <form onSubmit={e => { e.preventDefault(); if (!last) next(); }} noValidate className="space-y-[14px]">
       <PageHeader back={<Link to={editing ? `/packets/${id}` : '/packets'} navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> {editing ? 'Back to packet' : 'All experiences'}</Link>}
         title={editing ? 'Edit packet' : 'Create a packet'}
-        actions={<>
-          <Button variant="secondary" onClick={() => window.history.back()}>Cancel</Button>
-          <Button type="submit" busy={saving}>{submitLabel}</Button>
-        </>}>
-        {editing
-          ? <span className="flex flex-wrap items-center gap-2"><StatusBadge status={packet.status} /><span className="font-mono text-sm">{id}</span></span>
-          : 'Pick a city\'s oleh-oleh (or search one merchant\'s products), set how far it delivers, then save it as a draft and publish it.'}
+        actions={editing && <Button busy={saving === 'save'} disabled={Boolean(saving)} onClick={() => save(false)}>Save changes</Button>}>
+        {editing && <span className="flex flex-wrap items-center gap-2"><StatusBadge status={packet.status} /><span className="font-mono text-[13px]">{id}</span></span>}
       </PageHeader>
 
+      <ol className="grid grid-cols-5 gap-2" aria-label="Steps">
+        {WIZARD_STEPS.map((label, i) => {
+          const n = i + 1;
+          const open = n <= reached;
+          return (
+            <li key={label}>
+              <button type="button" onClick={() => open && goTo(n)} disabled={!open} aria-current={n === step ? 'step' : undefined}
+                className="flex min-h-11 w-full flex-col gap-1.5 text-left disabled:cursor-default">
+                <span className={cx('h-[3px] w-full rounded-sm transition-colors', n <= step ? 'bg-brand' : 'bg-line')} />
+                <span className={cx('text-xs font-bold', n <= step ? 'text-ink' : 'text-grey')}>{n} <span className="hidden sm:inline">{label}</span></span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+
       {editing && packet.status === 'ACTIVE' && (
-        <Alert tone="info" title="This packet is live">Changing the products moves it back to DRAFT until validated again.</Alert>
+        <Alert tone="info" title="This packet is live">Changing the products moves it back to Draft until it is published again.</Alert>
       )}
       <ErrorNote error={submitError} title="Save failed" onClose={() => setSubmitError(null)} />
-      {Object.keys(errors).length > 0 && !submitError && <Alert tone="error" title="Fix the highlighted fields." />}
 
-      <div className="grid items-start gap-5 lg:grid-cols-2">
-        <div className="min-w-0 space-y-5">
-          <Card title="Details" actions={<PrefillMenu label="Packet presets" options={PACKET_PRESETS} onPick={prefillPacket} />}>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Title" htmlFor="title" error={err('title')} className="sm:col-span-2">
-                <input id="title" className={inputClass(err('title'))} value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} placeholder="e.g. Kos Melati - Paket Malam" />
-              </Field>
-              <Field label="Minimum order" htmlFor="minb" error={err('min_basket_value')}>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-grey">Rp</span>
-                  <input id="minb" type="number" min="0" step="500" className={cx(inputClass(err('min_basket_value')), 'pl-10')} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
-                </div>
-              </Field>
-              <Field label="Where it's posted" htmlFor="format" error={err('format_type')}>
-                <select id="format" className={inputClass(err('format_type'))} value={form.format_type} onChange={e => set('format_type', e.target.value)}>
-                  {FORMAT_TYPES.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
-                </select>
-              </Field>
-              <div className="sm:col-span-2">
-                <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
+      {step === 1 && (
+        <Card title="Packet details" actions={<PrefillMenu label="Packet presets" options={PACKET_PRESETS} onPick={prefillPacket} />}>
+          <div className="space-y-4">
+            <Field label="Name" htmlFor="title" error={err('title')} hint="Travellers see it on the packet's page, and it is printed on its QR.">
+              <input id="title" className={inputClass(err('title'))} value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} placeholder="e.g. A Little Piece of Bali" autoFocus={!editing} />
+            </Field>
+            <div>
+              <p className="mb-1.5 text-[13px] font-semibold text-ink">City</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="City">
+                {['', ...REGIONS].map(c => <Chip key={c || 'any'} active={region === c} onClick={() => pickRegion(c)}>{c || 'Any'}</Chip>)}
               </div>
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-line bg-mist px-3 py-2.5 sm:col-span-2">
-                <input type="checkbox" className="mt-0.5 w-4 h-4 shrink-0 accent-brand" checked={form.allow_node_as_delivery} onChange={e => set('allow_node_as_delivery', e.target.checked)} />
-                <span className="flex flex-wrap items-baseline gap-x-2">
-                  <span className="text-sm text-ink">Deliver to the buyer</span>
-                  <span className="text-xs text-grey">Self pickup is always offered</span>
-                </span>
-              </label>
+              <p className="mt-1.5 text-xs text-grey">Opens the product step on that city&apos;s oleh-oleh, and suggests a name.</p>
             </div>
-          </Card>
-        </div>
+            <Field label="Where it's posted" htmlFor="format" error={err('format_type')} className="max-w-sm">
+              <select id="format" className={inputClass(err('format_type'))} value={form.format_type} onChange={e => set('format_type', e.target.value)}>
+                {FORMAT_TYPES.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+              </select>
+            </Field>
+            <p className="text-[13px] leading-[1.45] text-grey">The permanent link is made from the packet, not the products, so printed QR codes never need reprinting.</p>
+          </div>
+        </Card>
+      )}
 
-        <div className="min-w-0">
-          <Card title={`Products${form.items.length ? ` · ${form.items.length}` : ''}`}>
-            <div className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-mist p-1" role="group" aria-label="Pick products from">
-              {[['collection', 'Oleh-oleh collection'], ['search', 'Search network']].map(([key, label]) => (
-                <button key={key} type="button" onClick={() => setSource(key)} aria-pressed={source === key}
-                  className={cx('h-8 rounded-full text-xs font-bold transition-all', source === key ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey hover:text-navy')}>
-                  {label}
-                </button>
-              ))}
+      {step === 2 && (
+        <Card title="Select products" actions={form.items.length > 0 && <span className="text-[13px] text-grey">{form.items.length} selected · {rupiah(subtotal)}</span>}>
+          <p className="-mt-2 mb-4 text-[13px] text-grey">One seller per packet. Travellers choose which of these to order, and how many.</p>
+          <div className="mb-4 grid max-w-md grid-cols-2 gap-2" role="group" aria-label="Pick products from">
+            {[['collection', 'Oleh-oleh collection'], ['search', 'Search network']].map(([key, label]) => (
+              <Chip key={key} active={source === key} onClick={() => setSource(key)}>{label}</Chip>
+            ))}
+          </div>
+          {source === 'collection'
+            ? <OlehOlehCollection items={form.items} onAdd={addProduct} onRemove={removeProduct} onCity={suggestTitle} merchant={form.merchant} initialCity={region} />
+            : <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />}
+          {err('items') && <p role="alert" className="mt-3 text-sm font-semibold text-rose-700">{err('items')}</p>}
+          {form.items.length > 0 && (
+            <>
+              <p className="mb-2 mt-5 text-xs font-semibold text-grey">In this packet</p>
+              <ul className="grid gap-2 md:grid-cols-2">
+                {form.items.map((it, i) => (
+                  <BasketItem key={it._key} it={it} i={i} err={err} merchant={form.merchant} remove={removeItem} />
+                ))}
+              </ul>
+            </>
+          )}
+        </Card>
+      )}
+
+      {step === 3 && (
+        <Card title="Configure fulfilment">
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2" role="group" aria-label="How travellers receive it">
+              <span className="inline-flex h-11 items-center rounded-full border-2 border-navy bg-pick px-4 text-[13px] font-semibold text-navy" title="Always offered">Pickup</span>
+              <Chip active={form.allow_node_as_delivery} onClick={() => set('allow_node_as_delivery', !form.allow_node_as_delivery)}>Delivery</Chip>
             </div>
-            {source === 'collection'
-              ? <OlehOlehCollection items={form.items} onAdd={addProduct} onRemove={removeProduct} onCity={suggestTitle} merchant={form.merchant} />
-              : <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />}
-            {err('items') && <p className="mt-3 text-sm font-semibold text-rose-700">{err('items')}</p>}
-            {form.items.length > 0 && (
-              <>
-                <p className="mt-5 mb-2 text-xs font-semibold text-grey">In this packet</p>
-                <ul className="space-y-2">
-                  {form.items.map((it, i) => (
-                    <BasketItem key={it._key} it={it} i={i} err={err} merchant={form.merchant} remove={removeItem} />
-                  ))}
-                </ul>
-              </>
-            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl border border-line p-[18px]">
+                <p className="font-display text-[15px] font-bold text-ink">Pickup</p>
+                <p className="mt-1 text-[13px] leading-[1.45] text-grey">At a collection centre, such as the airport. Always offered, free.</p>
+              </div>
+              <div className={cx('rounded-2xl border border-line p-[18px]', !form.allow_node_as_delivery && 'opacity-50')}>
+                <p className="font-display text-[15px] font-bold text-ink">Delivery</p>
+                <p className="mt-1 text-[13px] leading-[1.45] text-grey">{form.allow_node_as_delivery ? 'To the traveller\'s address, priced by the seller at checkout.' : 'Not offered: tap Delivery above to offer it.'}</p>
+              </div>
+            </div>
+            <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
+            <Field label="Minimum order" htmlFor="minb" error={err('min_basket_value')} hint="The smallest order a traveller can place. 0 for none." className="max-w-xs">
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-grey">Rp</span>
+                <input id="minb" type="number" min="0" step="500" className={cx(inputClass(err('min_basket_value')), 'pl-10')} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
+              </div>
+            </Field>
+            <p className="text-[13px] leading-[1.45] text-grey">These are promises to the traveller. The seller confirms stock, price and delivery again at checkout.</p>
+          </div>
+        </Card>
+      )}
+
+      {step === 4 && (
+        <div className="grid items-start gap-4 md:grid-cols-[1fr_280px]">
+          <Card title="Customize design">
+            <div className="space-y-4">
+              <div>
+                <p className="mb-1.5 text-[13px] font-semibold text-ink">QR identity</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="QR identity">
+                  <Chip active={qrStyle === 'branded'} onClick={() => setQrStyle('branded')}>Shopping bag</Chip>
+                  <Chip active={qrStyle === 'plain'} onClick={() => setQrStyle('plain')}>Plain</Chip>
+                </div>
+              </div>
+              <p className="text-[13px] leading-[1.45] text-grey">Both carry the packet&apos;s name. Once it is saved, the packet&apos;s page downloads either one as PNG or SVG and prints its poster.</p>
+              <p className="text-[13px] leading-[1.45] text-grey">The ION mark, the QR finder patterns and the quiet zone are fixed, so every code scans.</p>
+            </div>
           </Card>
+          <QrPreview title={form.title} style={qrStyle} url={packet?.deep_link_url} />
         </div>
+      )}
+
+      {step === 5 && (
+        <Card title="Review and publish" bodyClassName="px-[18px] pb-2 pt-3">
+          <dl>
+            {[
+              ['Name', form.title.trim() || '—', 1],
+              ['Products', `${form.items.length} ${form.items.length === 1 ? 'product' : 'products'} · ${rupiah(subtotal)}${form.merchant ? ` · ${merchantName(form.merchant)}` : ''}`, 2],
+              ['Fulfilment', `${form.allow_node_as_delivery ? 'Delivery and pickup' : 'Pickup only'} · within ${formatDistance(Number(form.radius_meters))}`, 3],
+              ['Minimum order', Number(form.min_basket_value) > 0 ? rupiah(Number(form.min_basket_value)) : 'None', 3],
+              ['Where it\'s posted', formatLabel(form.format_type), 1],
+              ['Publishing', 'Checks that the seller has every product on the network, then makes the QR live', 0],
+            ].map(([label, value, to]) => (
+              <div key={label} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-line py-3 text-sm first:border-t-0">
+                <dt className="text-ink">{label}</dt>
+                <dd className={cx('flex items-center gap-3', to > 0 ? 'font-semibold text-brand-dark' : 'text-[13px] text-grey')}>
+                  {value}
+                  {to > 0 && <button type="button" onClick={() => goTo(to)} className="min-h-11 text-[13px] font-semibold text-navy underline-offset-2 hover:underline">Change</button>}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </Card>
+      )}
+
+      <div className="sticky bottom-0 z-10 -mx-5 flex flex-wrap items-center justify-between gap-3 border-t border-line bg-white/95 px-5 py-3 backdrop-blur sm:-mx-8 sm:px-8">
+        <Button variant="secondary" onClick={() => (step === 1 ? window.history.back() : goTo(step - 1))}>{step === 1 ? 'Cancel' : 'Back'}</Button>
+        <span className="text-[13px] text-grey">{step === 2 ? `${form.items.length} selected · ${rupiah(subtotal)}` : `Step ${step} of ${WIZARD_STEPS.length}`}</span>
+        {last ? (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" busy={saving === 'save'} disabled={Boolean(saving)} onClick={() => save(false)}>{editing ? 'Save changes' : 'Save as draft'}</Button>
+            <Button busy={saving === 'publish'} disabled={Boolean(saving)} onClick={() => save(true)}>{editing ? 'Save and publish' : 'Publish packet'}</Button>
+          </div>
+        ) : <Button type="submit">Continue</Button>}
       </div>
     </form>
+  );
+}
+
+// The create/edit wizard's steps, and the step each form field is on.
+const WIZARD_STEPS = ['Details', 'Products', 'Fulfilment', 'Design', 'Publish'];
+const stepOfField = k => (k === 'title' || k === 'format_type' ? 1 : k.startsWith('items') ? 2 : 3);
+
+// The cities step 1 offers: those the oleh-oleh collection holds.
+const REGIONS = ['Bali', 'Jogja', 'Bandung', 'Palembang', 'Medan', 'Lampung'];
+
+// QrPreview: the packet's QR as it will print, with its name. Before the
+// packet is saved its link doesn't exist yet, so the code shown is a sample.
+function QrPreview({ title, style, url }) {
+  const sample = !url;
+  const svg = useMemo(() => (style === 'branded' ? brandedQrSvg : plainQrSvg)(url || 'https://qr.ion.id/p/preview', { title: title.trim() }),
+    [style, url, title]);
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-brand-soft/40 p-[18px]">
+      <p className="kicker">Oleh-oleh Indonesia</p>
+      <img src={svgDataUrl(svg)} alt={`QR code for ${title || 'the packet'}`} className="w-full max-w-[220px]" />
+      <p className="text-center text-[13px] text-grey">{sample ? 'Sample code: the real one links to the packet once it is saved.' : 'This packet\'s QR code.'}</p>
+    </div>
   );
 }
 
@@ -958,7 +1101,7 @@ function PacketOrders({ packetId }) {
 
 function PacketDetail({ id, navigate }) {
   const saved = window.history.state?.saved;
-  const [result, setResult] = useState(() => (saved ? { tone: window.history.state.warnings?.length ? 'warning' : 'success', title: `Packet ${saved}`, lines: window.history.state.warnings || [], coverage: window.history.state.coverage } : null));
+  const [result, setResult] = useState(() => window.history.state?.result || (saved ? { tone: window.history.state.warnings?.length ? 'warning' : 'success', title: `Packet ${saved}`, lines: window.history.state.warnings || [], coverage: window.history.state.coverage } : null));
   const [busy, setBusy] = useState(null);
   const clearResult = useCallback(() => setResult(null), []);
   const { data: packet, error, loading, reload, setData } = useLoad(signal => adminApi.get(id, signal), [id]);
