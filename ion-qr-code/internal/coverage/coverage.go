@@ -95,15 +95,26 @@ func (c *Client) Configured() bool {
 	return c != nil && c.url != ""
 }
 
-// Check asks the buyer app for the merchants that stock every item.
-func (c *Client) Check(ctx context.Context, items []Item) (Result, error) {
+// Merchant limits a check to one merchant (a merchant-specific packet).
+type Merchant struct {
+	BppID      string `json:"bpp_id"`
+	ProviderID string `json:"provider_id"`
+}
+
+// Check asks the buyer app for the merchants that stock every item; with
+// merchant set, only whether that merchant does.
+func (c *Client) Check(ctx context.Context, merchant *Merchant, items []Item) (Result, error) {
 	if !c.Configured() {
 		return Result{}, ErrNotConfigured
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	body, err := json.Marshal(map[string]any{"items": items})
+	payload := map[string]any{"items": items}
+	if merchant != nil {
+		payload["merchant"] = merchant
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return Result{}, err
 	}

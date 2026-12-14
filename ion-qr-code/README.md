@@ -37,12 +37,15 @@ curl -s localhost:8088/api/v1/packets -H "$ADMIN" -H 'Content-Type: application/
     "title": "Kos Melati - Paket Malam",
     "radius_meters": 3000,
     "min_basket_value": 15000,
+    "merchant": {"bpp_id": "pn.bpp.ion.remiges.tech", "provider_id": "smart-app", "name": "smart-app"},
     "items": [
-      {"match_type": "GTIN", "match_value": "8998866200301", "display_name": "Indomie Goreng"},
-      {"match_type": "TEXT_QUERY", "match_value": "chitato", "display_name": "Chitato"}
+      {"match_type": "ION_SKU", "match_value": "res-keripik-balado", "display_name": "Keripik Singkong Balado (Spicy Cassava Chips)",
+       "image_url": "https://example.com/keripik.jpg", "price": 49950}
     ]
   }
 }'
+# A packet holds one merchant's products: with "merchant" set, every item is
+# that merchant's product (ION_SKU = its Beckn resource id).
 # -> data.packet.id e.g. "k8x2m9pq7r4w", data.packet.version 1, data.warnings [...]
 
 # 2. Activate

@@ -33,15 +33,20 @@ type Packet struct {
 	CreatedBy           string         `json:"created_by"`
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`
+	MerchantBppID       *string        `json:"merchant_bpp_id"`
+	MerchantProviderID  *string        `json:"merchant_provider_id"`
+	MerchantName        *string        `json:"merchant_name"`
 }
 
 type PacketItem struct {
-	ID          uuid.UUID `json:"id"`
-	PacketID    string    `json:"packet_id"`
-	MatchType   string    `json:"match_type"`
-	MatchValue  string    `json:"match_value"`
-	DisplayName string    `json:"display_name"`
-	SortOrder   int32     `json:"sort_order"`
+	ID          uuid.UUID      `json:"id"`
+	PacketID    string         `json:"packet_id"`
+	MatchType   string         `json:"match_type"`
+	MatchValue  string         `json:"match_value"`
+	DisplayName string         `json:"display_name"`
+	SortOrder   int32          `json:"sort_order"`
+	ImageUrl    *string        `json:"image_url"`
+	Price       pgtype.Numeric `json:"price"`
 }
 
 type PacketScan struct {

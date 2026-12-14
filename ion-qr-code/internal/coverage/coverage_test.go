@@ -31,7 +31,7 @@ func TestCheck(t *testing.T) {
 	if !c.Configured() {
 		t.Fatal("a client with a URL is configured")
 	}
-	res, err := c.Check(context.Background(), items)
+	res, err := c.Check(context.Background(), nil, items)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +46,13 @@ func TestCheck(t *testing.T) {
 	}
 
 	// A refused call (wrong key, buyer-app error) is "unavailable", never a partial result.
-	if _, err := NewClient(srv.URL, "wrong", 2*time.Second).Check(context.Background(), items); !errors.Is(err, ErrUnavailable) {
+	if _, err := NewClient(srv.URL, "wrong", 2*time.Second).Check(context.Background(), nil, items); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("want ErrUnavailable, got %v", err)
 	}
 }
 
 func TestCheck_NotConfigured(t *testing.T) {
-	if _, err := NewClient("", "", time.Second).Check(context.Background(), nil); !errors.Is(err, ErrNotConfigured) {
+	if _, err := NewClient("", "", time.Second).Check(context.Background(), nil, nil); !errors.Is(err, ErrNotConfigured) {
 		t.Fatalf("want ErrNotConfigured, got %v", err)
 	}
 }
