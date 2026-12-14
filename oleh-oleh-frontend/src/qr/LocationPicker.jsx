@@ -32,7 +32,7 @@ const PIN = L.divIcon({
   iconSize: [30, 40],
   iconAnchor: [15, 39],
   html: `<svg width="30" height="40" viewBox="0 0 30 40" xmlns="http://www.w3.org/2000/svg" style="filter:drop-shadow(0 3px 4px rgba(0,0,0,.45))">
-    <path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 39 15 39s14-13.7 14-24.1C29 7.2 22.7 1 15 1z" fill="#06b6d4" stroke="#fff" stroke-width="2"/>
+    <path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.3 15 39 15 39s14-13.7 14-24.1C29 7.2 22.7 1 15 1z" fill="#00A651" stroke="#fff" stroke-width="2"/>
     <circle cx="15" cy="15" r="5.2" fill="#fff"/></svg>`,
 });
 
@@ -107,7 +107,7 @@ export default function LocationPicker({ lat, lon, radius, onChange, onLocate, l
       markerRef.current = L.marker(pos, { icon: PIN, draggable: true, autoPan: true, keyboard: false }).addTo(map);
       markerRef.current.on('dragend', e => { const p = e.target.getLatLng(); placePin(p.lat, p.lng); });
       if (latest.current.radius > 0) {
-        circleRef.current = L.circle(pos, { radius: latest.current.radius, color: '#22d3ee', weight: 1.5, fillColor: '#22d3ee', fillOpacity: 0.08, interactive: false }).addTo(map);
+        circleRef.current = L.circle(pos, { radius: latest.current.radius, color: '#00A651', weight: 1.5, fillColor: '#00A651', fillOpacity: 0.08, interactive: false }).addTo(map);
       }
     } else if (!markerRef.current.getLatLng().equals(pos)) {
       markerRef.current.setLatLng(pos);
@@ -195,22 +195,22 @@ export default function LocationPicker({ lat, lon, radius, onChange, onLocate, l
           role="combobox" aria-expanded={Boolean(showList)} aria-controls="loc-results" autoComplete="off" />
         <span className="absolute right-3 top-1/2 -translate-y-1/2">
           {search.loading ? <Spinner className="w-4 h-4 text-brand" />
-            : q && <button type="button" onClick={() => setQ('')} className="grid h-6 w-6 place-items-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white" aria-label={t('Clear search')}><X className="w-3.5 h-3.5" /></button>}
+            : q && <button type="button" onClick={() => setQ('')} className="grid h-6 w-6 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-navy" aria-label={t('Clear search')}><X className="w-3.5 h-3.5" /></button>}
         </span>
         {showList && (
-          <ul id="loc-results" role="listbox" className="absolute inset-x-0 top-full mt-1 max-h-72 overflow-y-auto rounded-xl border border-white/10 bg-slate-900 py-1 shadow-2xl">
-            {search.error && <li className="px-3 py-2 text-sm text-rose-300">{t('Search is unavailable right now. Tap the map to drop the pin.')}</li>}
-            {search.results?.length === 0 && <li className="px-3 py-2 text-sm text-slate-400">{t('No places match "{q}".', { q: q.trim() })}</li>}
+          <ul id="loc-results" role="listbox" className="absolute inset-x-0 top-full mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-xl">
+            {search.error && <li className="px-3 py-2 text-sm text-rose-700">{t('Search is unavailable right now. Tap the map to drop the pin.')}</li>}
+            {search.results?.length === 0 && <li className="px-3 py-2 text-sm text-slate-500">{t('No places match "{q}".', { q: q.trim() })}</li>}
             {search.results?.map((f, i) => {
               const d = describe(f.properties);
               return (
                 <li key={`${f.properties.osm_type}${f.properties.osm_id}-${i}`} role="option" aria-selected={i === active}
                   onMouseDown={e => { e.preventDefault(); pickResult(f); }} onMouseEnter={() => setActive(i)}
-                  className={cx('flex cursor-pointer items-start gap-2.5 px-3 py-2', i === active && 'bg-white/[0.06]')}>
+                  className={cx('flex cursor-pointer items-start gap-2.5 px-3 py-2', i === active && 'bg-slate-100')}>
                   <MapPin className="mt-0.5 w-4 h-4 shrink-0 text-brand" />
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-white">{d.title}</span>
-                    {d.detail && <span className="block truncate text-xs text-slate-400">{d.detail}</span>}
+                    <span className="block truncate text-sm font-semibold text-navy">{d.title}</span>
+                    {d.detail && <span className="block truncate text-xs text-slate-500">{d.detail}</span>}
                   </span>
                 </li>
               );
@@ -220,8 +220,8 @@ export default function LocationPicker({ lat, lon, radius, onChange, onLocate, l
       </div>
 
       {/* map; isolate keeps Leaflet's panes under the page header */}
-      <div className="relative isolate overflow-hidden rounded-xl border border-white/10">
-        <div ref={mapEl} className="h-56 w-full bg-slate-800 sm:h-64" aria-label={t('Map: tap to place the pin')} />
+      <div className="relative isolate overflow-hidden rounded-xl border border-slate-200">
+        <div ref={mapEl} className="h-56 w-full bg-slate-100 sm:h-64" aria-label={t('Map: tap to place the pin')} />
         {/* Browsers share location only with https:// pages (and localhost). */}
         {(onLocate || window.isSecureContext) && <button type="button" onClick={onLocate || useMyLocation} disabled={onLocate ? locateBusy : locating} title={t('Use my location')} aria-label={t('Use my location')}
           className={cx('absolute right-2.5 top-2.5 z-[1000] grid place-items-center border bg-white shadow hover:bg-slate-100 disabled:opacity-60',
@@ -239,7 +239,7 @@ export default function LocationPicker({ lat, lon, radius, onChange, onLocate, l
           </p>
         )}
       </div>
-      {notice && <p className="text-xs font-semibold text-amber-300">{notice}</p>}
+      {notice && <p className="text-xs font-semibold text-amber-700">{notice}</p>}
     </div>
   );
 }

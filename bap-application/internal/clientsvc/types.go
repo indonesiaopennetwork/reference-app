@@ -35,6 +35,21 @@ type SelectItem struct {
 // server config values are used only as a fallback when those fields are empty.
 type ClientSelectRequest struct {
 	Items []SelectItem `json:"items" binding:"required"`
+	// How the order reaches the buyer, when already known (the QR checkout
+	// asks before quoting): the seller prices delivery from it (none for a
+	// pickup, by postal zone for a delivery). Omitted, select carries the
+	// usual placeholder delivery.
+	Performance *SelectPerformance `json:"performance,omitempty"`
+}
+
+// SelectPerformance is the fulfilment sent with a select.
+type SelectPerformance struct {
+	// DELIVERY or SELF_PICKUP (IONTradePerformance performanceMode).
+	Mode string `json:"mode" enums:"DELIVERY,SELF_PICKUP"`
+	// Where it goes (delivery) or is collected (pickup).
+	StreetAddress   string `json:"street_address,omitempty"`
+	AddressLocality string `json:"address_locality,omitempty"`
+	PostalCode      string `json:"postal_code,omitempty"`
 }
 
 // ClientInitRequest — frontend initiates Init.
@@ -51,6 +66,10 @@ type ClientInitRequest struct {
 // ClientInitiatePaymentRequest, not calling this directly.
 type ClientConfirmRequest struct {
 	TransactionID string `json:"transaction_id" binding:"required" format:"uuid"`
+	// SimulatedPaymentMethod, set only in-process (the QR checkout's
+	// in-page demo payment), confirms with a mock payment of this method
+	// (e.g. QRIS, VIRTUAL_ACCOUNT_BCA) even when PAYMENT_MODE=doku.
+	SimulatedPaymentMethod string `json:"-" swaggerignore:"true"`
 }
 
 // ClientInitiatePaymentRequest — frontend requests a DOKU Checkout session

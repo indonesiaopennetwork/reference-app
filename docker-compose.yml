@@ -465,6 +465,9 @@ services:
       # BppCallerURL is the ONIX BPP caller base URL used for outbound on_* callbacks.
       BPP_CALLER_URL: http://onix-bpp:8082/bpp/caller
       CDS_PUBLISH_URL: http://onix-catalog-publish:8085/catalog/publish
+      # Postal code delivery fees are zoned from when a merchant has no
+      # published location (QR orders send the buyer's postal code).
+      DELIVERY_ORIGIN_POSTAL_CODE: ${DELIVERY_ORIGIN_POSTAL_CODE:-16424}
       # Where onix-catalog-publish actually wrote the index/catalog files --
       # same value as its own catalogBaseURL (config/catalog-publish.yaml).
       # Deliberately a SEPARATE var from CATALOG_BASE_URL (unset locally):
@@ -587,7 +590,7 @@ services:
       ZITADEL_ISSUER: http://localhost:8090
       ZITADEL_INTERNAL_URL: http://zitadel:8080
 
-      # QR packet checkout (internal/qrsvc) and the /qr-admin packet console.
+      # QR packet checkout (internal/qrsvc) and the Oleh-oleh packet console.
       # qr-service runs from the ion-qr-code repo (its own compose, port
       # 8088 on the host); the defaults match that compose's dev keys.
       # Leave QR_SERVICE_URL empty to switch the QR routes off.
@@ -651,6 +654,9 @@ services:
       # Read by the BROWSER (see src/auth.js) to redirect back to login on
       # missing/expired sessions -- must be host-published, not internal.
       LANDING_PAGE_URL: http://localhost:3002
+      # The Oleh-oleh console (oleh-oleh-frontend below). Its scan simulator
+      # frames this app's QR page, which honours ?sim= (New scan) only inside that frame.
+      QR_CONSOLE_URL: http://localhost:3004/
     ports:
       - "3000:80"
     networks:
@@ -676,6 +682,28 @@ services:
     networks:
       - beckn
 
+  # ─── Oleh-oleh (QR packet console) ──────────────────────────────────────
+  # Its own app, outside the buyer app: create and print QR packets and run
+  # the scan simulator. Its API is the BAP's /api/v1/qr/* (nginx forwards
+  # /api/ to bap); a scanned QR still opens the buyer app's QR page.
+  oleh-oleh-frontend:
+    build:
+      context: ./oleh-oleh-frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - bap
+    environment:
+      BAP_URL: http://bap:8083
+      NGINX_RESOLVER: "127.0.0.11"
+      # Both read by the BROWSER -- host-published addresses.
+      BUYER_APP_URL: http://localhost:3000
+      LANDING_PAGE_URL: http://localhost:3002
+    ports:
+      - "3004:80"
+    networks:
+      - beckn
+
   # ─── Landing Page (buyer/seller entry point) ────────────────────────────
   landing-page:
     build:
@@ -685,6 +713,7 @@ services:
     environment:
       BAP_URL: http://localhost:3000
       BPP_URL: http://localhost:3001
+      QR_URL: http://localhost:3004
       # All three below are read by the BROWSER (landing-page is a client-side
       # SPA), so these must be host-published, browser-reachable addresses,
       # not internal docker-network hostnames.

@@ -4,6 +4,6 @@
 export const cx = (...p) => p.filter(Boolean).join(' ');
 
 export const inputClass = invalid => cx(
-  'block w-full rounded-xl border bg-white/[0.06] px-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors',
-  invalid ? 'border-rose-500/60 focus:border-rose-400' : 'border-white/10 focus:border-brand/60',
+  'block w-full rounded-xl border bg-white px-3.5 py-3 text-sm text-ion-ink placeholder-slate-400 outline-none transition-shadow',
+  invalid ? 'border-rose-400 focus:ring-2 focus:ring-rose-200' : 'border-ion-line focus:border-ion-green focus:ring-2 focus:ring-ion-green/20',
 );

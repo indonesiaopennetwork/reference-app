@@ -80,7 +80,7 @@ func TestConfirmPaysTheSettlementKeepingTheAgreedTerms(t *testing.T) {
 	price := asObj(asObj(asSlice(c["consideration"])[0])["considerationAttributes"])
 	asObj(price["buyerFinderFee"])["feeAmount"] = 2500.0
 	declaredID := asObj(asSlice(c["settlements"])[0])["id"]
-	if err := attachSettlement(c, termsConfig(), paidSession()); err != nil {
+	if err := attachSettlement(c, termsConfig(), paidSession(), ""); err != nil {
 		t.Fatal(err)
 	}
 	st := asObj(asSlice(c["settlements"])[0])
@@ -101,7 +101,7 @@ func TestConfirmPaysTheSettlementKeepingTheAgreedTerms(t *testing.T) {
 func TestConfirmWithoutPaymentSessionUsesMockGateway(t *testing.T) {
 	c := pricedContract()
 	_ = declareSettlement(c, termsConfig())
-	if err := attachSettlement(c, termsConfig(), nil); err != nil {
+	if err := attachSettlement(c, termsConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	st := asObj(asSlice(c["settlements"])[0])

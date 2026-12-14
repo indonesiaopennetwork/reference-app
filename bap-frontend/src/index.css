@@ -14,7 +14,36 @@
   --color-dim:         #94a3b8;
 
   --font-sans: 'DM Sans', system-ui, sans-serif;
+
+  /* ION light palette: the QR buyer page (src/qr), as the Oleh-oleh console */
+  --color-ion-navy:       #1A2B4C;
+  --color-ion-ink:        #0B1426;
+  --color-ion-grey:       #5A6678;
+  --color-ion-line:       #E2E7EE;
+  --color-ion-mist:       #F5F7FA;
+  --color-ion-green:      #00A651;
+  --color-ion-green-dark: #008A43;
+  --color-ion-green-soft: #E7F6EE;
 }
+
+/* The QR buyer page is light: it owns the page background while mounted. */
+body:has(.qr-light) {
+  background: #F5F7FA;
+  background-image: radial-gradient(ellipse 90% 40% at 50% -10%, rgba(0,166,81,0.08) 0%, transparent 70%);
+  color: #0B1426;
+}
+/* A phone page: no desktop scrollbar (phones overlay theirs), so the
+   console's simulated phone shows a clean screen edge. It still scrolls. */
+html:has(.qr-light) { color-scheme: light; scrollbar-width: none; }
+html:has(.qr-light)::-webkit-scrollbar { display: none; }
+.qr-light h1, .qr-light h2, .qr-light h3 { font-family: 'DM Sans', system-ui, sans-serif; letter-spacing: -0.02em; }
+.qr-light ::-webkit-scrollbar-thumb { background: rgba(26,43,76,0.18); }
+@keyframes qr-step-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+.qr-step-in { animation: qr-step-in 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) { .qr-step-in { animation: none; } }
 
 /* ── Base ──────────────────────────────────────────────── */
 *, *::before, *::after { box-sizing: border-box; }

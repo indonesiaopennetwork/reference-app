@@ -19,6 +19,7 @@ locals {
   landing_page_origin = "https://${var.ion_landing_page_domain}"
   bap_frontend_url    = "${local.landing_page_url}/cn"
   bpp_frontend_url    = "${local.landing_page_url}/pn"
+  qr_frontend_url     = "${local.landing_page_url}/oleh-oleh"
 }
 
 resource "google_cloud_run_v2_service" "landing_page" {
@@ -65,6 +66,11 @@ resource "google_cloud_run_v2_service" "landing_page" {
       env {
         name  = "BPP_URL"
         value = local.bpp_frontend_url
+      }
+      env {
+        # Oleh-oleh, the QR packet console (oleh-oleh-frontend).
+        name  = "QR_URL"
+        value = local.qr_frontend_url
       }
       env {
         # Public bpp API URL -- landing-page's bootstrap() call hits

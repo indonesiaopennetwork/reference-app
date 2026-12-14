@@ -145,7 +145,7 @@ func demoPricing(lines []candidateLine, fee *float64) Pricing {
 }
 
 // quoteDemo stands in for select + on_select, for the buyer's chosen lines.
-func (s *Service) quoteDemo(ctx context.Context, c *storedCandidate, lines []candidateLine) (*QuoteResponse, error) {
+func (s *Service) quoteDemo(ctx context.Context, c *storedCandidate, lines []candidateLine, f *QuoteFulfillment) (*QuoteResponse, error) {
 	txnID := uuid.New()
 	if _, err := s.pool.Exec(ctx,
 		`INSERT INTO transactions (transaction_id, bap_id, network_id, bpp_id, bpp_uri, status)
@@ -153,17 +153,24 @@ func (s *Service) quoteDemo(ctx context.Context, c *storedCandidate, lines []can
 		txnID, s.cfg.BapID, s.cfg.NetworkID, demoBppID); err != nil {
 		return nil, fmt.Errorf("store demo transaction: %w", err)
 	}
-	pricing := demoPricing(lines, c.view.DeliveryFee)
-	if err := s.insertOrder(ctx, txnID, c, nil, pricing, lines); err != nil {
+	fee, quoted := c.view.DeliveryFee, ""
+	if f != nil {
+		fee = demoDeliveryFee(c.view.DeliveryFee, f.Mode, f.PostalCode)
+		quoted = quotedFulfillment(f.Mode, f.PostalCode, f.PickupPointID)
+	}
+	pricing := demoPricing(lines, fee)
+	if err := s.insertOrder(ctx, txnID, c, nil, pricing, lines, quoted); err != nil {
 		return nil, fmt.Errorf("store demo order: %w", err)
 	}
 	return s.quoteResponse(txnID, c, lines, pricing), nil
 }
 
 // checkoutDemo stands in for init + on_init (the demo merchant keeps its prices).
-func (s *Service) checkoutDemo(ctx context.Context, o *storedOrder, mode, unit, name, phone string) (*CheckoutResponse, error) {
+func (s *Service) checkoutDemo(ctx context.Context, o *storedOrder, mode, postalCode, unit, name, phone string) (*CheckoutResponse, error) {
 	lines := o.lines
-	pricing := demoPricing(lines, o.deliveryFee)
+	// Priced as a seller would: no delivery for a pickup, by postal zone
+	// for a delivery.
+	pricing := demoPricing(lines, demoDeliveryFee(o.deliveryFee, mode, postalCode))
 	linesJSON, _ := json.Marshal(lines)
 	if _, err := s.pool.Exec(ctx,
 		`UPDATE qr_orders SET state = $2, fulfillment_mode = $3, unit_label = NULLIF($4, ''), buyer_name = $5,

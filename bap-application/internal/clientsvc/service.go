@@ -320,7 +320,7 @@ func (s *ClientService) Select(ctx context.Context, req *ClientSelectRequest, bu
 		}
 	}
 
-	msgJSON, err := buildSelectMessage(req.Items, s.cfg.BapID)
+	msgJSON, err := buildSelectMessage(req.Items, s.cfg.BapID, req.Performance)
 	if err != nil {
 		return "", fmt.Errorf("build select message: %w", err)
 	}
@@ -350,8 +350,10 @@ func (s *ClientService) Select(ctx context.Context, req *ClientSelectRequest, bu
 	return txnID.String(), nil
 }
 
-// buildSelectMessage constructs the Beckn v2 message.contract JSON for a select call.
-func buildSelectMessage(items []SelectItem, bapID string) ([]byte, error) {
+// buildSelectMessage constructs the Beckn v2 message.contract JSON for a
+// select call. perf (optional) states the fulfilment, so the seller can
+// price delivery; without it the delivery details are placeholders.
+func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformance) ([]byte, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("at least one item required")
 	}
@@ -493,7 +495,43 @@ func buildSelectMessage(items []SelectItem, bapID string) ([]byte, error) {
 		},
 	}
 
+	if perf != nil {
+		applySelectPerformance(contract, perf)
+	}
 	return json.Marshal(map[string]interface{}{"contract": contract})
+}
+
+// applySelectPerformance writes the known fulfilment into the select's
+// delivery performance: its mode, and the address it goes to or is
+// collected at (the seller prices delivery from the postal code).
+func applySelectPerformance(contract map[string]interface{}, perf *SelectPerformance) {
+	perfs, _ := contract["performance"].([]map[string]interface{})
+	if len(perfs) == 0 {
+		return
+	}
+	attrs, _ := perfs[0]["performanceAttributes"].(map[string]interface{})
+	if attrs == nil {
+		return
+	}
+	attrs["performanceMode"] = perf.Mode
+	attrs["supportedPerformanceModes"] = []string{perf.Mode}
+	details, _ := attrs["deliveryDetails"].(map[string]interface{})
+	if details == nil {
+		return
+	}
+	addr, _ := details["address"].(map[string]interface{})
+	if addr == nil {
+		return
+	}
+	if perf.StreetAddress != "" {
+		addr["streetAddress"] = perf.StreetAddress
+	}
+	if perf.AddressLocality != "" {
+		addr["addressLocality"] = perf.AddressLocality
+	}
+	if perf.PostalCode != "" {
+		addr["postalCode"] = perf.PostalCode
+	}
 }
 
 // isJSONObject reports whether raw is a non-empty JSON object.
@@ -836,14 +874,14 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 	// first) is rejected rather than silently treated as paid. In direct
 	// mode (PAYMENT_MODE=direct) there is no gateway: the payment is mocked.
 	var paymentSession *dbsqlc.PaymentSession
-	if s.cfg.UsesDoku() {
+	if s.cfg.UsesDoku() && req.SimulatedPaymentMethod == "" {
 		ps, err := q.GetLatestPaidPaymentSession(ctx, txnID)
 		if err != nil {
 			return fmt.Errorf("no completed DOKU payment found for txn %s: %w", txnID, err)
 		}
 		paymentSession = &ps
 	}
-	if err := attachSettlement(contract, s.cfg, paymentSession); err != nil {
+	if err := attachSettlement(contract, s.cfg, paymentSession, req.SimulatedPaymentMethod); err != nil {
 		return fmt.Errorf("attach settlement for txn %s: %w", txnID, err)
 	}
 
@@ -1025,12 +1063,13 @@ const mockGatewayName = "mock-gateway"
 // attachSettlement records the buyer's payment -- the real DOKU Checkout
 // payment (ps, a PAID payment_sessions row -- see
 // dbsqlc.GetLatestPaidPaymentSession), or a mock one when ps is nil -- on
-// the settlement object agreed in init / on_init, which the BPP needs to
+// the settlement object agreed in init / on_init (a mock one carries
+// mockMethod as its method when given), which the BPP needs to
 // activate the contract on confirm: status PAID, paidAt and gatewayRef, with
 // orderAmount the consideration total paid into the PJP. The terms, accounts
 // and the finder fee the BPP stated are kept. A contract from before init
 // declared the settlement gets a fresh one with this BAP's account only.
-func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession) error {
+func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession, mockMethod string) error {
 	considerationID, amount, _, err := firstConsideration(contract)
 	if err != nil {
 		return err
@@ -1048,6 +1087,9 @@ func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *d
 	attrs["orderAmount"] = map[string]interface{}{"value": amount}
 	paidAt := time.Now().UTC()
 	gatewayRef := mockGatewayName + "-" + uuid.NewString()
+	if ps == nil && mockMethod != "" {
+		attrs["method"] = mockMethod
+	}
 	if ps != nil {
 		if ps.Method != nil && *ps.Method != "" {
 			attrs["method"] = *ps.Method

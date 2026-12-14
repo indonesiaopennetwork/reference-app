@@ -52,6 +52,13 @@ type Config struct {
 	CommissionValue     float64
 	CommissionAppliesTo string
 
+	// DeliveryOriginPostalCode is where this seller's orders ship from, for
+	// a merchant published without a location of its own: delivery is
+	// priced by postal zone from the merchant's postal code to the buyer's
+	// (see selectsvc/deliveryzone.go). Empty = no zone pricing for those
+	// merchants (the offer's flat delivery fee). Env: DELIVERY_ORIGIN_POSTAL_CODE.
+	DeliveryOriginPostalCode string
+
 	// ReconcileBeforeWindow lets every open paid contract be sent to
 	// /reconcile right away, without waiting for its settlement window to
 	// pass (for testing). Set by RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false;
@@ -144,6 +151,8 @@ func Load() (*Config, error) {
 
 		SettlementBasis:  NormalizeSettlementBasis(getEnv("SETTLEMENT_BASIS", "AFTER_DELIVERY")),
 		SettlementWindow: getEnv("SETTLEMENT_WINDOW", "P1D"),
+
+		DeliveryOriginPostalCode: strings.TrimSpace(os.Getenv("DELIVERY_ORIGIN_POSTAL_CODE")),
 
 		CommissionType:      strings.ToUpper(getEnv("COMMISSION_TYPE", "PERCENT")),
 		CommissionAppliesTo: strings.ToUpper(getEnv("COMMISSION_APPLIES_TO", "ITEM_TOTAL")),

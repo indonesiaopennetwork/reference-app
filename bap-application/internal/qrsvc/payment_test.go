@@ -1,26 +1,8 @@
 package qrsvc
 
 import (
-	"net/url"
 	"testing"
-
-	"github.com/google/uuid"
 )
-
-func TestQRPaymentReturnURL(t *testing.T) {
-	txn := uuid.MustParse("6f1c2a5e-8f4b-4c1e-9a77-2b3d4e5f6a7b")
-	got := qrPaymentReturnURL("https://demo.ion.id/shop/", "pkt 1&x", txn)
-	u, err := url.Parse(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if u.Scheme+"://"+u.Host+u.Path != "https://demo.ion.id/shop/" {
-		t.Errorf("return URL must be the frontend root, got %q", got)
-	}
-	if u.Query().Get("packet_id") != "pkt 1&x" || u.Query().Get("qr_payment") != txn.String() {
-		t.Errorf("query not kept: %q", got)
-	}
-}
 
 func TestPaymentSettled(t *testing.T) {
 	for status, want := range map[string]bool{
@@ -29,6 +11,25 @@ func TestPaymentSettled(t *testing.T) {
 	} {
 		if got := paymentSettled(status); got != want {
 			t.Errorf("paymentSettled(%q) = %v, want %v", status, got, want)
+		}
+	}
+}
+
+func TestPaymentMethods(t *testing.T) {
+	for _, m := range []string{"QRIS", "VIRTUAL_ACCOUNT_BCA", "VIRTUAL_ACCOUNT_BANK_MANDIRI", "VIRTUAL_ACCOUNT_BNI", "VIRTUAL_ACCOUNT_BRI"} {
+		if !paymentMethods[m] {
+			t.Errorf("%s should be accepted", m)
+		}
+	}
+	if paymentMethods["CREDIT_CARD"] {
+		t.Error("CREDIT_CARD is not offered")
+	}
+}
+
+func TestSettlementMethod(t *testing.T) {
+	for in, want := range map[string]string{"QRIS": "QRIS", "VIRTUAL_ACCOUNT_BCA": "VIRTUAL_ACCOUNT", "VIRTUAL_ACCOUNT_BANK_MANDIRI": "VIRTUAL_ACCOUNT"} {
+		if got := settlementMethod(in); got != want {
+			t.Errorf("settlementMethod(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

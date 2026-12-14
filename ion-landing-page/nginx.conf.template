@@ -142,6 +142,54 @@ server {
         proxy_set_header Host storage.googleapis.com;
     }
 
+    # ---- oleh-oleh-frontend (QR packet console) -- same layout as cn/ ----
+    # Its API is the BAP's (/api/v1/qr/*), so /api/ goes to bap like cn/'s.
+    location = /tsp/remiges/oleh-oleh {
+        absolute_redirect off;
+        return 301 /tsp/remiges/oleh-oleh/;
+    }
+
+    location /tsp/remiges/oleh-oleh/api/ {
+        proxy_pass https://${BAP_UPSTREAM}/api/;
+        proxy_ssl_server_name on;
+        proxy_http_version 1.1;
+        proxy_set_header Host              ${BAP_UPSTREAM};
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        # Product search and coverage checks run Beckn discovers.
+        proxy_read_timeout 90s;
+    }
+
+    location = /tsp/remiges/oleh-oleh/env-config.js {
+        alias /usr/share/nginx/env-config-out/oleh-oleh/env-config.js;
+        add_header Cache-Control "no-cache";
+    }
+
+    location = /tsp/remiges/oleh-oleh/ {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/index.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
+    location /tsp/remiges/oleh-oleh/ {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+        proxy_intercept_errors on;
+        error_page 404 = /__oleh_oleh_index_fallback;
+    }
+
+    location = /__oleh_oleh_index_fallback {
+        internal;
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/index.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
     # GCS has no real "index" concept for a bare bucket-root request --
     # fetch the index.html object explicitly.
     location = / {

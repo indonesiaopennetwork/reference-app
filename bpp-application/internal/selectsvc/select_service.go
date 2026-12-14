@@ -133,8 +133,11 @@ func (s *SelectService) enrichContract(ctx context.Context, req *SelectRequest) 
 		}
 	}
 
-	// The seller's delivery fee: one DELIVERY_CHARGE line per order.
-	if line, ok := deliveryLine(contract.Commitments, contract.Performance); ok && len(allBreakup) > 0 {
+	// The seller's delivery fee: one DELIVERY_CHARGE line per order, priced
+	// by postal zone from the merchant to the buyer (none for a pickup).
+	origin := s.originPostalCode(ctx, bppID, contract.Commitments)
+	dest := deliveryPostalCode(contract.Performance)
+	if line, ok := deliveryLine(contract.Commitments, contract.Performance, origin, dest); ok && len(allBreakup) > 0 {
 		allBreakup = append(allBreakup, line)
 	}
 
@@ -339,9 +342,11 @@ func unitBreakup(attrs dbConsiderationAttrs) []breakupItem {
 
 // deliveryLine is the order's delivery charge (IONDeliveryFee): the highest
 // deliveryFee.amount stated on the stored considerations of the offers
-// ordered, charged once as a DELIVERY_CHARGE line. None when no offer states
-// one, or when the order is picked up (performanceMode SELF_PICKUP).
-func deliveryLine(commitments []Commitment, performance []Performance) (breakupItem, bool) {
+// ordered, plus the postal-zone surcharge from origin (the merchant's postal
+// code) to dest (the buyer's) when both are known, charged once as a
+// DELIVERY_CHARGE line. None when no offer states a fee, or when the order
+// is picked up (performanceMode SELF_PICKUP).
+func deliveryLine(commitments []Commitment, performance []Performance, origin, dest string) (breakupItem, bool) {
 	for _, p := range performance {
 		var attrs struct {
 			PerformanceMode string `json:"performanceMode"`
@@ -370,6 +375,9 @@ func deliveryLine(commitments []Commitment, performance []Performance) (breakupI
 	}
 	if !found {
 		return breakupItem{}, false
+	}
+	if extra, ok := zoneSurcharge(origin, dest); ok {
+		fee += extra
 	}
 	return breakupItem{Title: "Delivery fee", Amount: fee, Type: "DELIVERY_CHARGE"}, true
 }

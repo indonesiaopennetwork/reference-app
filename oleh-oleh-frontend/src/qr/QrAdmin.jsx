@@ -1,0 +1,1372 @@
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Store, Plus, RefreshCw, AlertTriangle, XCircle, Info, Truck, Wallet, Receipt, PauseCircle, Archive, MoreHorizontal, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X, ArrowRight } from 'lucide-react';
+import { basePath } from '../auth.js';
+import { config } from '../config.js';
+import { adminApi, AdminError, qrApi } from './api.js';
+import {
+  FORMAT_TYPES, PACKET_PRESETS, STATUSES, formatDistance,
+  formatLabel, rupiah, serverFieldErrors, shortTime, validatePacketForm,
+} from './domain.js';
+import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge, Tag } from './ui.jsx';
+import Shell from '../Shell.jsx';
+import { brandedQrPng, brandedQrSvg, svgDataUrl } from './brandedQr.js';
+import { cx, inputClass } from './styles.js';
+
+// The Oleh-oleh app: two separate sections.
+//   <app>/packets[/new | /<id> | /<id>/edit | /<id>/poster]
+//       Packets: create, list and view QR packets (and print them).
+//   <app>/simulator[/<id>]
+//       Scan simulator: the demonstration -- pick a packet and run the buyer
+//       flow on a simulated phone, on the real network or as a demo.
+// Packets live in ion-qr-code's qr-service; bap-application forwards these
+// calls to it (internal/qrsvc HandleAdmin) and lists each packet's orders.
+
+const APP = basePath.replace(/\/$/, '');
+
+// The buyer app's QR page for a packet (the scan lands there; the
+// simulator runs it in a phone frame).
+const buyerPage = id => `${config.buyerAppUrl}qr/${encodeURIComponent(id)}`;
+
+// The map (Leaflet) loads only when the packet form opens.
+const LocationPicker = lazy(() => import('./LocationPicker.jsx'));
+
+/* ─────────────────────────── tiny router ─────────────────────────────────── */
+
+function currentRoute() {
+  const rest = window.location.pathname.slice(APP.length).replace(/^\/+|\/+$/g, '');
+  return { parts: rest ? rest.split('/') : [], query: new URLSearchParams(window.location.search) };
+}
+
+function useRoute() {
+  const [route, setRoute] = useState(currentRoute);
+  useEffect(() => {
+    const on = () => setRoute(currentRoute());
+    window.addEventListener('popstate', on);
+    return () => window.removeEventListener('popstate', on);
+  }, []);
+  const navigate = useCallback((to, state) => {
+    window.history.pushState(state || {}, '', `${APP}${to}`);
+    setRoute(currentRoute());
+    window.scrollTo(0, 0);
+  }, []);
+  return [route, navigate];
+}
+
+function Link({ to, navigate, className, children }) {
+  return (
+    <a href={`${APP}${to}`} className={className} onClick={e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate(to); } }}>
+      {children}
+    </a>
+  );
+}
+
+// useLoad runs load(signal) when deps change; {data, error, loading, reload, setData}.
+function useLoad(load, deps) {
+  const [state, setState] = useState({ data: null, error: null, loading: true });
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    load(ctrl.signal)
+      .then(data => !ctrl.signal.aborted && setState({ data, error: null, loading: false }))
+      .catch(error => { if (error.name !== 'AbortError') setState(s => ({ ...s, error, loading: false })); });
+    return () => ctrl.abort();
+  }, [...deps, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reload = useCallback(() => { setState(s => ({ ...s, loading: true, error: null })); setTick(n => n + 1); }, []);
+  return { ...state, reload, setData: data => setState(s => ({ ...s, data })) };
+}
+
+/* ─────────────────────────── panel ───────────────────────────────────────── */
+
+// QrAdminPanel is the console body; App.jsx renders it under the app header.
+export default function QrAdminPanel() {
+  const [route, navigate] = useRoute();
+  const [section, a, b] = route.parts;
+  const simulating = section === 'simulator';
+  let page;
+  if (simulating) page = a ? <Simulator id={a} navigate={navigate} /> : <SimulatorPicker navigate={navigate} />;
+  else if (!a) page = <PacketsList navigate={navigate} query={route.query} />;
+  else if (a === 'new') page = <PacketForm navigate={navigate} />;
+  else if (b === 'edit') page = <PacketForm id={a} navigate={navigate} />;
+  else if (b === 'poster') page = <Poster id={a} navigate={navigate} />;
+  else page = <PacketDetail id={a} navigate={navigate} />;
+  const nav = [['/packets', 'Packets', !simulating], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
+    label, active, href: `${APP}${to}`,
+    onClick: e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate(to); } },
+  }));
+  return (
+    <Shell nav={nav}>
+      {/* Keyed on the section so switching tabs fades the new page in. */}
+      <div key={simulating ? 'sim' : 'packets'} className="page-in space-y-8">{page}</div>
+    </Shell>
+  );
+}
+
+// SimulatorPicker is the Scan Simulator tab: search the ACTIVE packets (or
+// paste any packet id) and open one in the phone simulator.
+const PACKET_ID_RE = /^[a-z0-9]{12,16}$/;
+
+function SimulatorPicker({ navigate }) {
+  const { data, error, loading, reload } = useLoad(signal => adminApi.list({ status: 'ACTIVE', limit: 100 }, signal), []);
+  const [query, setQuery] = useState('');
+  const open = id => navigate(`/simulator/${id}`);
+
+  const packets = data?.packets || [];
+  const q = query.trim().toLowerCase();
+  const shown = q
+    ? packets.filter(p => `${p.title} ${p.id} ${merchantName(p.merchant)}`.toLowerCase().includes(q))
+    : packets;
+  // A pasted id that isn't in the active list can still be opened (any status).
+  const pastedId = PACKET_ID_RE.test(q) && !packets.some(p => p.id === q) ? q : null;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader kicker="Scan simulator" title={<>Try a scan <span className="text-brand-dark">as the buyer</span></>}
+        actions={<Button variant="secondary" onClick={reload} busy={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button>}>
+        Pick a packet and order it on a simulated phone, on the real network or as a demo.
+      </PageHeader>
+
+      <form className="flex flex-wrap items-center gap-3" onSubmit={e => { e.preventDefault(); if (pastedId) open(pastedId); else if (shown.length === 1) open(shown[0].id); }}>
+        <div className="relative min-w-[260px] max-w-xl flex-1">
+          <Search className="pointer-events-none absolute left-4 top-1/2 w-4 h-4 -translate-y-1/2 text-grey" />
+          <input value={query} onChange={e => setQuery(e.target.value)}
+            placeholder="Search by title, merchant or id, or paste a packet id" aria-label="Search packets"
+            className="h-11 w-full rounded-full border-0 bg-white pl-11 pr-10 text-sm text-navy shadow-[inset_0_0_0_1px_#E2E7EE] outline-none placeholder:text-grey/80 focus:shadow-[inset_0_0_0_2px_#00A651]" />
+          {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"
+            className="absolute right-2.5 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full text-grey hover:bg-mist hover:text-navy"><X className="w-3.5 h-3.5" /></button>}
+        </div>
+        {data && <span className="ml-auto text-sm text-grey">{q ? `${shown.length} of ${packets.length}` : packets.length} active {packets.length === 1 ? 'packet' : 'packets'}</span>}
+      </form>
+
+      <ErrorNote error={error} title="Could not load packets" />
+
+      {pastedId && (
+        <button type="button" onClick={() => open(pastedId)}
+          className="flex w-full items-center gap-4 rounded-[20px] border border-brand/25 bg-brand-soft px-5 py-4 text-left transition-colors hover:border-brand/50">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white text-brand-dark"><Smartphone className="w-4 h-4" /></span>
+          <span className="min-w-0 flex-1 text-sm text-grey">Open packet <span className="font-mono font-semibold text-navy">{pastedId}</span> in the simulator, whatever its status</span>
+          <span className="flex items-center gap-1 text-sm font-bold text-brand-dark">Open <ArrowRight className="w-4 h-4" /></span>
+        </button>
+      )}
+
+      {loading && !data ? (
+        <div className="flex justify-center py-16 text-grey"><Spinner className="w-6 h-6" /></div>
+      ) : packets.length === 0 && !error ? (
+        <div className="flex flex-col items-center gap-3 rounded-[20px] border border-line bg-white px-6 py-14 text-center shadow-[0_14px_40px_rgba(26,43,76,0.06)]">
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-mist text-accent"><Smartphone className="w-5 h-5" /></span>
+          <p className="font-bold text-navy">No active packets</p>
+          <p className="max-w-md text-sm text-grey">Only active packets are listed here. Paste a packet id above to open any other.</p>
+        </div>
+      ) : shown.length === 0 && !pastedId ? (
+        <p className="py-10 text-center text-sm text-grey">No active packet matches &quot;{query}&quot;.</p>
+      ) : (
+        // A full-width list, like the Packets table, so one packet or fifty
+        // both read well and the two tabs share a layout.
+        <Card bodyClassName="p-0">
+          <ul className="divide-y divide-line">
+            {shown.map(p => (
+              <li key={p.id}>
+                <button type="button" onClick={() => open(p.id)}
+                  className="group flex w-full flex-wrap items-center gap-x-6 gap-y-3 px-5 py-4 text-left transition-colors hover:bg-mist/70 sm:flex-nowrap">
+                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-brand-soft text-brand-dark transition-colors group-hover:bg-brand group-hover:text-white">
+                    <Smartphone className="w-5 h-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-display text-base font-semibold tracking-[-0.02em] text-navy">{p.title}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-grey">
+                      <Tag>{p.id}</Tag>
+                      {p.merchant ? <span className="flex items-center gap-1"><Store className="w-3 h-3" />{merchantName(p.merchant)}</span> : <span>{formatLabel(p.format_type)}</span>}
+                      <span>· updated {shortTime(p.updated_at)}</span>
+                    </span>
+                  </span>
+                  <span className="hidden shrink-0 gap-2 text-xs font-semibold text-accent md:flex">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-mist px-3 py-1.5"><MapPin className="w-3.5 h-3.5" /> {formatDistance(p.radius_meters)}</span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-mist px-3 py-1.5"><Wallet className="w-3.5 h-3.5" /> {p.min_basket_value > 0 ? `Min ${rupiah(p.min_basket_value)}` : 'No minimum'}</span>
+                  </span>
+                  <span className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full bg-navy px-4 text-[13px] font-bold text-white transition-colors group-hover:bg-navy-dark">
+                    Simulate <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────── status actions ──────────────────────────────── */
+
+const ACTIONS = {
+  validate: { label: 'Validate & activate', verb: 'Activated', variant: 'success' },
+  pause: { label: 'Pause', verb: 'Paused', variant: 'warning' },
+  retire: { label: 'Retire', verb: 'Retired', variant: 'danger' },
+};
+
+function allowedActions(status) {
+  if (status === 'DRAFT' || status === 'PAUSED') return ['validate', 'retire'];
+  if (status === 'ACTIVE') return ['pause', 'retire'];
+  return [];
+}
+
+async function runAction(packet, action) {
+  try {
+    const data = await adminApi.transition(packet.id, action, packet.version);
+    const warnings = data.warnings || [];
+    return { tone: warnings.length ? 'warning' : 'success', title: `${ACTIONS[action].verb}: ${data.packet.title} is now ${data.packet.status}`, lines: warnings, coverage: data.coverage, packet: data.packet };
+  } catch (err) {
+    if (!(err instanceof AdminError)) throw err;
+    if (err.has('COVERAGE_NOT_CONFIGURED') || err.has('COVERAGE_UNAVAILABLE')) {
+      return {
+        tone: 'warning',
+        title: err.has('COVERAGE_NOT_CONFIGURED') ? 'qr-service has no coverage check: packet stays as it was' : 'Coverage check unreachable: packet left unchanged',
+        lines: [...(err.messages[0]?.vals || []), 'Set COVERAGE_BAP_URL on qr-service, or for local testing REQUIRE_COVERAGE_FOR_ACTIVATION=false to activate with a warning.'],
+      };
+    }
+    if (err.has('COVERAGE_INCOMPLETE')) {
+      const m = packet.merchant;
+      const title = m ? `${m.name || m.provider_id} doesn't sell every item` : 'No merchant on the network stocks every item';
+      return { tone: 'error', title, lines: err.data?.missing_items?.length ? [`Missing: ${err.data.missing_items.join(', ')}`] : [], packet };
+    }
+    return { tone: 'error', title: err.message, lines: err.messages.slice(1).map(m => m.errcode) };
+  }
+}
+
+// deletePacket asks, then deletes; a live packet is paused first (qr-service
+// refuses to delete an ACTIVE one). Returns an ActionResult, or null if cancelled.
+async function deletePacket(packet) {
+  const live = packet.status === 'ACTIVE';
+  const ok = window.confirm(live
+    ? `"${packet.title}" is live. Pause it and delete it permanently? Its printed QR code will stop working.`
+    : `Delete "${packet.title}" permanently? Its QR code will stop working. Orders already placed stay in the order history.`);
+  if (!ok) return null;
+  try {
+    let version = packet.version;
+    if (live) version = (await adminApi.transition(packet.id, 'pause', version)).packet.version;
+    await adminApi.remove(packet.id, version);
+    return { tone: 'success', title: `Deleted "${packet.title}"`, lines: [] };
+  } catch (err) {
+    return { tone: 'error', title: err.message, lines: [] };
+  }
+}
+
+// ActionResult shows an action's outcome as a toast at the bottom of the
+// screen, over the page, so nothing below moves. It closes by itself: a
+// success after 4 s, a warning or error after 8 s (they say what to fix);
+// hovering keeps it open.
+const TOAST_MS = { success: 4000, info: 4000, warning: 8000, error: 8000 };
+const TOAST_ICON = { success: CheckCircle2, info: CheckCircle2, warning: AlertTriangle, error: XCircle };
+const TOAST_TONE = { success: 'text-brand', info: 'text-sky-600', warning: 'text-amber-500', error: 'text-rose-600' };
+
+function ActionResult({ result, onClose }) {
+  const [hover, setHover] = useState(false);
+  useEffect(() => {
+    if (!result || hover) return undefined;
+    const t = setTimeout(onClose, TOAST_MS[result.tone] || 5000);
+    return () => clearTimeout(t);
+  }, [result, hover, onClose]);
+  if (!result) return null;
+  const cov = result.coverage;
+  const merchantPacket = Boolean(result.packet?.merchant);
+  const Icon = TOAST_ICON[result.tone] || CheckCircle2;
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-4 print:hidden">
+      <div role={result.tone === 'error' ? 'alert' : 'status'} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+        className="toast-in pointer-events-auto flex w-full max-w-md gap-3 rounded-2xl border border-line bg-white px-4 py-3.5 shadow-[0_18px_50px_rgba(26,43,76,0.18)]">
+        <Icon className={cx('mt-0.5 h-5 w-5 shrink-0', TOAST_TONE[result.tone])} />
+        <div className="min-w-0 flex-1 text-sm">
+          <p className="font-bold text-navy">{result.title}</p>
+          <div className="mt-0.5 space-y-0.5 text-grey">
+            {result.lines.map((l, i) => <p key={i}>{l}</p>)}
+            {cov && (merchantPacket || cov.eligible_providers?.length === 1 ? (
+              cov.eligible_providers?.length
+                ? <p>{cov.eligible_providers[0].provider_name || cov.eligible_providers[0].provider_id} sells every item.</p>
+                : <p>The merchant doesn&apos;t sell every item{cov.missing_items?.length ? `: missing ${cov.missing_items.join(', ')}` : ''}.</p>
+            ) : (
+              <>
+                <p className="pt-1 font-semibold text-navy">Merchants that stock every item</p>
+                {cov.eligible_providers?.length ? (
+                  <ul className="list-disc pl-4">
+                    {cov.eligible_providers.map(p => <li key={`${p.bpp_id}|${p.provider_id}`}>{p.provider_name || p.provider_id}{p.distance_meters >= 0 && ` · ${formatDistance(p.distance_meters)}`}</li>)}
+                  </ul>
+                ) : <p>No eligible merchants.</p>}
+              </>
+            ))}
+          </div>
+        </div>
+        <button type="button" onClick={onClose} aria-label="Dismiss" className="self-start rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-navy">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── list ────────────────────────────────────────── */
+
+const PAGE = 25;
+
+function PacketsList({ navigate, query }) {
+  const status = query.get('status') || '';
+  const page = Number(query.get('page') || 1);
+  const [result, setResult] = useState(() => window.history.state?.deleted || null);
+  const clearResult = useCallback(() => setResult(null), []);
+  const [busy, setBusy] = useState(null);
+  const { data, error, loading, reload } = useLoad(signal => adminApi.list({ status, page, limit: PAGE }, signal), [status, page]);
+
+  const go = (s, p = 1) => navigate(`/packets${s || p > 1 ? '?' : ''}${new URLSearchParams({ ...(s && { status: s }), ...(p > 1 && { page: String(p) }) })}`);
+  const toggle = async p => {
+    setBusy(p.id);
+    setResult(null);
+    try { setResult(await runAction(p, p.status === 'ACTIVE' ? 'pause' : 'validate')); reload(); } finally { setBusy(null); }
+  };
+  const remove = async p => {
+    setBusy(`del:${p.id}`);
+    try { const r = await deletePacket(p); if (r) { setResult(r); reload(); } } finally { setBusy(null); }
+  };
+  const packets = data?.packets || [];
+  const pages = data ? Math.max(1, Math.ceil(data.total / PAGE)) : 1;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader kicker="Oleh-oleh · QR packets" title={<>Local specialities, <span className="text-brand-dark">one scan away</span></>}
+        actions={<>
+          <Button variant="secondary" onClick={reload} busy={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button>
+          <Button onClick={() => navigate('/packets/new')}><Plus className="w-4 h-4" /> New packet</Button>
+        </>}>
+        A merchant's products behind one QR: buyers scan, order and get it delivered.
+      </PageHeader>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="Filter by status" className="inline-flex flex-wrap rounded-full bg-white p-1 shadow-[inset_0_0_0_1px_#E2E7EE]">
+          {['', ...STATUSES].map(s => (
+            <button key={s || 'ALL'} type="button" onClick={() => go(s)} aria-pressed={status === s}
+              className={cx('min-h-[32px] rounded-full px-4 text-xs font-bold tracking-[0.04em] transition-colors', status === s ? 'bg-navy text-white' : 'text-grey hover:text-navy')}>
+              {s ? s.charAt(0) + s.slice(1).toLowerCase() : 'All'}
+            </button>
+          ))}
+        </div>
+        {data && <span className="ml-auto text-sm text-grey">{data.total} {data.total === 1 ? 'packet' : 'packets'}</span>}
+      </div>
+
+      <ActionResult result={result} onClose={clearResult} />
+      <ErrorNote error={error} title="Could not load packets" />
+
+      {loading && !data ? (
+        <div className="flex justify-center py-16 text-slate-500"><Spinner className="w-6 h-6" /></div>
+      ) : packets.length === 0 && !error ? (
+        <div className="glass flex flex-col items-center gap-3 rounded-2xl px-6 py-12 text-center">
+          <p className="font-semibold text-navy">{status ? `No ${status} packets` : 'No packets yet'}</p>
+          <p className="max-w-md text-sm text-slate-500">Create a packet, validate it against discovery, then print its QR poster.</p>
+          <Button onClick={() => navigate('/packets/new')}><Plus className="w-4 h-4" /> Create a packet</Button>
+        </div>
+      ) : (
+        <Card bodyClassName="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-left text-sm">
+              <thead className="text-[11px] font-bold uppercase tracking-[0.08em] text-accent">
+                <tr className="border-b border-line">
+                  <th className="px-5 py-3.5">Packet</th><th className="px-5 py-3.5">Format</th><th className="px-5 py-3.5">Status</th><th className="px-5 py-3.5">Updated</th><th className="px-5 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {packets.map(p => (
+                  <tr key={p.id} className="hover:bg-slate-50">
+                    <td className="px-5 py-4">
+                      <Link to={`/packets/${p.id}`} navigate={navigate} className="font-display text-base font-semibold tracking-[-0.02em] text-navy no-underline hover:text-brand-dark">{p.title}</Link>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500"><Tag>{p.id}</Tag>{p.merchant && <span className="flex items-center gap-1 text-slate-500"><Store className="w-3 h-3" />{merchantName(p.merchant)}</span>}<span>delivers within {formatDistance(p.radius_meters)}</span></div>
+                    </td>
+                    <td className="px-5 py-4 text-slate-600">{formatLabel(p.format_type)}</td>
+                    <td className="px-5 py-4"><StatusBadge status={p.status} /></td>
+                    <td className="px-5 py-4 text-xs text-slate-500">{shortTime(p.updated_at)}</td>
+                    <td className="px-5 py-4">
+                      <div className="flex justify-end gap-1.5">
+                        <Button size="sm" variant="secondary" onClick={() => navigate(`/packets/${p.id}`)}>View / QR</Button>
+                        {/* Same width for Pause and Activate (and a blank slot when
+                            retired) so the buttons line up row to row. */}
+                        {p.status !== 'RETIRED' ? (
+                          <Button size="sm" className="w-[84px]" variant={p.status === 'ACTIVE' ? 'warning' : 'success'} busy={busy === p.id} onClick={() => toggle(p)}>
+                            {p.status === 'ACTIVE' ? 'Pause' : 'Activate'}
+                          </Button>
+                        ) : <span className="w-[84px]" aria-hidden="true" />}
+                        <Button size="sm" variant="ghost" className="text-rose-700 hover:text-rose-700" busy={busy === `del:${p.id}`} onClick={() => remove(p)} title="Delete packet" aria-label={`Delete ${p.title}`}>
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pages > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-200 px-4 py-2 text-xs">
+              <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => go(status, page - 1)}>← Prev</Button>
+              <span className="text-slate-500">Page {page} of {pages}</span>
+              <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => go(status, page + 1)}>Next →</Button>
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────── create / edit ───────────────────────────────── */
+
+/* ─────────────────────────── basket: product search + rows ───────────────── */
+
+// A packet holds one merchant's products. qr-service stores the merchant on
+// the packet ({bpp_id, provider_id, name}) and each item as that merchant's
+// product (ION_SKU, match_value = its resource id) with its name, image and
+// price. Once one product is picked, search shows only that merchant, and a
+// scan finds only that merchant.
+
+// merchantName is a packet merchant's display name ('' without one).
+const merchantName = m => m ? (m.name || m.provider_id) : '';
+
+// itemRule says how an item is found when the QR is scanned. Name and barcode
+// rules only exist on packets saved before packets became merchant-specific.
+const itemRule = (it, merchant) => {
+  if (merchant && it.match_type === 'ION_SKU') return `Product id ${it.match_value}`;
+  if (it.match_type === 'TEXT_QUERY') return `Name: ${it.match_value.split('|').map(s => s.trim()).filter(Boolean).join(' or ')}`;
+  return `${it.match_type === 'GTIN' ? 'Barcode' : 'Product id'} ${it.match_value}`;
+};
+
+// ProductSearch searches the network (a Beckn discover through the BAP) for
+// products to add to the basket (the whole network: the radius only matters at
+// scan time). With merchant set ({bpp_id, provider_id, name}), only that
+// merchant's products are shown.
+// SEARCH_DEBOUNCE_MS: the pause after typing before a search runs.
+const SEARCH_DEBOUNCE_MS = 500;
+
+function ProductSearch({ items, onAdd, merchant }) {
+  const [q, setQ] = useState('');
+  const [state, setState] = useState({ loading: false, error: null, data: null, query: '' });
+  const ctrlRef = useRef(null);
+  const inBasket = pr => items.some(it => it.match_type === pr.suggested_match.match_type && it.match_value === pr.suggested_match.match_value);
+  const bppId = merchant?.bpp_id;
+  const providerId = merchant?.provider_id;
+  // A saved packet has no merchant name; the merchant's own results carry it.
+  const merchantName = merchant && (merchant.name || state.data?.products[0]?.provider_name || merchant.provider_id);
+
+  // Runs one search, cancelling the one before; a stale answer is dropped.
+  const runSearch = useCallback(async raw => {
+    const query = raw.trim();
+    ctrlRef.current?.abort();
+    if (query.length < 2) {
+      setState({ loading: false, error: null, data: null, query: '' });
+      return;
+    }
+    const ctrl = new AbortController();
+    ctrlRef.current = ctrl;
+    setState(st => ({ ...st, loading: true, error: null, query }));
+    try {
+      const data = await adminApi.products({ q: query, bpp_id: bppId, provider_id: providerId }, ctrl.signal);
+      if (!ctrl.signal.aborted) setState({ loading: false, error: null, data, query });
+    } catch (err) {
+      if (err.name !== 'AbortError' && !ctrl.signal.aborted) setState({ loading: false, error: err, data: null, query });
+    }
+  }, [bppId, providerId]);
+
+  // Search as you type, once typing pauses.
+  useEffect(() => {
+    const t = setTimeout(() => runSearch(q), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [q, runSearch]);
+  useEffect(() => () => ctrlRef.current?.abort(), []);
+
+  // Not a <form>: this sits inside the packet form, and a nested form's submit
+  // would also submit (and validate) the packet.
+  return (
+    <div>
+      {merchant && (
+        <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-brand/20 bg-brand/[0.06] px-3 py-2">
+          <Store className="w-4 h-4 shrink-0 text-brand-dark" />
+          <p className="min-w-0 text-sm text-slate-600">Products from <span className="font-semibold text-navy">{merchantName}</span></p>
+        </div>
+      )}
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-500" />
+        <input className={cx(inputClass(false), 'py-3 pl-10 pr-10')} value={q} onChange={e => setQ(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Enter') { e.preventDefault(); runSearch(q); }
+            if (e.key === 'Escape') setQ('');
+          }}
+          placeholder={merchant ? `Search more products from ${merchantName}` : 'Search products to add, e.g. keripik, indomie, aqua'} aria-label="Search products" />
+        <span className="absolute right-3 top-1/2 -translate-y-1/2">
+          {state.loading ? <Spinner className="w-4 h-4 text-brand-dark" />
+            : q && <button type="button" onClick={() => setQ('')} className="grid h-6 w-6 place-items-center rounded-full text-slate-500 hover:bg-slate-100 hover:text-navy" aria-label="Clear search"><X className="w-3.5 h-3.5" /></button>}
+        </span>
+      </div>
+
+      {state.loading && !state.data && <p className="mt-3 flex items-center gap-2 text-sm text-slate-500"><Spinner className="w-4 h-4" /> {merchant ? `Searching ${merchantName}…` : 'Searching the network…'}</p>}
+      {state.error && <div className="mt-3"><ErrorNote error={state.error} title="Search failed" /></div>}
+      {state.data && (
+        state.data.products.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-500">{merchant ? `${merchantName} has no products matching` : 'No products match'} &quot;{state.query}&quot;.</p>
+        ) : (
+          <div className="mt-2 overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <p className="border-b border-slate-200 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+              {state.data.products.length} result{state.data.products.length === 1 ? '' : 's'}
+            </p>
+            <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+              {state.data.products.map(pr => {
+                const added = inBasket(pr);
+                return (
+                  <li key={`${pr.bpp_id}|${pr.resource_id}`} className="flex items-center gap-3 px-3 py-2 hover:bg-slate-50">
+                    <Thumb src={pr.image} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-navy">{pr.name}</p>
+                      <p className="truncate text-xs text-slate-500">{pr.provider_name} · {rupiah(pr.price)}</p>
+                    </div>
+                    <Button size="sm" variant={added ? 'ghost' : 'secondary'} disabled={added || items.length >= 50} onClick={() => onAdd(pr)}>
+                      {added ? <><CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Added</> : <><Plus className="w-3.5 h-3.5" /> Add</>}
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )
+      )}
+    </div>
+  );
+}
+
+// Thumb is a product image, or a placeholder.
+function Thumb({ src, size = 'h-10 w-10' }) {
+  return src
+    ? <img src={src} alt="" className={cx(size, 'shrink-0 rounded-lg object-cover')} />
+    : <div className={cx(size, 'grid shrink-0 place-items-center rounded-lg bg-slate-100')}><Package className="w-4 h-4 text-slate-500" /></div>;
+}
+
+// BasketItem is one packet item, added from search. The buyer chooses which
+// items to order and how many after scanning, so there is no quantity here.
+// An item saved before packets became merchant-specific shows its old rule.
+function BasketItem({ it, i, err, remove, merchant }) {
+  const itemErr = err(`items.${i}.match_type`) || err(`items.${i}.match_value`) || err(`items.${i}.display_name`);
+  const legacy = !merchant || it.match_type !== 'ION_SKU';
+
+  return (
+    <li className={cx('flex items-center gap-3 rounded-xl border p-3', itemErr ? 'border-rose-400/40 bg-rose-500/5' : 'border-slate-200 bg-slate-50')}>
+      <Thumb src={it.image_url} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-navy">{it.display_name}</p>
+        {it.price != null && <p className="mt-0.5 text-xs text-slate-500">{rupiah(it.price)}</p>}
+        {legacy && <p className="mt-0.5 truncate text-xs text-slate-500">{itemRule(it, merchant)}</p>}
+        {itemErr && <p className="mt-1 text-xs font-semibold text-rose-700">{itemErr}: remove it and add it again from search.</p>}
+      </div>
+      <button type="button" onClick={() => remove(i)} aria-label={`Remove ${it.display_name}`} title="Remove"
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-700">
+        <X className="w-4 h-4" />
+      </button>
+    </li>
+  );
+}
+
+// PrefillMenu is a card-header menu that fills that card from a preset.
+// options are {name}; picking one calls onPick(name) and resets the menu.
+function PrefillMenu({ label, options, onPick }) {
+  return (
+    <label className="relative inline-flex items-center">
+      <Wand2 className="pointer-events-none absolute left-2.5 w-3.5 h-3.5 text-brand-dark" />
+      <select value="" onChange={e => onPick(e.target.value)} aria-label={label} title={label}
+        className="w-[7.5rem] cursor-pointer appearance-none truncate rounded-xl border border-brand/30 bg-brand/10 py-1.5 pl-8 pr-7 text-xs font-semibold text-brand-dark outline-none transition-colors hover:bg-brand/15 focus:border-brand/60">
+        <option value="" className="text-slate-500">Prefill</option>
+        {options.map(o => <option key={o.name} value={o.name} className="text-slate-800">{o.name}</option>)}
+      </select>
+      <ChevronDown className="pointer-events-none absolute right-2 w-3.5 h-3.5 text-brand-dark" />
+    </label>
+  );
+}
+
+// A packet has no location: each scan searches around the buyer's phone.
+const blankForm = () => ({
+  title: '', format_type: 'GENERAL', allow_node_as_delivery: true,
+  radius_meters: 3000, min_basket_value: 0, merchant: null, items: [],
+});
+
+const fromPacket = p => ({
+  title: p.title, format_type: p.format_type, allow_node_as_delivery: p.allow_node_as_delivery,
+  radius_meters: p.radius_meters, min_basket_value: p.min_basket_value, merchant: p.merchant || null,
+  items: (p.items || []).map(({ id, match_type, match_value, display_name, image_url, price }, i) => ({ match_type, match_value, display_name, image_url, price, _key: id || `saved-${i}` })),
+});
+
+const toInput = f => ({
+  title: f.title.trim(), format_type: f.format_type, allow_node_as_delivery: f.allow_node_as_delivery,
+  radius_meters: Number(f.radius_meters), min_basket_value: Number(f.min_basket_value),
+  ...(f.merchant ? { merchant: f.merchant } : {}),
+  items: f.items.map((it, i) => ({
+    match_type: it.match_type, match_value: it.match_value.trim(), display_name: it.display_name.trim(), sort_order: i,
+    ...(it.image_url ? { image_url: it.image_url } : {}), ...(it.price != null ? { price: it.price } : {}),
+  })),
+});
+
+function PacketForm({ id, navigate }) {
+  const editing = Boolean(id);
+  const [form, setForm] = useState(blankForm);
+  const [packet, setPacket] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    adminApi.get(id).then(p => { setPacket(p); setForm(fromPacket(p)); }).catch(setLoadError);
+  }, [editing, id]);
+
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const prefillPacket = name => {
+    const p = PACKET_PRESETS.find(x => x.name === name);
+    if (p) setForm(f => ({ ...f, ...p.values }));
+  };
+  // The first picked product sets the packet's merchant; after that only that
+  // merchant's products can be added (search shows only them anyway).
+  const addProduct = pr => setForm(f => {
+    const m = f.merchant;
+    if (m && (m.bpp_id !== pr.bpp_id || m.provider_id !== pr.provider_id)) return f;
+    const item = {
+      match_type: pr.suggested_match.match_type, match_value: pr.suggested_match.match_value,
+      display_name: pr.display_name, image_url: pr.image || null, price: pr.price ?? null,
+      _key: `${pr.bpp_id}|${pr.resource_id}|${Date.now()}`,
+    };
+    return { ...f, merchant: m || { bpp_id: pr.bpp_id, provider_id: pr.provider_id, name: pr.provider_name }, items: [...f.items, item] };
+  });
+  // Removing the last product frees the packet to pick another merchant.
+  const removeItem = j => setForm(f => {
+    const items = f.items.filter((_, k) => k !== j);
+    return { ...f, items, merchant: items.length ? f.merchant : null };
+  });
+
+  const submit = async e => {
+    e.preventDefault();
+    setSubmitError(null);
+    const errs = validatePacketForm(form);
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(true);
+    try {
+      const data = editing ? await adminApi.update(id, packet.version, toInput(form)) : await adminApi.create(toInput(form));
+      navigate(`/packets/${data.packet.id}`, { saved: editing ? 'updated' : 'created', warnings: data.warnings, coverage: data.coverage });
+    } catch (err) {
+      if (err instanceof AdminError) setErrors(serverFieldErrors(err));
+      setSubmitError(err);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (editing && loadError) return <ErrorNote error={loadError} title="Could not load packet" />;
+  if (editing && !packet) return <div className="flex justify-center py-16 text-slate-500"><Spinner className="w-6 h-6" /></div>;
+  const err = k => errors[k];
+
+  const submitLabel = editing ? 'Save changes' : 'Create as DRAFT';
+
+  return (
+    <form onSubmit={submit} noValidate className="space-y-5">
+      <PageHeader back={<Link to={editing ? `/packets/${id}` : '/packets'} navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> {editing ? 'Back to packet' : 'All packets'}</Link>}
+        kicker={editing ? 'Edit' : 'Create'} title={editing ? 'Edit packet' : 'New packet'}
+        actions={<>
+          <Button variant="secondary" onClick={() => window.history.back()}>Cancel</Button>
+          <Button type="submit" busy={saving}>{submitLabel}</Button>
+        </>}>
+        {editing
+          ? <span className="flex flex-wrap items-center gap-2"><StatusBadge status={packet.status} /><span className="font-mono text-sm">{id}</span></span>
+          : 'Pick one merchant\'s products, set how far it delivers, then save it as a draft and validate it.'}
+      </PageHeader>
+
+      {editing && packet.status === 'ACTIVE' && (
+        <Alert tone="info" title="This packet is live">Changing the products moves it back to DRAFT until validated again.</Alert>
+      )}
+      <ErrorNote error={submitError} title="Save failed" onClose={() => setSubmitError(null)} />
+      {Object.keys(errors).length > 0 && !submitError && <Alert tone="error" title="Fix the highlighted fields." />}
+
+      <div className="grid items-start gap-5 lg:grid-cols-2">
+        <div className="min-w-0 space-y-5">
+          <Card title="Details" actions={<PrefillMenu label="Packet presets" options={PACKET_PRESETS} onPick={prefillPacket} />}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Title" htmlFor="title" error={err('title')} className="sm:col-span-2">
+                <input id="title" className={inputClass(err('title'))} value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} placeholder="e.g. Kos Melati - Paket Malam" />
+              </Field>
+              <Field label="Minimum order" htmlFor="minb" error={err('min_basket_value')}>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-slate-500">Rp</span>
+                  <input id="minb" type="number" min="0" step="500" className={cx(inputClass(err('min_basket_value')), 'pl-10')} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
+                </div>
+              </Field>
+              <Field label="Where it's posted" htmlFor="format" error={err('format_type')}>
+                <select id="format" className={inputClass(err('format_type'))} value={form.format_type} onChange={e => set('format_type', e.target.value)}>
+                  {FORMAT_TYPES.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                </select>
+              </Field>
+              <div className="sm:col-span-2">
+                <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
+              </div>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 sm:col-span-2">
+                <input type="checkbox" className="mt-0.5 w-4 h-4 shrink-0 accent-brand" checked={form.allow_node_as_delivery} onChange={e => set('allow_node_as_delivery', e.target.checked)} />
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-sm text-slate-800">Deliver to the buyer</span>
+                  <span className="text-xs text-slate-500">Self pickup is always offered</span>
+                </span>
+              </label>
+            </div>
+          </Card>
+        </div>
+
+        <div className="min-w-0">
+          <Card title={`Products${form.items.length ? ` · ${form.items.length}` : ''}`}>
+            <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />
+            {err('items') && <p className="mt-3 text-sm font-semibold text-rose-700">{err('items')}</p>}
+            {form.items.length > 0 && (
+              <>
+                <p className="mt-5 mb-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">In this packet</p>
+                <ul className="space-y-2">
+                  {form.items.map((it, i) => (
+                    <BasketItem key={it._key} it={it} i={i} err={err} merchant={form.merchant} remove={removeItem} />
+                  ))}
+                </ul>
+              </>
+            )}
+          </Card>
+        </div>
+      </div>
+    </form>
+  );
+}
+
+// RadiusControl: how far from the merchant a buyer may be to order.
+function RadiusControl({ value, error, onChange }) {
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between">
+        <label htmlFor="radius" className="text-xs font-semibold text-slate-500">Delivery range <span className="font-normal text-slate-500">(merchant to buyer)</span></label>
+        <span className="text-sm font-semibold text-brand-dark">{formatDistance(value)}</span>
+      </div>
+      <input id="radius" type="range" min="100" max="25000" step="100" className="w-full accent-brand" value={value} onChange={e => onChange(Number(e.target.value))} />
+      {error && <p className="mt-1 text-xs font-semibold text-rose-700">{error}</p>}
+    </div>
+  );
+}
+
+/* ─────────────────────────── detail ──────────────────────────────────────── */
+
+// useBlobUrl loads an image blob as an object URL; load may return null
+// (nothing to load).
+function useBlobUrl(load, deps) {
+  const [s, setS] = useState({ url: null, blob: null, error: null });
+  useEffect(() => {
+    const ctrl = new AbortController();
+    let url;
+    const run = load(ctrl.signal);
+    if (!run) return undefined;
+    run.then(blob => { url = URL.createObjectURL(blob); setS({ url, blob, error: null }); })
+      .catch(error => error.name !== 'AbortError' && setS({ url: null, blob: null, error }));
+    return () => { ctrl.abort(); if (url) URL.revokeObjectURL(url); };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  return s;
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// The two looks a packet's QR comes in: the branded bag (drawn here) or
+// qr-service's plain code. Both open the packet's deep link.
+const QR_STYLES = [['branded', 'Branded'], ['plain', 'Plain']];
+
+function QrStudio({ packet, navigate }) {
+  const [size, setSize] = useState(1024);
+  const [style, setStyle] = useState('branded');
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const branded = style === 'branded';
+  const svg = branded ? brandedQrSvg(packet.deep_link_url) : null;
+  const png = useBlobUrl(signal => (branded ? null : adminApi.qrPng(packet.id, size, signal)), [packet.id, size, branded]);
+  const downloadPng = async () => {
+    if (!branded) { download(png.blob, `packet-${packet.id}-${size}.png`); return; }
+    setBusy(true);
+    try { download(await brandedQrPng(svg, size), `packet-${packet.id}-branded-${size}.png`); } finally { setBusy(false); }
+  };
+  const downloadSvg = async () => download(branded ? new Blob([svg], { type: 'image/svg+xml' }) : await adminApi.qrSvg(packet.id), `packet-${packet.id}${branded ? '-branded' : ''}.svg`);
+  const copy = async () => { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  return (
+    <Card title="QR code" className="min-w-0 lg:sticky lg:top-24">
+      <div className="space-y-4">
+        {/* The code on a soft panel, as demo.ion.id frames its app previews. */}
+        <div className="grid grid-cols-2 gap-1 rounded-full bg-mist p-1">
+          {QR_STYLES.map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setStyle(id)} aria-pressed={style === id}
+              className={cx('h-8 rounded-full text-xs font-bold transition-all', style === id ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey hover:text-navy')}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grid place-items-center rounded-2xl bg-gradient-to-br from-mist to-[#E9EEF5] p-6">
+          <div className={cx('grid w-full place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', branded ? 'max-w-[230px]' : 'aspect-square max-w-[220px]')}>
+            {branded ? <img src={svgDataUrl(svg)} alt={`QR code for ${packet.title}`} className="w-full" />
+              : png.url ? <img src={png.url} alt={`QR code for ${packet.title}`} className="h-full w-full object-contain" />
+              : png.error ? <p className="p-4 text-center text-sm text-rose-600">{png.error.message}</p>
+                : <Spinner className="w-6 h-6 text-slate-400" />}
+          </div>
+        </div>
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-accent">Opens</p>
+          <div className="mt-1.5 flex items-center gap-2 rounded-xl bg-mist px-3 py-2">
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-navy" title={packet.deep_link_url}>{packet.deep_link_url}</span>
+            <button type="button" onClick={copy} className="shrink-0 rounded-full px-2 py-0.5 text-xs font-bold text-brand-dark hover:bg-white">
+              {copied ? 'Copied' : <span className="flex items-center gap-1"><Copy className="w-3 h-3" /> Copy</span>}
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <select value={size} onChange={e => setSize(Number(e.target.value))} aria-label="PNG size"
+            className="min-h-[32px] cursor-pointer rounded-full bg-white px-3 text-xs font-bold text-navy shadow-[inset_0_0_0_1px_rgba(26,43,76,0.28)] outline-none">
+            {[256, 512, 1024, 2048].map(s => <option key={s} value={s}>{s}px</option>)}
+          </select>
+          <Button size="sm" variant="secondary" disabled={!branded && !png.blob} busy={busy} onClick={downloadPng}><Download className="w-3.5 h-3.5" /> PNG</Button>
+          <Button size="sm" variant="secondary" onClick={downloadSvg}><Download className="w-3.5 h-3.5" /> SVG</Button>
+        </div>
+        <Button className="w-full" onClick={() => navigate(`/packets/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>
+      </div>
+    </Card>
+  );
+}
+
+const ORDER_TONE = {
+  CONFIRMED: 'text-emerald-700', CONFIRM_SENT: 'text-emerald-700',
+  AWAITING_CONFIRM: 'text-amber-700', AWAITING_PAYMENT: 'text-amber-700', INIT_SENT: 'text-amber-700', QUOTED: 'text-slate-600', FAILED: 'text-rose-700',
+};
+
+function PacketOrders({ packetId }) {
+  const { data, error, loading, reload } = useLoad(signal => adminApi.orders(packetId, signal), [packetId]);
+  return (
+    <Card title={<CountTitle label="Orders from this QR" n={data?.length} />} actions={<Button size="sm" variant="ghost" onClick={reload} busy={loading} aria-label="Refresh orders"><RefreshCw className="w-3.5 h-3.5" /></Button>} bodyClassName="p-0">
+      {error ? <div className="p-4"><ErrorNote error={error} title="Could not load orders" /></div>
+        : !data ? <div className="flex justify-center py-6"><Spinner /></div>
+          : data.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+              <span className="grid h-11 w-11 place-items-center rounded-full bg-brand-soft text-brand-dark"><Receipt className="h-5 w-5" /></span>
+              <p className="font-semibold text-navy">No orders yet</p>
+              <p className="max-w-sm text-sm text-grey">Each checkout made by scanning this QR shows up here.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead className="text-[11px] font-bold uppercase tracking-[0.08em] text-accent"><tr className="border-b border-line"><th className="px-5 py-3">When</th><th className="px-5 py-3">Scanned at</th><th className="px-5 py-3">Merchant</th><th className="px-5 py-3">State</th><th className="px-5 py-3 text-right">Total</th></tr></thead>
+                <tbody className="divide-y divide-slate-100">
+                  {data.map(o => (
+                    <tr key={o.transaction_id} title={o.transaction_id}>
+                      <td className="whitespace-nowrap px-5 py-3 align-top text-xs text-slate-500">{shortTime(o.created_at)}<div className="font-mono text-[10px] text-slate-400">{o.transaction_id.slice(0, 8)}</div></td>
+                      <td className="max-w-[240px] px-5 py-3 align-top text-xs text-slate-600">
+                        <a className="line-clamp-2 hover:text-brand-dark hover:underline" target="_blank" rel="noreferrer" title="Open on the map"
+                          href={`https://www.openstreetmap.org/?mlat=${o.scan_lat}&mlon=${o.scan_lon}#map=17/${o.scan_lat}/${o.scan_lon}`}>
+                          {o.scan_area || (Number.isFinite(o.scan_lat) && Number.isFinite(o.scan_lon) ? `${o.scan_lat.toFixed(5)}, ${o.scan_lon.toFixed(5)}` : '—')}
+                        </a>
+                        {o.fulfillment_mode !== 'SELF_PICKUP' && o.unit_label && <div className="truncate text-[11px] text-slate-500">{o.unit_label}</div>}
+                      </td>
+                      <td className="px-5 py-3 align-top text-slate-700">{o.provider_name}<div className="whitespace-nowrap text-[11px] text-slate-500">{[o.distance_meters != null && `${formatDistance(o.distance_meters)} away`, o.fulfillment_mode === 'SELF_PICKUP' ? 'Self pickup' : o.fulfillment_mode ? 'Delivery' : ''].filter(Boolean).join(' · ')}</div></td>
+                      <td className={cx('px-5 py-3 align-top text-xs font-semibold', ORDER_TONE[o.state])}>{o.state}{o.demo_scenario && <span className="ml-1.5 rounded bg-violet-500/20 px-1 py-0.5 text-[10px] font-bold text-violet-700">DEMO</span>}{o.transaction_status && o.transaction_status !== o.state && <div className="font-normal text-slate-500">{o.transaction_status}</div>}{o.last_error && <div className="max-w-[220px] truncate font-normal text-rose-700" title={o.last_error}>{o.last_error}</div>}</td>
+                      <td className="whitespace-nowrap px-5 py-3 align-top text-right text-slate-700">{rupiah(o.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+    </Card>
+  );
+}
+
+function PacketDetail({ id, navigate }) {
+  const saved = window.history.state?.saved;
+  const [result, setResult] = useState(() => (saved ? { tone: window.history.state.warnings?.length ? 'warning' : 'success', title: `Packet ${saved}`, lines: window.history.state.warnings || [], coverage: window.history.state.coverage } : null));
+  const [busy, setBusy] = useState(null);
+  const clearResult = useCallback(() => setResult(null), []);
+  const { data: packet, error, loading, reload, setData } = useLoad(signal => adminApi.get(id, signal), [id]);
+
+  const remove = async () => {
+    setBusy('delete');
+    try {
+      const r = await deletePacket(packet);
+      if (!r) return;
+      if (r.tone === 'success') navigate('/packets', { deleted: r }); else setResult(r);
+    } finally { setBusy(null); }
+  };
+
+  const act = async action => {
+    if (action === 'retire' && !window.confirm('Retire this packet permanently? Its QR code will stop working.')) return;
+    setBusy(action);
+    try {
+      const r = await runAction(packet, action);
+      setResult(r);
+      if (r.packet) setData({ ...packet, ...r.packet }); else reload();
+    } finally { setBusy(null); }
+  };
+
+  if (error) return <ErrorNote error={error} title="Could not load packet" />;
+  if (loading && !packet) return <div className="flex justify-center py-16 text-slate-500"><Spinner className="w-6 h-6" /></div>;
+  const statusActions = allowedActions(packet.status).filter(a => a !== 'retire');
+  const facts = [
+    packet.merchant && { icon: Store, label: 'Merchant', value: packet.merchant.name || packet.merchant.provider_id },
+    { icon: MapPin, label: 'Delivery range', value: formatDistance(packet.radius_meters), note: packet.merchant ? 'from the merchant' : 'around the buyer' },
+    { icon: Truck, label: 'Delivery', value: packet.allow_node_as_delivery ? 'To the buyer' : 'Self pickup only', note: packet.allow_node_as_delivery ? 'or self pickup' : null },
+    { icon: Wallet, label: 'Minimum order', value: packet.min_basket_value > 0 ? rupiah(packet.min_basket_value) : 'None' },
+  ].filter(Boolean);
+  return (
+    <div className="space-y-6">
+      <PageHeader back={<Link to="/packets" navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> All packets</Link>}
+        kicker={packet.merchant ? `From ${merchantName(packet.merchant)}` : 'Packet'} title={packet.title}
+        actions={<>
+          {statusActions.map(a => a === 'validate'
+            ? <Button key={a} variant="success" busy={busy === a} onClick={() => act(a)}><CheckCircle2 className="w-4 h-4" /> Validate &amp; activate</Button>
+            : <Button key={a} variant="secondary" busy={busy === a} onClick={() => act(a)}><PauseCircle className="w-4 h-4 text-amber-500" /> {ACTIONS[a].label}</Button>)}
+          {packet.status !== 'RETIRED' && <Button onClick={() => navigate(`/packets/${id}/edit`)}><Pencil className="w-4 h-4" /> Edit</Button>}
+          <MoreMenu items={[
+            allowedActions(packet.status).includes('retire') && { label: 'Retire packet', hint: 'Its QR code stops working for good', icon: Archive, busy: busy === 'retire', onClick: () => act('retire') },
+            { label: 'Delete packet', hint: packet.status === 'ACTIVE' ? 'Pauses it first' : 'Removes it and its QR code', icon: Trash2, busy: busy === 'delete', onClick: remove },
+          ].filter(Boolean)} />
+        </>}>
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <StatusBadge status={packet.status} /><Tag>{packet.id}</Tag>{packet.format_type !== 'GENERAL' && <span className="text-sm">{formatLabel(packet.format_type)}</span>}
+          <span className="text-sm">Updated {shortTime(packet.updated_at)}{packet.created_by && <> · by <span className="font-mono text-[13px]">{packet.created_by}</span></>}</span>
+        </span>
+      </PageHeader>
+
+      <ActionResult result={result} onClose={clearResult} />
+      {packet.status === 'DRAFT' && (
+        <div className="flex gap-3 rounded-2xl border border-brand/25 bg-brand-soft px-5 py-4 text-sm">
+          <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-dark" />
+          <div>
+            <p className="font-bold text-navy">Draft: scans don&apos;t reach checkout yet</p>
+            <p className="mt-0.5 text-grey">{packet.merchant
+              ? <>Validate &amp; activate checks that {(packet.merchant.name || packet.merchant.provider_id)} sells every item. Buyers within {formatDistance(packet.radius_meters)} of the merchant can then order.</>
+              : <>Validate &amp; activate checks that some merchant on the network stocks every item. Each scan then looks for merchants within {formatDistance(packet.radius_meters)} of the buyer.</>}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Key facts, as demo.ion.id's hero stats: label over a bold value. */}
+      <dl className={cx('grid overflow-hidden rounded-[20px] border border-line bg-white shadow-[0_14px_40px_rgba(26,43,76,0.06)] sm:grid-cols-2',
+        facts.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
+        {facts.map(f => (
+          <div key={f.label} className="flex gap-3 border-line px-5 py-4 not-last:border-b sm:not-last:border-b-0 sm:[&:nth-child(-n+2)]:border-b lg:[&:nth-child(-n+2)]:border-b-0 lg:not-last:border-r">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-mist text-accent"><f.icon className="h-4 w-4" /></span>
+            <div className="min-w-0">
+              <dt className="text-[11px] font-bold uppercase tracking-[0.08em] text-accent">{f.label}</dt>
+              <dd className="mt-0.5 truncate font-display text-[17px] font-semibold tracking-[-0.02em] text-navy">{f.value}</dd>
+              {f.note && <dd className="text-xs text-grey">{f.note}</dd>}
+            </div>
+          </div>
+        ))}
+      </dl>
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-6">
+          <Card title={<CountTitle label="Products" n={packet.items.length} />} bodyClassName="p-0">
+            <ul className="divide-y divide-line">
+              {packet.items.map(it => (
+                <li key={it.id} className="flex items-center gap-4 px-5 py-3.5">
+                  <Thumb src={it.image_url} size="h-12 w-12" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold leading-snug text-navy">{it.display_name}</p>
+                    {it.price == null && <p className="text-xs text-grey">{itemRule(it, packet.merchant)}</p>}
+                  </div>
+                  {it.price != null && <p className="shrink-0 whitespace-nowrap font-display text-base font-semibold text-navy">{rupiah(it.price)}</p>}
+                </li>
+              ))}
+            </ul>
+            <p className="border-t border-line bg-mist/60 px-5 py-3 text-xs text-grey">Buyers choose which products and how many. Prices are from when each product was added; buyers pay the merchant&apos;s price at checkout.</p>
+          </Card>
+
+          <PacketOrders packetId={packet.id} />
+        </div>
+        <QrStudio packet={packet} navigate={navigate} />
+      </div>
+    </div>
+  );
+}
+
+// CountTitle is a card title with a count chip.
+function CountTitle({ label, n }) {
+  return (
+    <span className="flex items-center gap-2">
+      {label}
+      {n != null && <span className="rounded-full bg-mist px-2 py-0.5 text-[11px] tracking-normal text-navy">{n}</span>}
+    </span>
+  );
+}
+
+// MoreMenu is the "⋯" button holding the rarely used, destructive actions.
+function MoreMenu({ items }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = e => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const esc = e => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <Button variant="secondary" aria-label="More actions" aria-expanded={open} onClick={() => setOpen(o => !o)} className="!px-3"><MoreHorizontal className="w-5 h-5" /></Button>
+      {open && (
+        <div role="menu" className="toast-in absolute right-0 top-full z-30 mt-2 w-64 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-[0_18px_50px_rgba(26,43,76,0.18)]">
+          {items.map(it => (
+            <button key={it.label} type="button" role="menuitem" disabled={it.busy} onClick={() => { setOpen(false); it.onClick(); }}
+              className="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-rose-50 disabled:opacity-50">
+              {it.busy ? <Spinner className="mt-0.5 h-4 w-4 text-rose-600" /> : <it.icon className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />}
+              <span>
+                <span className="block text-sm font-bold text-rose-700">{it.label}</span>
+                <span className="block text-xs text-grey">{it.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─────────────────────────── scan simulator ──────────────────────────────── */
+
+// The simulator runs the real buyer page (src/qr/QrBuyer.jsx) in a phone
+// frame: every step is live (discover, select, init, confirm).
+// "New scan" reloads the frame with a new sim= value; the buyer page then
+// drops the checkout it kept in sessionStorage and starts from the scan
+// again. (The clears below cover a same-origin frame, as in the cloud.)
+const SIM_POLL_MS = 3000;
+
+
+// BecknTrail lists one order's Beckn messages as the BAP logged them
+// (OUTBOUND = this BAP sent it through onix-bap, INBOUND = the seller's on_*
+// callback), refreshed while open.
+function BecknTrail({ transactionId, demo }) {
+  const [msgs, setMsgs] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (demo) return undefined;
+    let stop = false;
+    const load = () => adminApi.becknMessages(transactionId).then(m => !stop && setMsgs(m)).catch(e => !stop && setError(e));
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, SIM_POLL_MS);
+    return () => { stop = true; clearInterval(t); };
+  }, [transactionId, demo]);
+
+  if (demo) return <p className="px-4 pb-3 text-xs text-violet-700">Demo order: the BAP played the merchant, so no Beckn messages were sent.</p>;
+  if (error) return <p className="px-4 pb-3 text-xs text-rose-700">{error.message}</p>;
+  if (!msgs) return <div className="px-4 pb-3"><Spinner className="w-4 h-4 text-slate-500" /></div>;
+  if (msgs.length === 0) return <p className="px-4 pb-3 text-xs text-slate-500">No Beckn messages logged yet.</p>;
+  return (
+    <ol className="space-y-1 px-4 pb-3">
+      {msgs.map((m, i) => {
+        const out = m.direction === 'OUTBOUND';
+        return (
+          <li key={i} className="flex items-center gap-2 font-mono text-[11px]">
+            <span className="w-16 shrink-0 text-slate-500">{new Date(m.at).toLocaleTimeString()}</span>
+            <span className={cx('w-4 shrink-0 text-center', out ? 'text-brand-dark' : 'text-emerald-700')} title={out ? 'BAP → network (via onix-bap)' : 'network → BAP (callback)'}>{out ? '→' : '←'}</span>
+            <span className="w-24 shrink-0 text-slate-700">{m.action}</span>
+            {m.ack_status && (
+              <span className={cx('rounded px-1.5 py-0.5 text-[10px] font-bold', m.ack_status === 'ACK' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-rose-500/15 text-rose-700')}>{m.ack_status}</span>
+            )}
+            {m.duration_ms != null && <span className="text-slate-500">{m.duration_ms} ms</span>}
+            {m.error && <span className="truncate text-rose-700" title={m.error}>{m.error}</span>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// SimStep is one numbered step of the simulator's setup card.
+function SimStep({ n, title, actions, hint, children }) {
+  return (
+    <div className="px-5 py-4">
+      <div className="mb-3 flex items-center gap-3">
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-dark">{n}</span>
+        <h3 className="flex-1 font-sans text-[15px] font-bold text-navy">{title}</h3>
+        {actions}
+      </div>
+      {children}
+      {hint && <p className="mt-3 text-xs text-grey">{hint}</p>}
+    </div>
+  );
+}
+
+// SimOption is a choice card with a radio mark.
+function SimOption({ selected, disabled, onClick, title, detail, code }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick} aria-pressed={selected}
+      className={cx('flex gap-3 rounded-2xl border px-4 py-3.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-40',
+        selected ? 'border-brand bg-brand-soft shadow-[inset_0_0_0_1px_#00A651]' : 'border-line bg-white hover:border-brand/40 hover:bg-mist/60')}>
+      <span className={cx('mt-0.5 grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full border-2 transition-colors', selected ? 'border-brand' : 'border-line')}>
+        {selected && <span className="h-2 w-2 rounded-full bg-brand" />}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-bold text-navy">{title}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-grey">{detail}</span>
+        {/* The address only on the chosen option, to keep the cards light. */}
+        {code && selected && <span className="mt-2 block break-all rounded-lg bg-white/80 px-2 py-1 font-mono text-[11px] text-accent shadow-[inset_0_0_0_1px_#E2E7EE]">{code}</span>}
+      </span>
+    </button>
+  );
+}
+
+const orderChip = state => state === 'CONFIRMED' || state === 'CONFIRM_SENT' ? 'bg-emerald-50 text-emerald-700'
+  : state === 'FAILED' ? 'bg-rose-50 text-rose-700'
+    : state === 'QUOTED' ? 'bg-mist text-accent' : 'bg-amber-50 text-amber-700';
+
+function Simulator({ id, navigate }) {
+  const { data: packet, error } = useLoad(signal => adminApi.get(id, signal), [id]);
+  const qr = useBlobUrl(signal => adminApi.qrPng(id, 512, signal), [id]);
+  const [mode, setMode] = useState('direct'); // direct | redirect
+  const [frameKey, setFrameKey] = useState(0);
+  // '' = the real network; SINGLE = the packet's merchant played by the BAP
+  // (only when it has QR_DEMO_ENABLED). null until known.
+  const [scenario, setScenario] = useState(null);
+  const { data: settings } = useLoad(signal => qrApi.settings(signal), []);
+  const demoEnabled = Boolean(settings?.demo_enabled);
+  const activeScenario = scenario ?? '';
+  const [since, setSince] = useState(() => new Date().toISOString());
+  const [orders, setOrders] = useState(null);
+  const [trail, setTrail] = useState(null); // transaction id whose Beckn messages are open
+
+  // Live activity: this packet's orders, refreshed while the page is open.
+  useEffect(() => {
+    let stop = false;
+    const load = () => adminApi.orders(id).then(o => !stop && setOrders(o)).catch(() => {});
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, SIM_POLL_MS);
+    return () => { stop = true; clearInterval(t); };
+  }, [id]);
+
+  const newScan = () => {
+    try {
+      sessionStorage.removeItem(`qr.checkout.${id}`);
+      sessionStorage.removeItem(`qr.scanKey.${id}`);
+    } catch { /* storage blocked */ }
+    setSince(new Date().toISOString());
+    setFrameKey(k => k + 1);
+  };
+  if (error) return <ErrorNote error={error} title="Could not load packet" />;
+  if (!packet) return <div className="flex justify-center py-16 text-slate-500"><Spinner className="w-6 h-6" /></div>;
+
+  // A demo scenario rides on the page address, which the QR redirect can't
+  // carry, so demos always open by direct link. sim= forces a fresh load.
+  const useRedirect = mode === 'redirect' && !activeScenario;
+  const src = useRedirect
+    ? packet.deep_link_url
+    : `${buyerPage(id)}?sim=${frameKey}${activeScenario ? `&demo=${activeScenario}` : ''}`;
+  const pickScenario = next => {
+    try {
+      sessionStorage.removeItem(`qr.checkout.${id}`);
+      sessionStorage.removeItem(`qr.scanKey.${id}`);
+    } catch { /* storage blocked */ }
+    setScenario(next);
+    if (next) setMode('direct');
+    setSince(new Date().toISOString());
+    setFrameKey(k => k + 1);
+  };
+  const scenarios = [
+    ['', 'Real network', `Discover, select, init and confirm go over Beckn to ${packet.merchant ? merchantName(packet.merchant) : 'real merchants'}: a real order.`],
+    ['SINGLE', 'Demo', `${packet.merchant ? `${packet.merchant.name || packet.merchant.provider_id}, played` : 'One merchant, played'} by this app at the packet's prices: fast checkout, nothing reaches a seller.`],
+  ];
+  const recent = (orders || []).slice(0, 8);
+  const modes = [
+    ['direct', 'Direct link', 'Recorded as a DIRECT_RESOLVE scan.', buyerPage(id)],
+    ['redirect', 'Through the QR code', 'Exactly what the printed QR encodes, recorded as a REDIRECT scan.', packet.deep_link_url],
+  ];
+
+  const merchantLabel = packet.merchant ? merchantName(packet.merchant) : null;
+  const setupChips = [
+    activeScenario ? 'Demo' : 'Real network',
+    useRedirect ? 'Through the QR code' : 'Direct link',
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader back={<Link to="/simulator" navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> All packets to simulate</Link>}
+        title={packet.title}
+        actions={<>
+          <a href={src} target="_blank" rel="noreferrer"><Button variant="secondary"><ExternalLink className="w-4 h-4" /> Open in new tab</Button></a>
+          <Button onClick={newScan}><RotateCcw className="w-4 h-4" /> New scan</Button>
+        </>}>
+        <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <StatusBadge status={packet.status} /><Tag>{packet.id}</Tag>
+          {merchantLabel && <span className="flex items-center gap-1.5 text-sm"><Store className="w-3.5 h-3.5" /> {merchantLabel}</span>}
+        </span>
+      </PageHeader>
+
+      {packet.status !== 'ACTIVE' && (
+        <div className="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <div>
+            <p className="font-bold text-navy">This packet is {packet.status.toLowerCase()}</p>
+            <p className="mt-0.5 text-grey">Scans stop at the &quot;not taking orders&quot; screen until it is validated and active.</p>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[420px_minmax(0,1fr)]">
+        {/* The phone, on a soft stage; it scrolls with the page. */}
+        <div className="min-w-0">
+          <div className="relative overflow-hidden rounded-[28px] border border-line bg-[linear-gradient(160deg,#F5F7FA_0%,#E7F6EE_100%)] px-5 pb-5 pt-6">
+            <div className="dot-grid pointer-events-none absolute inset-0 opacity-60" />
+            <div className="relative mx-auto w-full max-w-[340px]">
+              {/* A phone at a real phone's proportions (9 : 19.5). The bezel
+                  is drawn over the screen's corners (a ring of bezel colour
+                  around a rounded box): clipping an iframe isn't enough, as
+                  the buyer page's blurred header escapes any clip in Chrome. */}
+              <div className="relative overflow-hidden rounded-[32px] bg-navy-dark p-[10px] shadow-[0_30px_60px_rgba(11,20,38,0.28)]">
+                <div className="relative aspect-[9/19.5] w-full">
+                  <iframe key={`${frameKey}-${useRedirect ? 'r' : 'd'}`} src={src} title="Buyer phone"
+                    className="absolute inset-0 block h-full w-full border-0 bg-[#F5F7FA]" />
+                  <div className="pointer-events-none absolute inset-0 rounded-[22px] shadow-[0_0_0_16px_#0B1426]" />
+                </div>
+              </div>
+            </div>
+            <div className="relative mt-4 flex flex-wrap justify-center gap-1.5">
+              {setupChips.map(c => <span key={c} className="max-w-full truncate rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-accent shadow-[inset_0_0_0_1px_#E2E7EE]">{c}</span>)}
+            </div>
+          </div>
+          <p className="mt-2.5 text-center text-xs text-grey">The real buyer page, as a phone sees it after scanning.</p>
+        </div>
+
+        <div className="min-w-0 space-y-6">
+          <Card title="Set up the scan" bodyClassName="divide-y divide-line">
+            <SimStep n={1} title="Who sells"
+              hint={demoEnabled ? 'Demo makes no Beckn calls. Scan and order states are real.' : 'Demo is off on this BAP (set QR_DEMO_ENABLED=true to turn it on).'}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {scenarios.map(([key, title, detail]) => (
+                  <SimOption key={key || 'real'} selected={activeScenario === key} disabled={key !== '' && !demoEnabled}
+                    onClick={() => pickScenario(key)} title={title} detail={detail} />
+                ))}
+              </div>
+            </SimStep>
+
+            <SimStep n={2} title="How the phone opens it"
+              hint={activeScenario ? 'Demo opens by direct link: the QR redirect can’t carry it.' : null}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {modes.map(([key, title, detail, url]) => (
+                  <SimOption key={key} selected={(useRedirect ? 'redirect' : 'direct') === key} disabled={key === 'redirect' && Boolean(activeScenario)}
+                    onClick={() => { setMode(key); setSince(new Date().toISOString()); }} title={title} detail={detail} code={url} />
+                ))}
+              </div>
+              {useRedirect && (
+                <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                  qr-service sends the phone to its TENANT_WEB_BASE_URL. It must point at the buyer app ({new URL(config.buyerAppUrl, window.location.href).origin}); otherwise the frame lands elsewhere.
+                </p>
+              )}
+            </SimStep>
+          </Card>
+
+          <Card title={<CountTitle label="Live activity" n={recent.length || null} />}
+            actions={<span className="flex items-center gap-1.5 text-xs font-semibold text-brand-dark"><span className="pulse-dot h-1.5 w-1.5 rounded-full bg-brand" /> Live</span>} bodyClassName="p-0">
+            {!orders ? <div className="flex justify-center py-8"><Spinner /></div>
+              : recent.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+                  <span className="grid h-11 w-11 place-items-center rounded-full bg-mist text-accent"><Receipt className="w-5 h-5" /></span>
+                  <p className="max-w-sm text-sm text-grey">No checkouts yet. Go through the flow on the phone and each step shows up here.</p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {recent.map(o => {
+                    const fresh = o.created_at >= since;
+                    const open = trail === o.transaction_id;
+                    return (
+                      <li key={o.transaction_id} className={cx(fresh && 'bg-brand-soft/50')}>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+                          <span className={cx('inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold tracking-[0.04em]', orderChip(o.state))}>
+                            {o.state === 'CONFIRMED' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+                            {o.state.replace(/_/g, ' ')}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-navy">
+                              {o.provider_name}
+                              {o.demo_scenario && <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold text-violet-700">DEMO</span>}
+                              {fresh && <span className="rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-white">THIS SCAN</span>}
+                            </p>
+                            <p className="truncate text-xs text-grey">
+                              {shortTime(o.created_at)} · Beckn {o.transaction_status || '—'}
+                              {o.last_error && <span className="text-rose-700"> · {o.last_error}</span>}
+                            </p>
+                          </div>
+                          <span className="font-display text-[15px] font-semibold text-navy">{rupiah(o.total)}</span>
+                          <button type="button" onClick={() => setTrail(open ? null : o.transaction_id)} aria-expanded={open}
+                            className={cx('inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full px-3 text-xs font-bold transition-colors',
+                              open ? 'bg-navy text-white' : 'text-navy shadow-[inset_0_0_0_1px_#E2E7EE] hover:bg-mist')}>
+                            Beckn messages <ChevronDown className={cx('w-3.5 h-3.5 transition-transform', open && 'rotate-180')} />
+                          </button>
+                        </div>
+                        {open && <BecknTrail transactionId={o.transaction_id} demo={Boolean(o.demo_scenario)} />}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+          </Card>
+
+          <Card title="Scan with a real phone">
+            <div className="flex flex-col items-center gap-5 sm:flex-row">
+              <div className="grid h-36 w-36 shrink-0 place-items-center rounded-2xl bg-[linear-gradient(160deg,#F5F7FA_0%,#E7F6EE_100%)] p-2.5">
+                {qr.url ? <img src={qr.url} alt="Packet QR code" className="h-full w-full rounded-xl bg-white object-contain p-1.5" /> : <Spinner className="w-5 h-5 text-grey" />}
+              </div>
+              <div className="w-full min-w-0 flex-1 space-y-2">
+                <p className="text-sm text-navy">Point a phone camera at this code to run the same flow on a real device.</p>
+                <p className="break-all rounded-xl bg-mist px-3 py-2 font-mono text-xs text-accent">{packet.deep_link_url}</p>
+                <p className="text-xs text-grey">The phone must be able to reach that address: set PUBLIC_BASE_URL and TENANT_WEB_BASE_URL on qr-service to this computer&apos;s LAN address.</p>
+              </div>
+            </div>
+          </Card>
+        </div>
+      </div>
+    </div>
+  );
+
+}
+
+/* ─────────────────────────── printable poster ────────────────────────────── */
+
+function Poster({ id, navigate }) {
+  const { data: packet, error } = useLoad(signal => adminApi.get(id, signal), [id]);
+  if (error) return <ErrorNote error={error} title="Could not load packet" />;
+  if (!packet) return <div className="flex justify-center py-16"><Spinner className="w-6 h-6" /></div>;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <Link to={`/packets/${id}`} navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> Back to packet</Link>
+        <div className="flex items-center gap-3">
+          {packet.status !== 'ACTIVE' && <span className="text-xs font-semibold text-amber-700">Packet is {packet.status}: scans won't reach checkout until it's active.</span>}
+          <Button onClick={() => window.print()}><Printer className="w-4 h-4" /> Print</Button>
+        </div>
+      </div>
+      <article className="mx-auto flex aspect-[210/297] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-xl print:max-w-none print:rounded-none print:shadow-none">
+        <header className="bg-navy px-8 py-6 text-white">
+          <p className="text-xs font-bold tracking-[0.25em] text-emerald-300 uppercase">Scan · Pesan · Antar</p>
+          <h1 className="mt-1 text-3xl leading-tight">{packet.title}</h1>
+          {packet.format_type !== 'GENERAL' && <p className="mt-1 text-sm text-slate-300">{formatLabel(packet.format_type)}</p>}
+        </header>
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 py-6">
+          <img src={svgDataUrl(brandedQrSvg(packet.deep_link_url))} alt="QR code" className="w-[50%]" />
+        </div>
+        <section className="border-t-2 border-dashed border-slate-300 px-8 py-5">
+          <h2 className="text-xs font-bold tracking-widest text-slate-500 uppercase" style={{ fontFamily: 'inherit' }}>Isi paket · In this bundle</h2>
+          <ul className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
+            {packet.items.map(it => (
+              <li key={it.id} className="font-semibold">{it.display_name}</li>
+            ))}
+          </ul>
+        </section>
+        <footer className="flex items-center justify-between gap-4 bg-slate-100 px-8 py-3 text-xs text-slate-700">
+          <span className="font-semibold">{packet.merchant ? `Diantar oleh ${(packet.merchant.name || packet.merchant.provider_id)} · Delivered by ${(packet.merchant.name || packet.merchant.provider_id)}` : 'Diantar dari toko terdekat · From the nearest shop'}</span><span className="font-mono text-slate-500">{packet.id}</span>
+        </footer>
+      </article>
+    </div>
+  );
+}

@@ -135,26 +135,25 @@ export function logout() {
     window.location.href = `${config.zitadelIssuer}/oidc/v1/end_session?${params}`
   }
 
-  // bap-frontend and bpp-frontend each keep their own copy of the access
-  // token in their own origin's localStorage -- clear both before ending
-  // the Zitadel session, otherwise a still-valid token there lets someone
-  // straight back into the buyer/seller app without logging in again.
-  let pending = 2
+  // bap-frontend, bpp-frontend and oleh-oleh-frontend each keep their own
+  // copy of the access token in their own origin's localStorage -- clear
+  // them all before ending the Zitadel session, otherwise a still-valid
+  // token there lets someone straight back into that app without logging in
+  // again.
+  const apps = [config.bapUrl, config.bppUrl, config.qrUrl]
+  let pending = apps.length
   function onIframeSettled() {
     pending -= 1
     if (pending <= 0) endSession()
   }
-  const bapIframe = document.createElement('iframe')
-  bapIframe.style.display = 'none'
-  bapIframe.src = `${config.bapUrl}/logout`
-  bapIframe.onload = onIframeSettled
-  document.body.appendChild(bapIframe)
-  const bppIframe = document.createElement('iframe')
-  bppIframe.style.display = 'none'
-  bppIframe.src = `${config.bppUrl}/logout`
-  bppIframe.onload = onIframeSettled
-  document.body.appendChild(bppIframe)
-  setTimeout(endSession, 1500) // fallback if bap-frontend/bpp-frontend are unreachable
+  for (const url of apps) {
+    const iframe = document.createElement('iframe')
+    iframe.style.display = 'none'
+    iframe.src = `${url.replace(/\/$/, '')}/logout`
+    iframe.onload = onIframeSettled
+    document.body.appendChild(iframe)
+  }
+  setTimeout(endSession, 1500) // fallback if an app is unreachable
 }
 
 // Returns the stored access token, or null if missing/expired. A 60s
