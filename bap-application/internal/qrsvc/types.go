@@ -333,6 +333,9 @@ type CheckoutResponse struct {
 type PlaceOrderRequest struct {
 	// The total the buyer agreed to; must equal the order's current total.
 	ExpectedAmount float64 `json:"expected_amount" binding:"required"`
+	// How the buyer paid on the page's simulated payment screen. Empty
+	// means QRIS.
+	PaymentMethod string `json:"payment_method,omitempty" enums:"QRIS,VIRTUAL_ACCOUNT_BCA,VIRTUAL_ACCOUNT_BANK_MANDIRI,VIRTUAL_ACCOUNT_BNI,VIRTUAL_ACCOUNT_BRI"`
 }
 
 // OrderView answers GET /api/v1/qr/orders/:transaction_id.

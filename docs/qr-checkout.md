@@ -21,7 +21,7 @@ Every exchange between network participants goes over Beckn through the ONIX ada
 | Finding the packet's merchant (resolve), and qr-service's coverage check before activating a packet | `discover` → `on_discover` through onix-bap (`QR_DISCOVER_METHOD=POST`, the default) |
 | Quote, with the buyer's fulfillment choice | `select` (with `performance`: mode and postal code or collection center) → `on_select` |
 | Checkout | `init` → `on_init` |
-| Place order | `PAYMENT_MODE=doku`: DOKU Checkout, then `confirm` → `on_confirm` from DOKU's notification. `direct`: `confirm` at once with a mock payment (same as the shop) |
+| Place order | `confirm` → `on_confirm`, with a mock settlement of the method the buyer chose on the page (no payment gateway) |
 | Order page: check status, cancel, rate, get help | `status`, `cancel`, `rate`, `support` and their `on_*` answers |
 
 qr-service has no Beckn identity: it asks the BAP (`POST /api/v1/qr/coverage`), which runs the discover. Calls inside the BAP (browser → BAP, BAP → its qr-service) are not Beckn exchanges. The demo sends no Beckn messages (the BAP plays the merchant). The console's simulator shows each order's Beckn messages (**Beckn messages** on a Live activity row).
@@ -39,19 +39,19 @@ phone camera ──► qr-service GET /p/{id} ──302──► bap-frontend /q
 2 Fulfillment  Deliver (address + postal code)  or  Pick up (collection center)
                Continue to payment ─► quote ─────► Beckn select with the choice → on_select (delivery fee priced here)
                                    └► checkout ──► Beckn init (name, phone, address or center) → on_init
-3 Pay now      Pay now ─► place ──────────────────► DOKU, then confirm → on_confirm (or confirm at once)
+3 Pay now      review ─► payment screen (QRIS or VA) ─► Simulate payment ─► place ─► confirm → on_confirm
 ```
 
 Nothing on the page waits on the network before step 2's **Continue to payment**. The packet and the page settings (with the collection centers) load first; resolve runs in the background while the buyer builds the hamper.
 
 | Step | Endpoint | Notes |
 |---|---|---|
-| Page settings | `GET /api/v1/qr/settings` | Demo and online-payment flags, and `pickup_points` (the collection centers) |
+| Page settings | `GET /api/v1/qr/settings` | The demo flag, and `pickup_points` (the collection centers) |
 | Show packet | `GET /api/v1/qr/packets/:id` | Public view. A merchant packet's hamper is shown from it straight away |
 | Resolve | `POST /api/v1/qr/resolve` | `lat`/`lon` are optional (both or neither, else `400 INVALID_LOCATION`). The buyer page sends none: a merchant packet's merchant is found wherever it is, with no radius check. With a location, merchants are searched within the packet's `radius_meters`. `FAST_CHECKOUT` (one merchant), `SELECT_MERCHANT` (ranked list, older packets) or `NO_MERCHANT` (with the reason). Returns the guest token |
 | Quote | `POST /api/v1/qr/quote` | Body: `candidate_id`, `items` (`packet_item_id`, `quantity`) and `fulfillment`: `{mode: DELIVERY_TO_QR_NODE, postal_code}` or `{mode: SELF_PICKUP, pickup_point_id}`. The subtotal must reach the packet's minimum basket (`422 BELOW_MIN_BASKET`). Sends select with that performance and waits for on_select, which carries the delivery fee. `400 INVALID_POSTAL_CODE` / `PICKUP_POINT_REQUIRED` / `INVALID_FULFILLMENT_MODE`; an item the seller marks `CLOSED` gives `409 QUOTE_UNAVAILABLE` |
 | Checkout | `POST /api/v1/qr/checkout` | Init + wait for on_init. Delivery: `unit_label` (the address, required, `400 UNIT_REQUIRED`) and a 5-digit `postal_code`. Pickup: `pickup_point_id`; the center's address goes to the seller as the delivery point. The choice must match the quote's (`409 FULFILLMENT_CHANGED`: quote again). A different total gives `409 QUOTE_CHANGED`, which the buyer must accept |
-| Place order | `POST /api/v1/qr/orders/:id/place` | Body `expected_amount` (the on_init total the buyer agreed to; else `409 QUOTE_CHANGED`). `PAYMENT_MODE=direct` (and demo orders): sends confirm. `PAYMENT_MODE=doku`: the order becomes `AWAITING_PAYMENT` and the answer has `payment_url` (DOKU's page); placing it again retries the payment. `502 PAYMENT_UNAVAILABLE` if DOKU can't be reached |
+| Place order | `POST /api/v1/qr/orders/:id/place` | Body `expected_amount` (the on_init total the buyer agreed to; else `409 QUOTE_CHANGED`) and `payment_method`: `QRIS` (default) or `VIRTUAL_ACCOUNT_BCA` / `_BANK_MANDIRI` / `_BNI` / `_BRI` (`400 INVALID_PAYMENT_METHOD`). Never DOKU: confirm goes out at once with a mock payment of that method (stated as `QRIS` or `VIRTUAL_ACCOUNT` in the settlement), whatever `PAYMENT_MODE` is. Demo orders send no confirm |
 | Track | `GET /api/v1/qr/orders/:transaction_id` | State and the seller's fulfilment status |
 | After the order | `POST /api/v1/qr/orders/:id/status`, `/cancel` (`reason_code`), `/rate` (`rating` 1–5, `feedback`), `/support` (`description`) | Beckn `status` / `cancel` / `rate` / `support`. Cancel follows the seller's cancellation policy (`409 CANCEL_NOT_ALLOWED`) |
 | Beckn trail | `GET /api/v1/qr/orders/:id/beckn` | The order's logged Beckn messages (login required) |
@@ -155,7 +155,7 @@ bpp-application:
 
 ## Not done yet
 
-- **Payment.** Follows the BAP's `PAYMENT_MODE`, like the shop. `doku`: **Pay now** opens DOKU Checkout; DOKU sends the buyer back to `/?packet_id=…&qr_payment=<transaction id>` (the QR page, not the shop), and the order is confirmed when DOKU's notification reports the payment (`internal/dokunotifysvc`). The order page shows waiting / failed (retry) / paid while it polls. `direct`: confirm goes out at once with a mock payment. Demo orders never pay.
+- **Payment is simulated.** The QR page has its own payment screen: a QRIS code (a picture that encodes nothing) or a bank virtual account number (BCA, Mandiri, BNI, BRI; made up from the transaction id), each valid 15 minutes, and a **Simulate payment** button that places the order. No gateway is called and no money moves, even with `PAYMENT_MODE=doku` (the shop still uses DOKU). A real QRIS / VA integration would replace that button with the gateway's notification.
 - **Seller locations.** bpp-frontend's catalog publish sends no `availableAt` geo or postal code, so delivery zones fall back to `DELIVERY_ORIGIN_POSTAL_CODE` for every such merchant.
 - **Delivery zones are coarse.** They compare postal-code digits, not road distance; the address is text with no coordinates, so a courier service that needs a map point won't get one.
 - **Self pickup** reaches the seller as an order whose delivery point is the collection center's address. How the hamper gets to the center is not modelled.

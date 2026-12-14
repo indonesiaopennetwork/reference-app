@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -614,19 +613,25 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 // PlaceOrder places an order whose on_init is in, at the total the buyer
 // agreed to (expectedAmount must equal it, or 409 QUOTE_CHANGED).
 //
-// PAYMENT_MODE=direct (and demo orders): confirm goes out at once with a mock
-// payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT and the
-// answer carries DOKU's payment_url; DOKU's notification confirms it
-// (internal/dokunotifysvc), and Order follows it to CONFIRM_SENT. Placing an
-// AWAITING_PAYMENT order again starts a new payment attempt (the buyer came
-// back without paying, or the payment failed).
+// The QR checkout never uses DOKU: the buyer page shows its own QRIS or
+// virtual-account screen and, once the buyer presses "Simulate payment",
+// places the order with that payment method. Confirm then goes out at once
+// with a mock payment of that method, whatever PAYMENT_MODE is (demo orders
+// send no confirm). An AWAITING_PAYMENT order from before this change can be
+// placed the same way.
 func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRequest, guestToken string) (*OrderView, error) {
 	o, err := s.authorizedOrder(ctx, txnID, guestToken)
 	if err != nil {
 		return nil, err
 	}
-	paysOnline := o.demoScenario == "" && s.cfg.UsesDoku()
-	if o.state != StateAwaitingConfirm && !(paysOnline && o.state == StateAwaitingPayment) {
+	method := strings.ToUpper(strings.TrimSpace(req.PaymentMethod))
+	if method == "" {
+		method = PaymentQRIS
+	}
+	if !paymentMethods[method] {
+		return nil, newErr(400, "INVALID_PAYMENT_METHOD", "Choose QRIS or a virtual account")
+	}
+	if o.state != StateAwaitingConfirm && o.state != StateAwaitingPayment {
 		return nil, newErr(409, "INVALID_STATE", "This order can't be placed now (it is "+strings.ToLower(o.state)+")")
 	}
 	if o.total == nil || !sameAmount(*o.total, req.ExpectedAmount) {
@@ -636,75 +641,50 @@ func (s *Service) PlaceOrder(ctx context.Context, txnID string, req PlaceOrderRe
 		}
 		return nil, e
 	}
-	if paysOnline {
-		return s.startPayment(ctx, o, txnID, guestToken)
-	}
 	// Claim the order so a double tap sends one confirm.
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE qr_orders SET state = $2, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
-		o.txnID, StateConfirmSent, StateAwaitingConfirm)
+		`UPDATE qr_orders SET state = $2, last_error = NULL, updated_at = now() WHERE transaction_id = $1 AND state IN ($3, $4)`,
+		o.txnID, StateConfirmSent, StateAwaitingConfirm, StateAwaitingPayment)
 	if err != nil {
 		return nil, err
 	}
 	if tag.RowsAffected() == 1 {
-		s.sendConfirm(context.WithoutCancel(ctx), o.txnID, o.demoScenario)
+		s.sendConfirm(context.WithoutCancel(ctx), o.txnID, o.demoScenario, settlementMethod(method))
 	}
 	return s.Order(ctx, txnID, guestToken)
 }
 
-// startPayment moves o to AWAITING_PAYMENT and opens a DOKU Checkout session
-// for it (the same as the shop's POST /payment/checkout). DOKU sends the
-// buyer back to this QR order's page: {DOKU_CALLBACK_BASE_URL}/?packet_id=…
-// &qr_payment=<transaction id>, plus &qr_payment_back=1 when they left before
-// paying. A query on the root, not a path, for the reason given in
-// clientsvc.InitiatePayment.
-func (s *Service) startPayment(ctx context.Context, o *storedOrder, txnID, guestToken string) (*OrderView, error) {
-	tag, err := s.pool.Exec(ctx,
-		`UPDATE qr_orders SET state = $2, last_error = NULL, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
-		o.txnID, StateAwaitingPayment, o.state)
-	if err != nil {
-		return nil, err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil, newErr(409, "INVALID_STATE", "This order just changed, please reload the page")
-	}
-	returnURL := qrPaymentReturnURL(s.cfg.DokuCallbackBaseURL, o.packetID, o.txnID)
-	res, err := s.beckn.StartDokuCheckout(ctx, o.txnID, returnURL, returnURL+"&qr_payment_back=1")
-	switch {
-	case errors.Is(err, clientsvc.ErrAlreadyPaid), errors.Is(err, clientsvc.ErrPaymentNotAllowed):
-		// Paid already (DOKU's notification is on its way or confirmed it):
-		// the order page follows it from here.
-		return s.Order(ctx, txnID, guestToken)
-	case err != nil:
-		s.log().Err().Error(err).Log("QR payment checkout failed")
-		return nil, newErr(502, "PAYMENT_UNAVAILABLE", "Couldn't open the payment page, please try again")
-	}
-	v, err := s.Order(ctx, txnID, guestToken)
-	if err != nil {
-		return nil, err
-	}
-	v.PaymentURL = res.PaymentURL
-	return v, nil
+// The payment methods the buyer page's simulated payment offers: QRIS, or
+// a virtual account at one of these banks.
+const PaymentQRIS = "QRIS"
+
+var paymentMethods = map[string]bool{
+	PaymentQRIS:                    true,
+	"VIRTUAL_ACCOUNT_BCA":          true,
+	"VIRTUAL_ACCOUNT_BANK_MANDIRI": true,
+	"VIRTUAL_ACCOUNT_BNI":          true,
+	"VIRTUAL_ACCOUNT_BRI":          true,
 }
 
-// qrPaymentReturnURL is where DOKU sends a QR buyer back to: bap-frontend's
-// root with the packet (main.jsx opens the QR page for packet_id) and the
-// order being paid.
-func qrPaymentReturnURL(base, packetID string, txnID uuid.UUID) string {
-	q := url.Values{"packet_id": {packetID}, "qr_payment": {txnID.String()}}
-	return strings.TrimRight(base, "/") + "/?" + q.Encode()
+// settlementMethod is a payment method as the Beckn settlement states it:
+// the schema knows QRIS and VIRTUAL_ACCOUNT, not the bank.
+func settlementMethod(method string) string {
+	if strings.HasPrefix(method, "VIRTUAL_ACCOUNT") {
+		return "VIRTUAL_ACCOUNT"
+	}
+	return method
 }
 
 // sendConfirm sends Beckn confirm (or the demo stand-in). A failure leaves
 // the order FAILED with the error.
-func (s *Service) sendConfirm(ctx context.Context, txnID uuid.UUID, demoScenario string) {
+func (s *Service) sendConfirm(ctx context.Context, txnID uuid.UUID, demoScenario, paymentMethod string) {
 	if demoScenario != "" {
 		s.confirmDemo(ctx, txnID)
 		return
 	}
 	s.confirm.Lock()
 	defer s.confirm.Unlock()
-	if err := s.beckn.Confirm(ctx, &clientsvc.ClientConfirmRequest{TransactionID: txnID.String()}); err != nil {
+	if err := s.beckn.Confirm(ctx, &clientsvc.ClientConfirmRequest{TransactionID: txnID.String(), SimulatedPaymentMethod: paymentMethod}); err != nil {
 		s.log().Err().Error(err).Log("QR confirm failed")
 		if _, err := s.pool.Exec(ctx,
 			`UPDATE qr_orders SET state = $2, last_error = $3, updated_at = now() WHERE transaction_id = $1`,

@@ -81,9 +81,6 @@ type SettingsResponse struct {
 	Enabled bool `json:"enabled"`
 	// The scan simulator's demo scenarios are available.
 	DemoEnabled bool `json:"demo_enabled"`
-	// Orders are paid online (PAYMENT_MODE=doku): placing one opens DOKU's
-	// payment page. Demo orders never are.
-	OnlinePayment bool `json:"online_payment"`
 	// The collection centres a QR order can be picked up from.
 	PickupPoints []PickupPoint `json:"pickup_points"`
 }
@@ -97,7 +94,7 @@ type SettingsResponse struct {
 //	@Success		200	{object}	SettingsResponse
 //	@Router			/api/v1/qr/settings [get]
 func (h *Handler) HandleSettings(c *gin.Context) {
-	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled, OnlinePayment: h.svc.cfg.UsesDoku(), PickupPoints: pickupPoints})
+	c.JSON(http.StatusOK, SettingsResponse{Enabled: h.svc.qr.configured(), DemoEnabled: h.svc.cfg.QRDemoEnabled, PickupPoints: pickupPoints})
 }
 
 // HandlePacket returns a packet's public view.
@@ -212,7 +209,7 @@ func (h *Handler) HandleCheckout(c *gin.Context) {
 //
 //	@Summary		Place a QR order (Beckn confirm)
 //	@ID				qrPlaceOrder
-//	@Description	Places an order whose on_init is in (AWAITING_CONFIRM), at the total the buyer agreed to. PAYMENT_MODE=direct (and demo orders): sends confirm with a mock payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT and the answer carries payment_url (DOKU's hosted payment page); DOKU's notification confirms it. An AWAITING_PAYMENT order can be placed again to retry the payment.
+//	@Description	Places an order whose on_init is in (AWAITING_CONFIRM), at the total the buyer agreed to. The QR checkout never uses DOKU: the buyer page shows its own QRIS or virtual-account screen, and its "Simulate payment" places the order with payment_method (default QRIS). Confirm goes out at once with a mock payment of that method, whatever PAYMENT_MODE is; demo orders send no confirm.
 //	@Tags			qr
 //	@Accept			json
 //	@Produce		json
@@ -221,7 +218,7 @@ func (h *Handler) HandleCheckout(c *gin.Context) {
 //	@Param			request				body		PlaceOrderRequest	true	"Request body"
 //	@Success		200					{object}	OrderView
 //	@Failure		409					{object}	ErrorResponse	"QUOTE_CHANGED / INVALID_STATE"
-//	@Failure		502					{object}	ErrorResponse	"PAYMENT_UNAVAILABLE"
+//	@Failure		400					{object}	ErrorResponse	"INVALID_PAYMENT_METHOD"
 //	@Router			/api/v1/qr/orders/{id}/place [post]
 func (h *Handler) HandlePlaceOrder(c *gin.Context) {
 	var req PlaceOrderRequest

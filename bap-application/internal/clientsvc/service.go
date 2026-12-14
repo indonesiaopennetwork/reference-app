@@ -874,14 +874,14 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 	// first) is rejected rather than silently treated as paid. In direct
 	// mode (PAYMENT_MODE=direct) there is no gateway: the payment is mocked.
 	var paymentSession *dbsqlc.PaymentSession
-	if s.cfg.UsesDoku() {
+	if s.cfg.UsesDoku() && req.SimulatedPaymentMethod == "" {
 		ps, err := q.GetLatestPaidPaymentSession(ctx, txnID)
 		if err != nil {
 			return fmt.Errorf("no completed DOKU payment found for txn %s: %w", txnID, err)
 		}
 		paymentSession = &ps
 	}
-	if err := attachSettlement(contract, s.cfg, paymentSession); err != nil {
+	if err := attachSettlement(contract, s.cfg, paymentSession, req.SimulatedPaymentMethod); err != nil {
 		return fmt.Errorf("attach settlement for txn %s: %w", txnID, err)
 	}
 
@@ -1063,12 +1063,13 @@ const mockGatewayName = "mock-gateway"
 // attachSettlement records the buyer's payment -- the real DOKU Checkout
 // payment (ps, a PAID payment_sessions row -- see
 // dbsqlc.GetLatestPaidPaymentSession), or a mock one when ps is nil -- on
-// the settlement object agreed in init / on_init, which the BPP needs to
+// the settlement object agreed in init / on_init (a mock one carries
+// mockMethod as its method when given), which the BPP needs to
 // activate the contract on confirm: status PAID, paidAt and gatewayRef, with
 // orderAmount the consideration total paid into the PJP. The terms, accounts
 // and the finder fee the BPP stated are kept. A contract from before init
 // declared the settlement gets a fresh one with this BAP's account only.
-func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession) error {
+func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession, mockMethod string) error {
 	considerationID, amount, _, err := firstConsideration(contract)
 	if err != nil {
 		return err
@@ -1086,6 +1087,9 @@ func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *d
 	attrs["orderAmount"] = map[string]interface{}{"value": amount}
 	paidAt := time.Now().UTC()
 	gatewayRef := mockGatewayName + "-" + uuid.NewString()
+	if ps == nil && mockMethod != "" {
+		attrs["method"] = mockMethod
+	}
 	if ps != nil {
 		if ps.Method != nil && *ps.Method != "" {
 			attrs["method"] = *ps.Method

@@ -1120,6 +1120,17 @@ definitions:
         description: The total the buyer agreed to; must equal the order's current
           total.
         type: number
+      payment_method:
+        description: |-
+          How the buyer paid on the page's simulated payment screen. Empty
+          means QRIS.
+        enum:
+        - QRIS
+        - VIRTUAL_ACCOUNT_BCA
+        - VIRTUAL_ACCOUNT_BANK_MANDIRI
+        - VIRTUAL_ACCOUNT_BNI
+        - VIRTUAL_ACCOUNT_BRI
+        type: string
     required:
     - expected_amount
     type: object
@@ -1380,11 +1391,6 @@ definitions:
         description: |-
           QR packets are set up on this BAP (QR_SERVICE_URL is set): the shop
           shows its QR Packets console link only then.
-        type: boolean
-      online_payment:
-        description: |-
-          Orders are paid online (PAYMENT_MODE=doku): placing one opens DOKU's
-          payment page. Demo orders never are.
         type: boolean
       pickup_points:
         description: The collection centres a QR order can be picked up from.
@@ -2638,11 +2644,11 @@ paths:
       consumes:
       - application/json
       description: 'Places an order whose on_init is in (AWAITING_CONFIRM), at the
-        total the buyer agreed to. PAYMENT_MODE=direct (and demo orders): sends confirm
-        with a mock payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT
-        and the answer carries payment_url (DOKU''s hosted payment page); DOKU''s
-        notification confirms it. An AWAITING_PAYMENT order can be placed again to
-        retry the payment.'
+        total the buyer agreed to. The QR checkout never uses DOKU: the buyer page
+        shows its own QRIS or virtual-account screen, and its "Simulate payment" places
+        the order with payment_method (default QRIS). Confirm goes out at once with
+        a mock payment of that method, whatever PAYMENT_MODE is; demo orders send
+        no confirm.'
       operationId: qrPlaceOrder
       parameters:
       - description: Guest token from resolve
@@ -2668,12 +2674,12 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/qrsvc.OrderView'
-        "409":
-          description: QUOTE_CHANGED / INVALID_STATE
+        "400":
+          description: INVALID_PAYMENT_METHOD
           schema:
             $ref: '#/definitions/qrsvc.ErrorResponse'
-        "502":
-          description: PAYMENT_UNAVAILABLE
+        "409":
+          description: QUOTE_CHANGED / INVALID_STATE
           schema:
             $ref: '#/definitions/qrsvc.ErrorResponse'
       summary: Place a QR order (Beckn confirm)

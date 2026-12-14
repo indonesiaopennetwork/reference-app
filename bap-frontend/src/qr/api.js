@@ -58,9 +58,10 @@ export const qrApi = {
   // items: [{ packet_item_id, quantity }], what the buyer chose.
   quote: (candidateId, items, guestToken, fulfillment) => call('/quote', { method: 'POST', body: { candidate_id: candidateId, items, ...(fulfillment ? { fulfillment } : {}) }, guestToken }),
   checkout: (body, guestToken) => call('/checkout', { method: 'POST', body, guestToken }),
-  // Beckn confirm at the total the buyer agreed to.
-  placeOrder: (transactionId, expectedAmount, guestToken) =>
-    call(`/orders/${encodeURIComponent(transactionId)}/place`, { method: 'POST', body: { expected_amount: expectedAmount }, guestToken }),
+  // Beckn confirm at the total the buyer agreed to, paid (simulated) by
+  // paymentMethod: QRIS or VIRTUAL_ACCOUNT_<bank>.
+  placeOrder: (transactionId, expectedAmount, guestToken, paymentMethod) =>
+    call(`/orders/${encodeURIComponent(transactionId)}/place`, { method: 'POST', body: { expected_amount: expectedAmount, payment_method: paymentMethod }, guestToken }),
   order: (transactionId, guestToken) => call(`/orders/${encodeURIComponent(transactionId)}`, { guestToken }),
   // After confirm: Beckn status / cancel / rate / support, sent by the BAP.
   refreshStatus: (transactionId, guestToken) => call(`/orders/${encodeURIComponent(transactionId)}/status`, { method: 'POST', guestToken }),

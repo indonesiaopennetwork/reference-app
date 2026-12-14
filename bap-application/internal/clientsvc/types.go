@@ -66,6 +66,10 @@ type ClientInitRequest struct {
 // ClientInitiatePaymentRequest, not calling this directly.
 type ClientConfirmRequest struct {
 	TransactionID string `json:"transaction_id" binding:"required" format:"uuid"`
+	// SimulatedPaymentMethod, set only in-process (the QR checkout's
+	// in-page demo payment), confirms with a mock payment of this method
+	// (e.g. QRIS, VIRTUAL_ACCOUNT_BCA) even when PAYMENT_MODE=doku.
+	SimulatedPaymentMethod string `json:"-" swaggerignore:"true"`
 }
 
 // ClientInitiatePaymentRequest — frontend requests a DOKU Checkout session

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Minus, Plus, Store, Truck, Plane, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, ExternalLink, Clock, MapPin, User, Gift,
+  Minus, Plus, Store, Truck, Plane, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, Clock, Copy, Check, Landmark, MapPin, User, Gift,
 } from 'lucide-react';
 import { LANGS, useI18n } from '../i18n.jsx';
 import { basePath, captureTokenFromUrl, getToken } from '../auth.js';
@@ -18,18 +18,15 @@ import { cx, inputClass } from './styles.js';
 //   2. Fulfillment - delivery to an address the buyer types, or pickup at a
 //                    collection centre (the BAP's pickup_points), plus name
 //                    and phone → checkout (Beckn init).
-//   3. Pay now     - the order at the merchant's total → place (Beckn
-//                    confirm; with PAYMENT_MODE=doku, DOKU's payment page
-//                    first, which sends the buyer back to
-//                    ?packet_id=…&qr_payment=<transaction id>).
+//   3. Pay now     - the order at the merchant's total, then this page's own
+//                    payment screen (QRIS or a bank virtual account; no
+//                    DOKU, nothing leaves the page). "Simulate payment"
+//                    stands in for the buyer paying → place (Beckn confirm).
 // The page never asks for the phone's location.
 // Progress is kept in sessionStorage so a reload resumes the same checkout.
 
 const SESSION_KEY = id => `qr.checkout.${id}`;
 const BUYER_KEY = 'qr.buyer';
-// PENDING_PAY_KEY keeps { packetId, session } while the buyer is on DOKU's
-// page, in case the browser comes back in a new tab (sessionStorage gone).
-const PENDING_PAY_KEY = 'qr.pendingPayment';
 
 const DELIVERY = 'DELIVERY_TO_QR_NODE';
 const PICKUP = 'SELF_PICKUP';
@@ -56,9 +53,7 @@ function inConsoleFrame() {
   }
 }
 
-// sessionOnLoad is this tab's checkout for the packet. Coming back from DOKU
-// (?qr_payment=<transaction id>), the checkout saved before leaving is put
-// back if this tab lost it, and the payment params leave the URL.
+// sessionOnLoad is this tab's checkout for the packet.
 function sessionOnLoad(packetId) {
   const params = new URLSearchParams(window.location.search);
   // The simulator's "New scan" reloads its frame with a new sim= value:
@@ -71,20 +66,7 @@ function sessionOnLoad(packetId) {
       sessionStorage.setItem(`qr.sim.${packetId}`, sim);
     } catch { /* storage blocked */ }
   }
-  let s = readJSON(sessionStorage, SESSION_KEY(packetId));
-  const paying = params.get('qr_payment');
-  if (!paying) return s;
-  const saved = readJSON(localStorage, PENDING_PAY_KEY);
-  if (s?.transactionId !== paying && saved?.packetId === packetId && saved.session?.transactionId === paying) {
-    s = saved.session;
-    writeJSON(sessionStorage, SESSION_KEY(packetId), s);
-  }
-  writeJSON(localStorage, PENDING_PAY_KEY, null);
-  params.delete('qr_payment');
-  params.delete('qr_payment_back');
-  const qs = params.toString();
-  window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
-  return s;
+  return readJSON(sessionStorage, SESSION_KEY(packetId));
 }
 
 // newScanKey is a random idempotency key for a direct-link scan.
@@ -112,7 +94,7 @@ function packetLines(packet) {
 }
 
 // Which of the three steps a stage belongs to (0 = before / outside them).
-const STEP_OF = { pick: 1, choose: 1, fulfil: 2, pay: 3, place: 3 };
+const STEP_OF = { pick: 1, choose: 1, fulfil: 2, pay: 3, payment: 3, place: 3 };
 
 export default function QrBuyer() {
   const { t } = useI18n();
@@ -125,9 +107,9 @@ export default function QrBuyer() {
   const [packet, setPacketState] = useState(null);
   // A fresh tab starts on the hamper as soon as the packet is in; a tab
   // with a checkout first looks the order up (loading).
-  // This tab's checkout (restored first: it may come back from DOKU).
+  // This tab's checkout (restored first).
   const [session, setSessionState] = useState(() => sessionOnLoad(packetId));
-  const [stage, setStage] = useState(() => (!packetId ? 'error' : readJSON(sessionStorage, SESSION_KEY(packetId))?.transactionId ? 'loading' : 'resolving')); // loading | resolving | pick | choose | fulfil | pay | place | order | none | error
+  const [stage, setStage] = useState(() => (!packetId ? 'error' : readJSON(sessionStorage, SESSION_KEY(packetId))?.transactionId ? 'loading' : 'resolving')); // loading | resolving | pick | choose | fulfil | pay | payment | place | order | none | error
   const [candidate, setCandidate] = useState(null); // the merchant the buyer is choosing from
   const [chosen, setChosen] = useState({}); // packet_item_id → quantity
   const [resolved, setResolved] = useState(null);
@@ -138,9 +120,6 @@ export default function QrBuyer() {
   const [checkout, setCheckout] = useState(null);
   const [amount, setAmount] = useState(null); // order total to place (resumed order)
   const [settings, setSettings] = useState(null);
-  // Orders are paid on DOKU's page (never a demo order's).
-  const pays = Boolean(settings?.online_payment) && !demo;
-  const [paymentUrl, setPaymentUrl] = useState(null); // DOKU page to open in a new tab (framed only)
   const [error, setError] = useState(() => (packetId ? null : new QrError(404, 'PACKET_NOT_FOUND', 'This link has no packet id')));
   const [notice, setNotice] = useState(null);
   // The running resolve and quote (promises), so the buyer never waits on a
@@ -212,8 +191,8 @@ export default function QrBuyer() {
     const s = readJSON(sessionStorage, SESSION_KEY(packetId));
     if (s?.transactionId && s?.guestToken) {
       qrApi.order(s.transactionId, s.guestToken).then(o => {
-        if (o.state === 'AWAITING_CONFIRM') { setAmount(o.total); setStage('place'); }
-        else if (['AWAITING_PAYMENT', 'CONFIRM_SENT', 'CONFIRMED', 'FAILED'].includes(o.state)) setStage('order');
+        if (['AWAITING_CONFIRM', 'AWAITING_PAYMENT'].includes(o.state)) { setAmount(o.total); setStage('place'); }
+        else if (['CONFIRM_SENT', 'CONFIRMED', 'FAILED'].includes(o.state)) setStage('order');
         else resolve();
       }).catch(() => resolve());
     } else {
@@ -263,27 +242,9 @@ export default function QrBuyer() {
     return run;
   };
 
-  // Place the order at the agreed total; errors go back to the caller. With
-  // online payment the answer has DOKU's payment_url: the browser goes there
-  // (the returned promise never settles, so buttons stay busy meanwhile).
-  // Inside a frame (the console's scan simulator) the payment page opens in a
-  // new tab instead (payment pages refuse to be framed): the buyer clicks
-  // "Open payment page" (a click, so no popup blocker), and this frame waits
-  // on the order like a phone that came back.
-  const placeOrder = async total => {
-    const o = await qrApi.placeOrder(session.transactionId, total, session.guestToken);
-    if (o?.payment_url) {
-      writeJSON(localStorage, PENDING_PAY_KEY, { packetId, session });
-      if (window.top !== window.self) {
-        setPaymentUrl(o.payment_url);
-        setStage('order');
-        return;
-      }
-      window.location.assign(o.payment_url);
-      return new Promise(() => {});
-    }
-    setStage('order');
-  };
+  // Place the order at the agreed total, paid (simulated) by method; errors
+  // go back to the payment screen, which moves on to the order itself.
+  const placeOrder = (total, method) => qrApi.placeOrder(session.transactionId, total, session.guestToken, method);
 
   const restart = () => { setSession(null); resolve(); };
   // The merchant a packet orders from (older packets have none: any nearby shop).
@@ -361,15 +322,24 @@ export default function QrBuyer() {
               checkout={checkout}
               fulfil={fulfil}
               point={pickupPoints.find(p => p.id === fulfil?.pointId)}
-              pays={pays}
               demo={Boolean(demo)}
               onBack={() => setStage('fulfil')}
-              onPlace={placeOrder}
-              onExpired={restart}
+              onNext={() => setStage('payment')}
             />
           )}
-          {stage === 'place' && session && <PlaceOrder amount={amount} pays={pays} onPlace={placeOrder} onExpired={restart} />}
-          {stage === 'order' && session && <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} paymentUrl={paymentUrl} onPay={placeOrder} onNew={restart} />}
+          {(stage === 'payment' && session && checkout) || (stage === 'place' && session && amount != null) ? (
+            <Payment
+              amount={stage === 'payment' ? checkout.pricing.grand_total : amount}
+              merchantName={quote?.merchant?.provider_name || merchantName}
+              transactionId={session.transactionId}
+              demo={Boolean(demo)}
+              onBack={stage === 'payment' ? () => setStage('pay') : null}
+              onCancel={restart}
+              onPay={placeOrder}
+              onDone={() => setStage('order')}
+            />
+          ) : null}
+          {stage === 'order' && session && <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} onNew={restart} />}
         </div>
       </main>
     </div>
@@ -879,18 +849,10 @@ const Row = ({ label, value }) => (
 
 // PayNow: the whole order (hamper, how it gets to the buyer, the merchant's
 // total) and one button to pay and place it.
-function PayNow({ quote, checkout, fulfil, point, pays, demo, onBack, onPlace, onExpired }) {
+function PayNow({ quote, checkout, fulfil, point, demo, onBack, onNext }) {
   const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState(null);
   const total = checkout.pricing.grand_total;
   const pickup = fulfil.mode === PICKUP;
-
-  const pay = async () => {
-    setBusy(true);
-    setFailure(null);
-    try { await onPlace(total); } catch (e) { setFailure(e); } finally { setBusy(false); }
-  };
 
   return (
     <div className="space-y-3">
@@ -939,50 +901,213 @@ function PayNow({ quote, checkout, fulfil, point, pays, demo, onBack, onPlace, o
         </div>
       </Card>
 
-      {failure && (
-        <Alert tone="error" title={t('Couldn\'t place the order')}>
-          <p>{failure.message}</p>
-          {['QUOTE_UNAVAILABLE', 'INVALID_GUEST_TOKEN', 'ORDER_NOT_FOUND'].includes(failure.code) && (
-            <Button size="sm" variant="secondary" onClick={onExpired}>{t('Start over')}</Button>
-          )}
-        </Alert>
-      )}
-
-      <Button variant="pay" size="lg" className="w-full" busy={busy} onClick={pay}>
-        {busy ? t(pays ? 'Opening the payment page…' : 'Placing your order…') : t('Pay now · {total}', { total: rupiah(total) })}
+      <Button variant="pay" size="lg" className="w-full" onClick={onNext}>
+        {t('Pay now · {total}', { total: rupiah(total) })}
       </Button>
       <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-ion-grey">
         <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-ion-green" />
-        {demo ? t('Demo: nothing is sent to the merchant and no money is taken') : pays ? t('You pay on DOKU’s secure payment page') : t('Test payment: no money is taken')}
+        {demo ? t('Demo: nothing is sent to the merchant and no money is taken') : t('Pay with QRIS or a bank virtual account')}
       </p>
     </div>
   );
 }
 
-// PlaceOrder: an order whose checkout is done but not yet placed (e.g. the
-// page was reloaded in between). Placing sends Beckn confirm.
-function PlaceOrder({ amount, pays, onPlace, onExpired }) {
+/* ─────────────────────────── step 3: payment (simulated) ─────────────────── */
+
+// The banks a virtual account can be paid at: DOKU's method name (sent with
+// the order) and the bank's VA prefix shown before the number.
+const VA_BANKS = [
+  { id: 'VIRTUAL_ACCOUNT_BCA', name: 'BCA', prefix: '39358' },
+  { id: 'VIRTUAL_ACCOUNT_BANK_MANDIRI', name: 'Mandiri', prefix: '89508' },
+  { id: 'VIRTUAL_ACCOUNT_BNI', name: 'BNI', prefix: '8578' },
+  { id: 'VIRTUAL_ACCOUNT_BRI', name: 'BRI', prefix: '13925' },
+];
+const PAY_WINDOW = 15 * 60; // seconds a QRIS code or VA number stays valid
+
+// seeded returns a small random generator fixed by a string (the
+// transaction id), so an order always shows the same QR and VA number.
+function seeded(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  return () => {
+    h ^= h << 13; h ^= h >>> 17; h ^= h << 5;
+    return (h >>> 0) / 4294967296;
+  };
+}
+const digits = (rand, n) => Array.from({ length: n }, () => Math.floor(rand() * 10)).join('');
+
+// DemoQris: a QR-code-looking picture for the demo (it encodes nothing).
+function DemoQris({ seed }) {
+  const n = 29;
+  const rand = seeded(seed);
+  const finder = (x, y) => {
+    for (const [cx, cy] of [[0, 0], [n - 7, 0], [0, n - 7]]) {
+      const dx = x - cx, dy = y - cy;
+      if (dx >= -1 && dx <= 7 && dy >= -1 && dy <= 7) {
+        if (dx < 0 || dy < 0 || dx > 6 || dy > 6) return false;
+        return dx === 0 || dx === 6 || dy === 0 || dy === 6 || (dx >= 2 && dx <= 4 && dy >= 2 && dy <= 4);
+      }
+    }
+    return null;
+  };
+  const cells = [];
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const f = finder(x, y);
+      const logo = x >= 11 && x <= 17 && y >= 12 && y <= 16;
+      const on = f !== null ? f : !logo && rand() < 0.5;
+      if (on) cells.push(<rect key={`${x}-${y}`} x={x} y={y} width="1.02" height="1.02" />);
+    }
+  }
+  return (
+    <svg viewBox={`-2 -2 ${n + 4} ${n + 4}`} className="h-full w-full" role="img" aria-label="QRIS">
+      <rect x="-2" y="-2" width={n + 4} height={n + 4} fill="#fff" />
+      <g fill="#0B1426">{cells}</g>
+      <rect x="11" y="12" width="7" height="5" rx="1" fill="#fff" />
+      <text x="14.5" y="15.4" textAnchor="middle" fontSize="2.6" fontWeight="800" fill="#E4002B" fontFamily="Arial, sans-serif">QRIS</text>
+    </svg>
+  );
+}
+
+// Payment: the buyer pays here, on this page (no payment gateway): a QRIS
+// code or a bank virtual account for the order total, valid for 15 minutes.
+// "Simulate payment" stands in for the buyer paying: it places the order
+// (Beckn confirm) with the chosen method, then shows the order.
+function Payment({ amount, merchantName, transactionId, demo, onBack, onCancel, onPay, onDone }) {
   const { t } = useI18n();
+  const [method, setMethod] = useState('QRIS'); // QRIS | VA
+  const [bank, setBank] = useState(VA_BANKS[0].id);
+  const [left, setLeft] = useState(PAY_WINDOW);
   const [busy, setBusy] = useState(false);
+  const [paid, setPaid] = useState(false);
   const [error, setError] = useState(null);
-  const place = async () => {
+  const [copied, setCopied] = useState(false);
+
+  // An expired code is simply replaced by a fresh one (a new window).
+  useEffect(() => {
+    const id = setInterval(() => setLeft(s => (s > 1 ? s - 1 : PAY_WINDOW)), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const rand = seeded(transactionId);
+  const nmid = `ID${digits(rand, 13)}`;
+  const vaTail = digits(rand, 11);
+  const chosenBank = VA_BANKS.find(b => b.id === bank);
+  const vaNumber = (chosenBank.prefix + vaTail).slice(0, 16);
+  const mmss = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+  const methodLabel = method === 'QRIS' ? 'QRIS' : t('{bank} virtual account', { bank: chosenBank.name });
+
+  const copy = () => {
+    try { navigator.clipboard?.writeText(vaNumber); } catch { /* clipboard blocked */ }
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  const simulate = async () => {
     setBusy(true);
     setError(null);
-    try { await onPlace(amount); } catch (e) { setError(e); } finally { setBusy(false); }
+    try {
+      await onPay(amount, method === 'QRIS' ? 'QRIS' : bank);
+      setPaid(true);
+      setTimeout(onDone, 1600); // a moment on "Payment received", then the order
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
   };
+
+  if (paid) {
+    return (
+      <CenterMessage tone="green" icon={<CheckCircle2 className="w-7 h-7" />} title={t('Payment received')}
+        body={t('{amount} via {method}. Sending your order to {m}…', { amount: rupiah(amount), method: methodLabel, m: merchantName })}>
+        <Spinner className="w-5 h-5 text-ion-green" />
+      </CenterMessage>
+    );
+  }
+
   return (
-    <Card>
-      <div className="flex flex-col items-center gap-3 text-center">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-ion-grey">{t('Ready to order')}</p>
-        <p className="text-4xl font-bold text-ion-navy">{rupiah(amount)}</p>
-        <p className="text-sm text-ion-grey">{t('Your details are with the merchant. Pay to place the order.')}</p>
-        {error && <Alert tone="error" title={t('Couldn\'t place the order')}><p>{error.message}</p></Alert>}
-        <Button variant="pay" size="lg" className="w-full" busy={busy} onClick={place}>
-          {busy ? t(pays ? 'Opening the payment page…' : 'Placing your order…') : t('Pay now · {total}', { total: rupiah(amount) })}
-        </Button>
-        <Button variant="ghost" className="w-full" onClick={onExpired}>{t('Cancel and start over')}</Button>
+    <div className="space-y-3">
+      <StepTitle title={t('Payment')} sub={t('Pay with QRIS or a bank virtual account.')} onBack={onBack} backLabel={t('Back')} />
+
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-ion-line/60 p-1">
+        {[['QRIS', <QrCode key="q" className="w-4 h-4" />, 'QRIS'], ['VA', <Landmark key="v" className="w-4 h-4" />, t('Virtual account')]].map(([id, icon, label]) => (
+          <button key={id} type="button" onClick={() => setMethod(id)} aria-pressed={method === id}
+            className={cx('flex h-10 items-center justify-center gap-1.5 rounded-xl text-sm font-bold transition-all',
+              method === id ? 'bg-white text-ion-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-ion-grey hover:text-ion-navy')}>
+            {icon} {label}
+          </button>
+        ))}
       </div>
-    </Card>
+
+      <Card>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-ion-grey">{t('Total to pay')}</p>
+            <p className="text-2xl font-bold text-ion-navy">{rupiah(amount)}</p>
+          </div>
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold tabular-nums text-amber-700">
+            <Clock className="w-3.5 h-3.5" /> {mmss}
+          </span>
+        </div>
+
+        {method === 'QRIS' ? (
+          <div className="mt-4 flex flex-col items-center text-center">
+            <p className="text-sm font-bold text-ion-navy">{merchantName}</p>
+            <p className="text-[11px] text-ion-grey">NMID {nmid}</p>
+            <div className="mt-3 aspect-square w-52 rounded-2xl border border-ion-line p-2">
+              <DemoQris seed={transactionId} />
+            </div>
+            <p className="mt-3 text-xs text-ion-grey">{t('Scan with any banking or e-wallet app.')}</p>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div className="grid grid-cols-4 gap-2">
+              {VA_BANKS.map(b => (
+                <button key={b.id} type="button" onClick={() => setBank(b.id)} aria-pressed={bank === b.id}
+                  className={cx('h-10 rounded-xl border text-sm font-bold transition-all',
+                    bank === b.id ? 'border-ion-green bg-ion-green-soft text-ion-green-dark' : 'border-ion-line bg-white text-ion-navy hover:border-ion-green/50')}>
+                  {b.name}
+                </button>
+              ))}
+            </div>
+            <div className="rounded-2xl bg-ion-mist p-3">
+              <p className="text-xs font-bold text-ion-grey">{t('{bank} virtual account number', { bank: chosenBank.name })}</p>
+              <div className="mt-1 flex items-center justify-between gap-2">
+                <p className="font-mono text-lg font-bold tracking-wider text-ion-navy">{vaNumber.replace(/(\d{4})(?=\d)/g, '$1 ')}</p>
+                <button type="button" onClick={copy} title={t('Copy')} aria-label={t('Copy')}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ion-grey transition-colors hover:bg-white hover:text-ion-navy">
+                  {copied ? <Check className="w-4 h-4 text-ion-green" /> : <Copy className="w-4 h-4" />}
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-ion-grey">{t('Account name: {m}', { m: merchantName })}</p>
+            </div>
+            <p className="text-xs text-ion-grey">{t('Pay from {bank} mobile banking, internet banking or an ATM.', { bank: chosenBank.name })}</p>
+          </div>
+        )}
+
+        <p className="mt-4 flex items-center justify-center gap-2 border-t border-dashed border-ion-line pt-3 text-xs font-semibold text-ion-grey">
+          <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" /></span>
+          {t('Waiting for payment…')}
+        </p>
+      </Card>
+
+      {error && (
+        <Alert tone="error" title={t('Couldn\'t place the order')}>
+          <p>{error.message}</p>
+          {['QUOTE_UNAVAILABLE', 'INVALID_GUEST_TOKEN', 'ORDER_NOT_FOUND', 'INVALID_STATE'].includes(error.code) && (
+            <Button size="sm" variant="secondary" onClick={onCancel}>{t('Start over')}</Button>
+          )}
+        </Alert>
+      )}
+
+      <Button variant="pay" size="lg" className="w-full" busy={busy} onClick={simulate}>
+        {busy ? t('Confirming…') : <><CheckCircle2 className="w-4 h-4" /> {t('Simulate payment')}</>}
+      </Button>
+      <p className="text-center text-[11px] text-ion-grey">
+        {demo ? t('Demo: nothing is sent to the merchant and no money is taken') : t('Demo payment: no money is taken')}
+      </p>
+      {!onBack && <Button variant="ghost" className="w-full" onClick={onCancel}>{t('Cancel and start over')}</Button>}
+    </div>
   );
 }
 
@@ -993,48 +1118,7 @@ const FULFILMENT_LABELS = {
   OUT_FOR_DELIVERY: 'Out for delivery', IN_TRANSIT: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Delivered',
 };
 
-// AwaitingPayment: the order is waiting for its DOKU payment. The page keeps
-// polling; DOKU's notification moves it on (paid → confirmed). The buyer can
-// open the payment page again (came back without paying, or it failed).
-function AwaitingPayment({ order, paymentUrl, onPay, onNew }) {
-  const { t } = useI18n();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(null);
-  const pay = async () => {
-    setBusy(true);
-    setError(null);
-    try { await onPay(order.total); } catch (e) { setError(e); } finally { setBusy(false); }
-  };
-  const paid = order.payment_status === 'PAID';
-  const failed = ['FAILED', 'EXPIRED'].includes(order.payment_status);
-  return (
-    <CenterMessage tone={failed ? 'amber' : 'green'}
-      icon={paid ? <Spinner className="w-7 h-7" /> : failed ? <AlertCircle className="w-7 h-7" /> : <Receipt className="w-7 h-7" />}
-      title={paid ? t('Payment received') : failed ? t('Payment didn\'t go through') : t('Waiting for your payment')}
-      body={paid ? t('Confirming your order with {m}…', { m: order.provider_name })
-        : failed ? t('No money was taken for this attempt. You can try again.')
-          : t('If you have paid, this page updates in a moment.')}>
-      <p className="text-3xl font-bold text-ion-navy">{rupiah(order.total)}</p>
-      {error && <Alert tone="error" title={t('Couldn\'t open the payment page')}><p>{error.message}</p></Alert>}
-      {!paid && (
-        <div className="w-full space-y-2">
-          {paymentUrl && !failed ? (
-            <Button variant="pay" size="lg" className="w-full" onClick={() => window.open(paymentUrl, '_blank', 'noopener')}>
-              {t('Open payment page')} <ExternalLink className="w-4 h-4" />
-            </Button>
-          ) : (
-            <Button variant="pay" size="lg" className="w-full" busy={busy} onClick={pay}>
-              {failed ? t('Try again · {total}', { total: rupiah(order.total) }) : t('Pay now · {total}', { total: rupiah(order.total) })}
-            </Button>
-          )}
-          <Button variant="ghost" className="w-full" onClick={onNew}>{t('Cancel and start over')}</Button>
-        </div>
-      )}
-    </CenterMessage>
-  );
-}
-
-function OrderTracking({ transactionId, guestToken, paymentUrl, onPay, onNew }) {
+function OrderTracking({ transactionId, guestToken, onNew }) {
   const { t } = useI18n();
   const [order, setOrder] = useState(null);
   const [error, setError] = useState(null);
@@ -1043,14 +1127,13 @@ function OrderTracking({ transactionId, guestToken, paymentUrl, onPay, onNew }) 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const id = setInterval(() => { if (!document.hidden) load(); }, 5000);
-    // Back on this tab (e.g. after paying in another one): refresh at once.
+    // Back on this tab: refresh at once.
     const onVisible = () => { if (!document.hidden) load(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
   }, [load]);
 
   if (!order) return error ? <Alert tone="error">{error.message}</Alert> : <Card><div className="flex justify-center py-8 text-ion-green"><Spinner /></div></Card>;
-  if (order.state === 'AWAITING_PAYMENT') return <AwaitingPayment order={order} paymentUrl={paymentUrl} onPay={onPay} onNew={onNew} />;
 
   const pickup = order.fulfillment_mode === PICKUP;
   const confirmed = order.state === 'CONFIRMED' || ['CONFIRMED', 'COMPLETE', 'STATUS_SENT', 'UPDATE_SENT', 'CANCEL_SENT', 'RATE_SENT', 'SUPPORT_SENT'].includes(order.transaction_status);
