@@ -19,7 +19,7 @@ resource "google_cloud_run_v2_service" "bap" {
   # targeted apply can't create this service before the password has a
   # value -- see the longer comment on the same pattern in
   # cloud-run-zitadel.tf.
-  depends_on = [google_project_service.apis, google_compute_subnetwork_iam_member.network_user, google_secret_manager_secret_iam_member.accessor, google_sql_database_instance.postgres, google_secret_manager_secret_version.postgres_password, google_secret_manager_secret_version.qr_bap_service_key, google_secret_manager_secret_version.qr_coverage_key, google_secret_manager_secret_version.qr_admin_token]
+  depends_on = [google_project_service.apis, google_compute_subnetwork_iam_member.network_user, google_secret_manager_secret_iam_member.accessor, google_sql_database_instance.postgres, google_secret_manager_secret_version.postgres_password, google_secret_manager_secret_version.qr_bap_service_key, google_secret_manager_secret_version.qr_coverage_key, google_secret_manager_secret_version.qr_admin_token, google_secret_manager_secret_version.qr_console_key]
 
   template {
     service_account = google_service_account.cloud_run_sa.email
@@ -255,6 +255,19 @@ resource "google_cloud_run_v2_service" "bap" {
               secret  = google_secret_manager_secret.this["qr-admin-token"].secret_id
               version = "latest"
             }
+          }
+        }
+      }
+      env {
+        # Shared access key for the Oleh-oleh console at
+        # <ion_landing_page_domain>/qr-console/, which skips the Zitadel
+        # login. bap then calls qr-service with QR_ADMIN_TOKEN, so this only
+        # works in staging (production answers QR_ADMIN_TOKEN_REQUIRED).
+        name = "QR_CONSOLE_KEY"
+        value_source {
+          secret_key_ref {
+            secret  = google_secret_manager_secret.this["qr-console-key"].secret_id
+            version = "latest"
           }
         }
       }

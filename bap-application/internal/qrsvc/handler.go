@@ -1,6 +1,8 @@
 package qrsvc
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -50,6 +52,41 @@ func subject(c *gin.Context) *string {
 }
 
 func guestToken(c *gin.Context) string { return c.GetHeader(GuestTokenHeader) }
+
+// ConsoleKeyHeader carries the packet console's shared access key
+// (QR_CONSOLE_KEY), sent by the console when it runs without a login.
+const ConsoleKeyHeader = "X-QR-Console-Key"
+
+// consoleAccess is how a packet console call got in.
+type consoleAccess int
+
+const (
+	consoleDenied consoleAccess = iota
+	consoleByLogin
+	consoleByKey
+)
+
+// authorizeConsole lets a packet console call through on a logged-in user,
+// or on the shared access key when QR_CONSOLE_KEY is set. On denial it has
+// already written the 401.
+func (h *Handler) authorizeConsole(c *gin.Context, loginMsg string) consoleAccess {
+	if key := c.GetHeader(ConsoleKeyHeader); key != "" {
+		want := h.svc.cfg.QRConsoleKey
+		// Compare digests so the comparison takes the same time whatever
+		// the lengths.
+		got, exp := sha256.Sum256([]byte(key)), sha256.Sum256([]byte(want))
+		if want == "" || subtle.ConstantTimeCompare(got[:], exp[:]) != 1 {
+			fail(c, h.svc, newErr(401, "INVALID_CONSOLE_KEY", "Wrong access key"))
+			return consoleDenied
+		}
+		return consoleByKey
+	}
+	if subject(c) == nil {
+		fail(c, h.svc, newErr(401, "LOGIN_REQUIRED", loginMsg))
+		return consoleDenied
+	}
+	return consoleByLogin
+}
 
 // fail writes err as an ErrorResponse.
 func fail(c *gin.Context, svc *Service, err error) {
@@ -254,15 +291,18 @@ func (h *Handler) HandleOrder(c *gin.Context) {
 
 // HandleAdmin forwards the packet console's calls to qr-service's admin API:
 // /api/v1/qr/admin/packets[/...] → {QR_SERVICE_URL}/api/v1/packets[/...].
-// The caller must be logged in. qr-service is called with QR_ADMIN_TOKEN when
-// set, else with the caller's own bearer token (which then needs
-// qr-service's ion_admin role).
+// The caller must be logged in, or send the shared access key
+// (X-QR-Console-Key = QR_CONSOLE_KEY). qr-service is called with
+// QR_ADMIN_TOKEN when set, else with the caller's own bearer token (which
+// then needs qr-service's ion_admin role); an access-key call needs
+// QR_ADMIN_TOKEN, having no user token to forward.
 //
 //	@Summary		Packet console proxy to qr-service
 //	@ID				qrAdmin
 //	@Description	Any method. Responses are qr-service's own (alya envelope, or raw PNG/SVG for qr.png / qr.svg).
 //	@Tags			qr
 //	@Param			path	path	string	true	"packets, packets/{id}, packets/{id}/validate, ..."
+//	@Param			X-QR-Console-Key	header	string	false	"Shared access key (QR_CONSOLE_KEY), in place of a login"
 //	@Success		200
 //	@Failure		401	{object}	ErrorResponse
 //	@Security		BearerAuth
@@ -273,8 +313,12 @@ func (h *Handler) HandleAdmin(c *gin.Context) {
 		fail(c, svc, newErr(503, "QR_NOT_CONFIGURED", "QR packets are not configured on this BAP (QR_SERVICE_URL)"))
 		return
 	}
-	if subject(c) == nil {
-		fail(c, svc, newErr(401, "LOGIN_REQUIRED", "Log in to manage QR packets"))
+	access := h.authorizeConsole(c, "Log in to manage QR packets")
+	if access == consoleDenied {
+		return
+	}
+	if access == consoleByKey && svc.cfg.QRAdminToken == "" {
+		fail(c, svc, newErr(503, "QR_ADMIN_TOKEN_REQUIRED", "Access-key login needs QR_ADMIN_TOKEN set on this BAP"))
 		return
 	}
 	path := strings.TrimPrefix(c.Param("path"), "/")
@@ -325,13 +369,13 @@ func (h *Handler) HandleAdmin(c *gin.Context) {
 //	@Tags			qr
 //	@Produce		json
 //	@Param			packet_id	path		string	true	"Packet id"
+//	@Param			X-QR-Console-Key	header	string	false	"Shared access key (QR_CONSOLE_KEY), in place of a login"
 //	@Success		200			{array}		PacketOrder
 //	@Failure		401			{object}	ErrorResponse
 //	@Security		BearerAuth
 //	@Router			/api/v1/qr/packet-orders/{packet_id} [get]
 func (h *Handler) HandlePacketOrders(c *gin.Context) {
-	if subject(c) == nil {
-		fail(c, h.svc, newErr(401, "LOGIN_REQUIRED", "Log in to see QR orders"))
+	if h.authorizeConsole(c, "Log in to see QR orders") == consoleDenied {
 		return
 	}
 	orders, err := h.svc.PacketOrders(c.Request.Context(), c.Param("packet_id"))

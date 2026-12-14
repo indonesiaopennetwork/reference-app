@@ -13,4 +13,8 @@ export const config = {
   buyerAppUrl: withSlash(env.BUYER_APP_URL || 'http://localhost:3000'),
   // landing-page: login, and where "Log out" and a missing login go.
   landingPageUrl: env.LANDING_PAGE_URL || 'http://localhost:3002',
+  // How the console is opened. 'zitadel' (default): landing-page's login.
+  // 'key': no Zitadel; the user types the shared access key (the BAP's
+  // QR_CONSOLE_KEY) once, and it goes with every call as X-QR-Console-Key.
+  accessMode: env.ACCESS_MODE === 'key' ? 'key' : 'zitadel',
 }

@@ -656,6 +656,19 @@ subject, not the real user. The token lives only in Secret Manager and
 Terraform state. qr-service is public, so anyone holding the token can call its
 admin API directly. Don't use staging for real users or real QR printing.
 
+**Console without Zitadel (`/qr-console/`).** The same Oleh-oleh console is
+also served at `https://<ion_landing_page_domain>/qr-console/`
+(`terraform output qr_console_url`). There it doesn't send you to the Zitadel
+login. It asks for a shared access key instead: the Terraform-generated
+`qr-console-key` secret, which bap reads as `QR_CONSOLE_KEY`. Read the key with
+`gcloud secrets versions access latest --secret=qr-console-key --project=<project>`.
+The console checks it with bap, keeps it for the browser session, and sends it
+as `X-QR-Console-Key`. bap then calls qr-service with `QR_ADMIN_TOKEN`, so this
+works only in staging. In production bap answers `QR_ADMIN_TOKEN_REQUIRED`.
+The Zitadel console at `/tsp/remiges/oleh-oleh/` is unchanged. Anyone holding
+the key can manage packets, and all their changes are logged as "dev admin".
+Locally the same console runs at `http://localhost:3005` (key `dev-console-key`).
+
 ### Adding qr-service to a running deployment (manual steps)
 
 Prerequisites: run from the repo root, with `gcloud auth login` and
@@ -756,6 +769,7 @@ If something fails:
 | qr-service code changed | `task redeploy:qr-service` |
 | New migration in `ion-qr-code/db/migrations` | `task redeploy:migrate-qr`, then `task redeploy:qr-service` |
 | Rotate the shared admin token | `cd terraform && terraform apply -replace=random_password.qr_admin_token`, then `task redeploy:qr-service` **and** `task redeploy:bap`. Both must restart to read the new `latest` version. |
+| Rotate the console access key | `cd terraform && terraform apply -replace=random_password.qr_console_key -target=google_secret_manager_secret_version.qr_console_key`, then `task redeploy:bap`. Open consoles ask for the new key on their next call. |
 | A frontend's runtime URL changed in Terraform (e.g. landing-page's `QR_URL`, the Oleh-oleh card's link, or ion-landing-page's `QR_FRONTEND_URL`) | `cd terraform && terraform apply -target=google_cloud_run_v2_service.landing_page -target=google_cloud_run_v2_service.ion_landing_page`. The deploy workflow only rolls out images, so env changes need this apply. Until then the landing page works out Oleh-oleh's link from its own address (`<its path>/oleh-oleh`, see landing-page/src/config.js) instead of using `http://localhost:3004`. |
 | Custom QR domain (before printing real QRs) | Verify the domain in Search Console. Set `qr_domain = "qr.<domain>"` in tfvars, run `terraform plan` → `task deploy:full-apply`, then create the records from `terraform output qr_domain_dns_records` |
 

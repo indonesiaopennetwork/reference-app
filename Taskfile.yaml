@@ -380,11 +380,13 @@ tasks:
         -target=random_password.qr_bap_service_key
         -target=random_password.qr_coverage_key
         -target=random_password.qr_admin_token
+        -target=random_password.qr_console_key
         -target=google_secret_manager_secret_version.qr_ip_hash_secret
         -target=google_secret_manager_secret_version.qr_bap_service_key
         -target=google_secret_manager_secret_version.qr_service_api_keys
         -target=google_secret_manager_secret_version.qr_coverage_key
         -target=google_secret_manager_secret_version.qr_admin_token
+        -target=google_secret_manager_secret_version.qr_console_key
         -target=google_secret_manager_secret_iam_member.accessor
         -target=google_sql_database.qr
         -target=google_cloud_run_v2_job.migrate_qr
