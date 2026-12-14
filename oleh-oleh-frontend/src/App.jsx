@@ -15,10 +15,10 @@ if (loggingOut) {
 } else {
   captureTokenFromUrl();
   // The app's only pages (see QrAdmin.jsx): <app>/packets[/new | /<id> |
-  // /<id>/edit | /<id>/poster], <app>/publisher[/<id>] and
-  // <app>/simulator[/<id>]. Any other path opens the packets list.
+  // /<id>/edit | /<id>/poster], <app>/publisher[/<id>], <app>/insights
+  // and <app>/simulator[/<id>]. Any other path opens the packets list.
   const path = window.location.pathname.slice(basePath.length).replace(/\/+$/, '');
-  const page = /^packets(\/new|\/[a-z0-9]+(\/(edit|poster))?)?$|^(publisher|simulator)(\/[a-z0-9]+)?$/i;
+  const page = /^packets(\/new|\/[a-z0-9]+(\/(edit|poster))?)?$|^(publisher|simulator)(\/[a-z0-9]+)?$|^insights$/i;
   if (!page.test(path)) window.history.replaceState({}, '', `${basePath}packets`);
 }
 

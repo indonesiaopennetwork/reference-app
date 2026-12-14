@@ -15,11 +15,13 @@ import { cx, inputClass } from './styles.js';
 import { PRINT_FORMATS, codeWidthMm, formatArtSvg } from './printFormats.js';
 import OlehOlehCollection from './OlehOlehCollection.jsx';
 
-// The Oleh-oleh app: three sections.
+// The Oleh-oleh app: four sections.
 //   <app>/packets[/new | /<id> | /<id>/edit | /<id>/poster]
 //       Packets: create, list and view QR packets (and print them).
 //   <app>/publisher[/<id>]
 //       Publisher: a packet's master QR and print formats, pause or resume.
+//   <app>/insights
+//       Insights: checkouts and orders across all packets.
 //   <app>/simulator[/<id>]
 //       Scan simulator: the demonstration -- pick a packet and run the buyer
 //       flow on a simulated phone, on the real network or as a demo.
@@ -88,15 +90,17 @@ export default function QrAdminPanel() {
   const [section, a, b] = route.parts;
   const simulating = section === 'simulator';
   const publishing = section === 'publisher';
+  const insights = section === 'insights';
   let page;
-  if (publishing) page = <Publisher id={a} navigate={navigate} />;
+  if (insights) page = <Insights navigate={navigate} />;
+  else if (publishing) page = <Publisher id={a} navigate={navigate} />;
   else if (simulating) page = a ? <Simulator id={a} navigate={navigate} /> : <SimulatorPicker navigate={navigate} />;
   else if (!a) page = <PacketsList navigate={navigate} query={route.query} />;
   else if (a === 'new') page = <PacketForm navigate={navigate} />;
   else if (b === 'edit') page = <PacketForm id={a} navigate={navigate} />;
   else if (b === 'poster') page = <Poster id={a} navigate={navigate} />;
   else page = <PacketDetail id={a} navigate={navigate} />;
-  const nav = [['/packets', 'Experiences', !simulating && !publishing], ['/publisher', 'Publisher', publishing], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
+  const nav = [['/packets', 'Experiences', !simulating && !publishing && !insights], ['/publisher', 'Publisher', publishing], ['/insights', 'Insights', insights], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
     label, active, href: `${APP}${to}`,
     onClick: e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate(to); } },
   }));
@@ -1742,4 +1746,186 @@ function Formats({ packet }) {
       )}
     </Card>
   );
+}
+
+/* ─────────────────────────── insights ────────────────────────────────────── */
+
+// How far a checkout got, by its order state: 1 started (a quote), 2 the
+// traveller's details sent, 3 order placed (paying or confirming), 4
+// confirmed. A failed one counts as started only.
+const ORDER_STAGE = { QUOTED: 1, FAILED: 1, INIT_SENT: 2, AWAITING_CONFIRM: 2, AWAITING_PAYMENT: 3, CONFIRM_SENT: 3, CONFIRMED: 4 };
+const STAGES = ['Checkout started', 'Details entered', 'Order placed', 'Order confirmed'];
+const PERIODS = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['all', 'All time']];
+const ORDERS_CAP = 100; // the BAP lists a packet's newest 100 orders
+
+const percent = (n, d) => (d ? `${((100 * n) / d).toFixed(n && n < d / 10 ? 1 : 0)}%` : '—');
+const count = n => n.toLocaleString('id-ID');
+
+// loadInsights fetches every packet (but drafts never scanned) and each
+// one's orders, six packets at a time.
+async function loadInsights(signal) {
+  const list = await adminApi.list({ limit: 100 }, signal);
+  const packets = list.packets.filter(p => p.status !== 'DRAFT');
+  const rows = [];
+  let failed = 0;
+  for (let i = 0; i < packets.length; i += 6) {
+    const batch = packets.slice(i, i + 6);
+    const got = await Promise.all(batch.map(p => adminApi.orders(p.id, signal).catch(e => {
+      if (e.name === 'AbortError') throw e;
+      failed++;
+      return null;
+    })));
+    batch.forEach((p, k) => rows.push({ packet: p, orders: got[k] || [] }));
+  }
+  return { rows, failed, more: list.total > list.packets.length, at: Date.now() };
+}
+
+// Insights: what travellers did with the packets, from their checkouts.
+// Scans are not shown: qr-service records them but has no way to read them.
+function Insights({ navigate }) {
+  const { data, error, loading, reload } = useLoad(loadInsights, []);
+  const [period, setPeriod] = useState('30');
+  const [demos, setDemos] = useState(false);
+
+  const view = useMemo(() => {
+    if (!data) return null;
+    const since = period === 'all' ? 0 : data.at - Number(period) * 864e5;
+    const keep = o => (demos || !o.demo_scenario) && new Date(o.created_at).getTime() >= since;
+    const all = [];
+    const byPacket = data.rows.map(({ packet, orders }) => {
+      const mine = orders.filter(keep);
+      all.push(...mine);
+      const done = mine.filter(o => o.state === 'CONFIRMED');
+      return { packet, started: mine.length, confirmed: done.length, value: done.reduce((v, o) => v + (o.total || 0), 0), capped: orders.length >= ORDERS_CAP };
+    }).filter(r => r.started > 0).sort((a, b) => b.confirmed - a.confirmed || b.started - a.started);
+    const confirmed = all.filter(o => o.state === 'CONFIRMED');
+    const value = confirmed.reduce((v, o) => v + (o.total || 0), 0);
+    const funnel = STAGES.map((label, i) => ({ label, n: all.filter(o => (ORDER_STAGE[o.state] || 1) >= i + 1).length }));
+    const tally = (list, key) => {
+      const m = new Map();
+      list.forEach(o => { const k = key(o); if (k) m.set(k, (m.get(k) || 0) + 1); });
+      return [...m.entries()].sort((a, b) => b[1] - a[1]);
+    };
+    const modes = tally(confirmed, o => (o.fulfillment_mode === 'SELF_PICKUP' ? 'Pickup' : o.fulfillment_mode ? 'Delivery' : null));
+    const areas = tally(confirmed, o => o.scan_area || null).slice(0, 5);
+    return { all, confirmed, value, funnel, byPacket, modes, areas, capped: byPacket.some(r => r.capped), demoCount: data.rows.reduce((n, r) => n + r.orders.filter(o => o.demo_scenario).length, 0) };
+  }, [data, period, demos]);
+
+  const header = (
+    <PageHeader kicker="Insights" title="Insights"
+      actions={<Button variant="secondary" onClick={reload} busy={loading} aria-label="Refresh"><RefreshCw className="w-4 h-4" /></Button>}>
+      What travellers did after scanning: checkouts and orders across all packets.
+    </PageHeader>
+  );
+  if (error) return <div className="space-y-5">{header}<ErrorNote error={error} title="Could not load insights" /></div>;
+  if (!view) return <div className="space-y-5">{header}<div className="flex justify-center py-16 text-grey"><Spinner className="w-6 h-6" /></div></div>;
+
+  const started = view.all.length;
+  const done = view.confirmed.length;
+  const top = Math.max(1, ...view.byPacket.map(r => r.confirmed));
+
+  return (
+    <div className="space-y-[14px]">
+      {header}
+      <div className="flex flex-wrap items-center gap-2">
+        {PERIODS.map(([k, label]) => <Chip key={k} active={period === k} onClick={() => setPeriod(k)}>{label}</Chip>)}
+        <label className="ml-auto flex min-h-11 cursor-pointer items-center gap-2 text-[13px] text-ink">
+          <input type="checkbox" className="h-4 w-4 accent-brand" checked={demos} onChange={e => setDemos(e.target.checked)} />
+          Include simulator demos{view.demoCount ? ` (${view.demoCount})` : ''}
+        </label>
+      </div>
+      {data.failed > 0 && <Alert tone="warning" title={`Orders of ${data.failed} ${data.failed === 1 ? 'packet' : 'packets'} could not be loaded`}>The figures below leave them out. Refresh to try again.</Alert>}
+
+      <div className="grid gap-[14px] sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Checkouts started" value={count(started)} note={`from ${view.byPacket.length} ${view.byPacket.length === 1 ? 'packet' : 'packets'}`} />
+        <Stat label="Confirmed orders" value={count(done)} note={started ? `${percent(done, started)} of checkouts` : 'none yet'} />
+        <Stat label="Checkout to order" value={percent(done, started)} note={`${count(done)} of ${count(started)}`} />
+        <Stat label="Order value" value={rupiahShort(view.value)} note={done ? `about ${rupiah(Math.round(view.value / done))} each` : 'confirmed orders only'} />
+      </div>
+
+      {started === 0 ? (
+        <Card>
+          <div className="flex flex-col items-center gap-2 py-10 text-center">
+            <p className="font-display text-[15px] font-bold text-ink">No checkouts {period === 'all' ? 'yet' : 'in this period'}</p>
+            <p className="max-w-md text-sm text-grey">
+              {view.demoCount && !demos ? 'Simulator demos are left out: tick "Include simulator demos" to count them.' : 'Each checkout started from a packet\'s QR code is counted here.'}
+            </p>
+          </div>
+        </Card>
+      ) : (
+        <div className="grid gap-[14px] lg:grid-cols-2">
+          <Card title="From checkout to order">
+            <div className="space-y-3">
+              {view.funnel.map(f => <Bar key={f.label} label={f.label} value={`${count(f.n)} · ${percent(f.n, started)}`} share={f.n / started} />)}
+              <p className="text-[13px] leading-[1.45] text-grey">{funnelNote(view.funnel)}</p>
+            </div>
+          </Card>
+          <Card title="Orders by packet">
+            <div className="space-y-3">
+              {view.byPacket.slice(0, 6).map(r => (
+                <Bar key={r.packet.id} tone="brand" share={r.confirmed / top}
+                  label={<Link to={`/packets/${r.packet.id}`} navigate={navigate} className="text-ink no-underline hover:text-brand-dark hover:underline">{r.packet.title}</Link>}
+                  value={`${count(r.confirmed)} of ${count(r.started)}${r.value ? ` · ${rupiahShort(r.value)}` : ''}`} />
+              ))}
+              {view.byPacket.length > 6 && <p className="text-[13px] text-grey">and {view.byPacket.length - 6} more packets</p>}
+            </div>
+          </Card>
+          {view.modes.length > 0 && (
+            <Card title="Pickup or delivery">
+              <div className="space-y-3">
+                {view.modes.map(([label, n]) => <Bar key={label} label={label} value={`${count(n)} · ${percent(n, done)}`} share={n / done} />)}
+              </div>
+            </Card>
+          )}
+          {view.areas.length > 0 && (
+            <Card title="Where travellers ordered">
+              <div className="space-y-3">
+                {view.areas.map(([label, n]) => <Bar key={label} tone="brand" label={label} value={count(n)} share={n / view.areas[0][1]} />)}
+              </div>
+            </Card>
+          )}
+        </div>
+      )}
+
+      <p className="text-[13px] leading-[1.45] text-grey">
+        Counts only, no traveller identities. Each packet&apos;s {ORDERS_CAP} most recent checkouts{view.capped ? ' (some packets have more, so older ones are left out)' : ''}{data.more ? '; the first 100 packets' : ''}.
+        Scans are not counted yet: qr-service records them but does not report them.
+      </p>
+    </div>
+  );
+}
+
+// funnelNote names the step that loses the most checkouts.
+function funnelNote(funnel) {
+  let worst = null;
+  for (let i = 1; i < funnel.length; i++) {
+    const lost = funnel[i - 1].n - funnel[i].n;
+    if (lost > 0 && (!worst || lost > worst.lost)) worst = { lost, from: funnel[i - 1].label, to: funnel[i].label };
+  }
+  return worst
+    ? `The biggest drop is from "${worst.from.toLowerCase()}" to "${worst.to.toLowerCase()}": ${count(worst.lost)} ${worst.lost === 1 ? 'checkout' : 'checkouts'}.`
+    : 'Every checkout went all the way to a confirmed order.';
+}
+
+// Bar: a label and value over a 10px track, filled to share (0..1).
+function Bar({ label, value, share, tone = 'navy' }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-3 text-[13px]">
+        <span className="min-w-0 truncate">{label}</span>
+        <strong className="shrink-0 font-semibold text-ink">{value}</strong>
+      </div>
+      <div className="h-2.5 rounded-full bg-pick">
+        <div className={cx('h-2.5 rounded-full', tone === 'brand' ? 'bg-brand' : 'bg-navy')} style={{ width: `${Math.max(share > 0 ? 2 : 0, Math.min(1, share) * 100)}%` }} />
+      </div>
+    </div>
+  );
+}
+
+// rupiahShort: a large amount as Rp 6,4 juta or Rp 1,2 miliar (in
+// Indonesian "M" means miliar, so the units are written out).
+function rupiahShort(n) {
+  if (n >= 1e9) return `Rp ${(n / 1e9).toFixed(1).replace('.', ',')} miliar`;
+  if (n >= 1e6) return `Rp ${(n / 1e6).toFixed(1).replace('.', ',')} juta`;
+  return rupiah(n);
 }

@@ -19,7 +19,7 @@ export default function Shell({ nav, children }) {
             <span className="font-display text-[26px] font-extrabold leading-none tracking-[-0.04em] text-navy">ION</span>
             <span className="font-display text-[13px] font-bold text-brand">ION QR Studio</span>
           </a>
-          <nav aria-label="Studio" className="order-last flex w-full gap-1.5 lg:order-none lg:flex-col">
+          <nav aria-label="Studio" className="order-last -mx-5 flex w-[calc(100%+2.5rem)] gap-1.5 overflow-x-auto px-5 [scrollbar-width:none] lg:order-none lg:mx-0 lg:w-full lg:flex-col lg:overflow-visible lg:px-0">
             {nav.map(item => (
               <a key={item.label} href={item.href} onClick={item.onClick} aria-current={item.active ? 'page' : undefined}
                 className={`flex h-11 items-center whitespace-nowrap rounded-[10px] px-3 text-sm font-semibold no-underline transition-colors ${item.active ? 'bg-navy text-white' : 'text-navy hover:bg-pick'}`}>
