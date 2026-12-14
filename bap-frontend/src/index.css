@@ -24,19 +24,29 @@
   --color-ion-green:      #00A651;
   --color-ion-green-dark: #008A43;
   --color-ion-green-soft: #E7F6EE;
+
+  /* The QR traveller journey (ION QR prototype design) */
+  --color-qr-green:      #006E36;
+  --color-qr-green-dark: #00542A;
+  --color-qr-green-soft: #E8F6EE;
+  --color-qr-muted:      #4A5A74;
+  --color-qr-faint:      #9AA7BD;
+  --color-qr-line:       #E3E8F0;
+  --color-qr-edge:       #C7D0DF;
+  --color-qr-pick:       #EEF2F8;
 }
 
 /* The QR buyer page is light: it owns the page background while mounted. */
-body:has(.qr-light) {
-  background: #F5F7FA;
-  background-image: radial-gradient(ellipse 90% 40% at 50% -10%, rgba(0,166,81,0.08) 0%, transparent 70%);
-  color: #0B1426;
-}
+body:has(.qr-light) { background: #FFFFFF; color: #0B1426; }
 /* A phone page: no desktop scrollbar (phones overlay theirs), so the
    console's simulated phone shows a clean screen edge. It still scrolls. */
 html:has(.qr-light) { color-scheme: light; scrollbar-width: none; }
 html:has(.qr-light)::-webkit-scrollbar { display: none; }
-.qr-light h1, .qr-light h2, .qr-light h3 { font-family: 'DM Sans', system-ui, sans-serif; letter-spacing: -0.02em; }
+/* Inter for text, Plus Jakarta Sans for headings; qr-display is the
+   journey's light headline. */
+.qr-light { font-family: Inter, system-ui, sans-serif; }
+.qr-light h1, .qr-light h2, .qr-light h3, .qr-light .qr-heading { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+.qr-light .qr-display { font-weight: 300; letter-spacing: -0.03em; line-height: 1.12; }
 .qr-light ::-webkit-scrollbar-thumb { background: rgba(26,43,76,0.18); }
 @keyframes qr-step-in {
   from { opacity: 0; transform: translateY(8px); }
