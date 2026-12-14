@@ -1,51 +1,56 @@
-import { LayoutGrid, LogOut } from 'lucide-react';
+import { KeyRound, LayoutGrid, LogOut } from 'lucide-react';
 import { keyMode, logout, profileName } from './auth.js';
 import { config } from './config.js';
 
-// Shell is the app frame. Its header is the same as landing-page's (the
-// screen where the user picks an app) -- same height, width, brand and
-// buttons -- so moving between them doesn't jump; keep the two in step.
-// This one adds the console's sections and "All apps" (back to that screen).
+// Shell is the app frame, as the ION QR Studio design: a sidebar with the
+// ION mark, "ION QR Studio", the console's sections, and at its foot who is
+// signed in with "All apps" (back to landing-page's app picker) and Log out.
+// Below lg the sidebar becomes a bar across the top.
 //   nav: [{ label, href, active, onClick }]
-const PILL = 'inline-flex min-h-[40px] items-center justify-center gap-2 rounded-full bg-white px-4 text-sm font-bold text-navy no-underline shadow-[inset_0_0_0_1px_rgba(26,43,76,0.28)] transition-shadow hover:shadow-[inset_0_0_0_1px_#1A2B4C]';
+const FOOT_BUTTON = 'inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-edge bg-white px-3 text-[13px] font-semibold text-navy no-underline transition-colors hover:bg-pick';
 
 export default function Shell({ nav, children }) {
   const name = profileName();
   return (
-    <div className="relative min-h-screen">
-      <div aria-hidden className="dot-grid print:hidden" />
-      <header className="sticky top-0 z-40 border-b border-line bg-white/85 backdrop-blur-lg print:hidden">
-        <div className="flex flex-wrap items-center gap-x-8 px-6 sm:h-[72px] sm:flex-nowrap md:px-10">
-          <a href={nav[0]?.href} onClick={nav[0]?.onClick} className="flex h-[72px] shrink-0 items-center gap-3.5 no-underline sm:h-auto">
-            <span className="font-display text-2xl font-extrabold tracking-[-0.04em] text-navy">ION</span>
-            <span className="border-l border-line pl-3.5 text-xs font-bold uppercase tracking-[0.1em] text-accent">Oleh-oleh</span>
+    <div className="min-h-screen lg:flex">
+      <aside className="border-b border-line bg-mist lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[208px] lg:shrink-0 lg:flex-col lg:border-b-0 lg:border-r print:hidden">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3 lg:h-full lg:flex-col lg:flex-nowrap lg:items-stretch lg:gap-1.5 lg:px-3.5 lg:py-5">
+          <a href={nav[0]?.href} onClick={nav[0]?.onClick} className="flex items-center gap-3 no-underline lg:mx-2 lg:mb-4 lg:flex-col lg:items-start lg:gap-1">
+            <span className="font-display text-[26px] font-extrabold leading-none tracking-[-0.04em] text-navy">ION</span>
+            <span className="font-display text-[13px] font-bold text-brand">ION QR Studio</span>
           </a>
-          {/* Below sm the sections take their own row under the brand. */}
-          <nav aria-label="Oleh-oleh" className="order-last flex h-11 w-full items-center gap-7 sm:order-none sm:h-full sm:w-auto">
+          <nav aria-label="Studio" className="order-last flex w-full gap-1.5 lg:order-none lg:flex-col">
             {nav.map(item => (
               <a key={item.label} href={item.href} onClick={item.onClick} aria-current={item.active ? 'page' : undefined}
-                className={`relative flex h-full items-center whitespace-nowrap text-sm font-semibold no-underline transition-colors ${item.active ? 'text-navy after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:rounded-full after:bg-brand' : 'text-grey hover:text-brand-dark'}`}>
+                className={`flex h-11 items-center whitespace-nowrap rounded-[10px] px-3 text-sm font-semibold no-underline transition-colors ${item.active ? 'bg-navy text-white' : 'text-navy hover:bg-pick'}`}>
                 {item.label}
               </a>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3">
-            {name && <span className="hidden max-w-[14rem] truncate pr-2 text-sm text-grey lg:inline">{name}</span>}
-            {/* The app picker is behind the Zitadel login: not offered here
-                in access-key mode. */}
-            {!keyMode && (
-              <a href={config.landingPageUrl} title="Choose another app" className={PILL}>
-                <LayoutGrid className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">All apps</span>
-              </a>
-            )}
-            <button type="button" onClick={logout} title="Log out" className={PILL}>
-              <LogOut className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">Log out</span>
-            </button>
+          {/* Who is signed in, and the way out: the sidebar's foot. */}
+          <div className="ml-auto flex items-center gap-2 lg:mt-auto lg:ml-0 lg:flex-col lg:items-stretch lg:rounded-xl lg:border lg:border-line lg:bg-white lg:p-3">
+            <div className="hidden min-w-0 lg:block">
+              <p className="truncate text-xs font-bold text-ink">{keyMode ? 'Access key' : (name || 'Signed in')}</p>
+              <p className="text-xs text-grey">{keyMode ? 'Shared console' : 'Oleh-oleh creator'}</p>
+            </div>
+            {keyMode && <KeyRound className="h-4 w-4 text-grey lg:hidden" aria-hidden="true" />}
+            <div className="flex gap-2">
+              {/* The app picker is behind the Zitadel login: not offered
+                  in access-key mode. */}
+              {!keyMode && (
+                <a href={config.landingPageUrl} title="Choose another app" className={FOOT_BUTTON}>
+                  <LayoutGrid className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">All apps</span>
+                </a>
+              )}
+              <button type="button" onClick={logout} title="Log out" className={FOOT_BUTTON}>
+                <LogOut className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">Log out</span>
+              </button>
+            </div>
           </div>
         </div>
-      </header>
-      <main className="relative mx-auto max-w-[1200px] px-6 pb-24 pt-10 sm:px-8 sm:pt-14 print:p-0">
-        {children}
+      </aside>
+      <main className="min-w-0 flex-1 px-5 pb-24 pt-7 sm:px-8 print:p-0">
+        <div className="mx-auto max-w-[1100px]">{children}</div>
       </main>
     </div>
   );

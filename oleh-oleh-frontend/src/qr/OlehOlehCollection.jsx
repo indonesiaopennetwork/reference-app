@@ -52,7 +52,7 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
   const addAllShown = () => shown.filter(pr => !inPacket(pr)).forEach(onAdd);
 
   if (state.loading && !state.products.length) {
-    return <p className="flex items-center gap-2 py-6 text-sm text-slate-500"><Spinner className="w-4 h-4" /> Loading the {config.collectionMerchant} catalog…</p>;
+    return <p className="flex items-center gap-2 py-6 text-sm text-grey"><Spinner className="w-4 h-4" /> Loading the {config.collectionMerchant} catalog…</p>;
   }
   if (state.error) {
     return (
@@ -63,25 +63,25 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
     );
   }
   if (!state.products.length) {
-    return <p className="py-6 text-sm text-slate-500">{config.collectionMerchant} has no products on the network right now.</p>;
+    return <p className="py-6 text-sm text-grey">{config.collectionMerchant} has no products on the network right now.</p>;
   }
 
   return (
     <div className="space-y-4">
       {blocked && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+        <p className="rounded-xl border border-warn-soft bg-warn-soft px-3 py-2 text-sm text-warn-ink">
           This packet holds another merchant&apos;s products. Remove them to build an oleh-oleh collection.
         </p>
       )}
 
       <div>
-        <p className="mb-2 text-xs font-semibold text-slate-500">City</p>
+        <p className="mb-2 text-xs font-semibold text-grey">City</p>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="City">
           {[{ name: ALL, count: state.products.length }, ...cities].map(c => (
             <button key={c.name} type="button" onClick={() => pickCity(c.name)} aria-pressed={city === c.name}
               className={cx('inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3.5 text-sm font-semibold transition-colors',
                 city === c.name ? 'bg-navy text-white' : 'bg-mist text-grey hover:text-navy')}>
-              {c.name}<span className={cx('text-xs font-bold', city === c.name ? 'text-white/70' : 'text-slate-400')}>{c.count}</span>
+              {c.name}<span className={cx('text-xs font-bold', city === c.name ? 'text-white/70' : 'text-grey')}>{c.count}</span>
             </button>
           ))}
         </div>
@@ -95,7 +95,7 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
               Select all{city === ALL ? '' : ` in ${city}`}
             </button>
           )}
-          <span className="text-sm text-slate-500" aria-live="polite">{selected} selected</span>
+          <span className="text-sm text-grey" aria-live="polite">{selected} selected</span>
         </div>
       </div>
 
@@ -107,20 +107,20 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
             <li key={`${pr.bpp_id}|${pr.resource_id}`}>
               <button type="button" onClick={() => toggle(pr)} disabled={blocked || (!on && items.length >= 50)} aria-pressed={on}
                 className={cx('group flex h-full w-full flex-col overflow-hidden rounded-2xl border bg-white text-left transition-all disabled:cursor-not-allowed disabled:opacity-60',
-                  on ? 'border-brand shadow-[0_0_0_2px_rgba(10,154,74,0.35)]' : 'border-slate-200 hover:border-slate-300 hover:shadow-md')}>
-                <span className="relative block aspect-[4/3] w-full bg-slate-100">
+                  on ? 'border-brand shadow-[0_0_0_2px_rgba(10,154,74,0.35)]' : 'border-line hover:border-edge hover:shadow-md')}>
+                <span className="relative block aspect-[4/3] w-full bg-mist">
                   {pr.image
                     ? <img src={pr.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full object-cover" />
-                    : <span className="absolute inset-0 grid place-items-center"><Package className="w-6 h-6 text-slate-400" /></span>}
+                    : <span className="absolute inset-0 grid place-items-center"><Package className="w-6 h-6 text-grey" /></span>}
                   <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-white/90 px-2 py-0.5 text-[11px] font-bold text-navy shadow-sm">
                     <MapPin className="w-3 h-3 text-brand-dark" />{pr._city}
                   </span>
                 </span>
                 <span className="flex flex-1 items-start gap-2 p-3">
-                  <CheckCircle2 className={cx('mt-0.5 w-5 h-5 shrink-0 transition-colors', on ? 'fill-brand text-white' : 'text-slate-300 group-hover:text-slate-400')} />
+                  <CheckCircle2 className={cx('mt-0.5 w-5 h-5 shrink-0 transition-colors', on ? 'fill-brand text-white' : 'text-edge group-hover:text-grey')} />
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold leading-snug text-navy">{pr.name}</span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{rupiah(pr.price)}</span>
+                    <span className="mt-0.5 block text-xs text-grey">{rupiah(pr.price)}</span>
                   </span>
                 </span>
               </button>
