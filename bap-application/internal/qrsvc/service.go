@@ -153,7 +153,7 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 	m, err := s.match(ctx, p, &at, buyerSubject)
 	if err != nil {
 		s.log().Warn().Error(err).Log("discover for packet failed")
-		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't search nearby merchants, try again shortly")
+		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't reach the ION network, try again shortly")
 	}
 	// Every merchant stocking at least one item is offered: the buyer picks
 	// the shop (by items, distance or price) and what to buy from it.
@@ -161,8 +161,18 @@ func (s *Service) Resolve(ctx context.Context, req ResolveRequest, buyerSubject 
 	resp.MissingItems = sum.notStocked // sold by no merchant near the buyer
 	if len(sum.candidates) == 0 {
 		resp.Mode = ModeNoMerchant
-		resp.Reason = "NO_ELIGIBLE_MERCHANT"
-		resp.Message = "No merchant near you sells these items right now"
+		switch {
+		case p.Merchant != nil && m.tooFar != nil:
+			d := int(*m.tooFar + 0.5)
+			resp.Reason, resp.MerchantDistanceMeters = "OUT_OF_RANGE", &d
+			resp.Message = fmt.Sprintf("%s doesn't deliver to this location", p.merchantName())
+		case p.Merchant != nil:
+			resp.Reason = "MERCHANT_UNAVAILABLE"
+			resp.Message = fmt.Sprintf("%s doesn't have these items right now", p.merchantName())
+		default:
+			resp.Reason = "NO_ELIGIBLE_MERCHANT"
+			resp.Message = "No merchant near you sells these items right now"
+		}
 		return resp, nil
 	}
 
@@ -242,9 +252,6 @@ func chosenLines(lines []candidateLine, items []QuoteItem, minBasket float64) ([
 	return out, nil
 }
 
-// match runs discover around the buyer (at; nil = anywhere): one call per TEXT_QUERY
-// item (textSearch) and one unfiltered call for GTIN / ION_SKU items, which
-// discover can't search by.
 // discover runs one Beckn discover: through onix-bap (on_discover comes back
 // on the webhook), unless QR_DISCOVER_METHOD=GET picks the direct shortcut.
 func (s *Service) discover(ctx context.Context, textSearch string, spatial []map[string]any, buyerSubject *string) (discoverResponse, error) {
@@ -273,6 +280,9 @@ func spatialWithin(lat, lon float64, radiusMeters int) []map[string]any {
 	}}
 }
 
+// match runs discover around the buyer (at; nil = anywhere): one call per
+// merchant-specific item (by its name) and per TEXT_QUERY name, and one
+// unfiltered call for GTIN / plain ION_SKU items, which discover can't search by.
 func (s *Service) match(ctx context.Context, p *Packet, at *point, buyerSubject *string) (*matcher, error) {
 	type job struct {
 		query string
@@ -281,7 +291,12 @@ func (s *Service) match(ctx context.Context, p *Packet, at *point, buyerSubject 
 	var jobs []job
 	var codeItems []int
 	for i, it := range p.Items {
-		if it.MatchType == "TEXT_QUERY" {
+		if _, _, ok := merchantProduct(p, it); ok && displayName(it.DisplayName) != "" {
+			// Discover can't search by id: search the product's name (without
+			// a bracketed translation), then keep only the merchant's own
+			// resource (matcher.add).
+			jobs = append(jobs, job{query: displayName(it.DisplayName), items: []int{i}})
+		} else if it.MatchType == "TEXT_QUERY" {
 			// One discover per alternative name; offerFor keeps the cheapest hit.
 			for _, alt := range textAlternatives(it.MatchValue) {
 				jobs = append(jobs, job{query: alt, items: []int{i}})
@@ -294,9 +309,12 @@ func (s *Service) match(ctx context.Context, p *Packet, at *point, buyerSubject 
 		jobs = append(jobs, job{items: codeItems})
 	}
 
-	// Around the buyer; the coverage check (no buyer) searches the whole network.
+	// Around the buyer; the coverage check (no buyer) searches the whole
+	// network. A merchant packet searches everywhere too: there is one
+	// merchant, and the matcher measures its distance itself, so a buyer
+	// beyond the radius can be told the merchant doesn't deliver that far.
 	var spatial []map[string]any
-	if at != nil {
+	if at != nil && p.Merchant == nil {
 		spatial = spatialWithin(at.Lat, at.Lon, p.RadiusMeters)
 	}
 

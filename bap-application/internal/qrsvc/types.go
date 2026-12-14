@@ -80,41 +80,69 @@ type Packet struct {
 	// Whether delivery to the buyer's location is offered.
 	AllowNodeAsDelivery bool `json:"allow_node_as_delivery"`
 	// How far from the buyer a merchant may be.
-	RadiusMeters   int          `json:"radius_meters"`
-	MinBasketValue float64      `json:"min_basket_value"`
-	Status         string       `json:"status"`
-	Version        int          `json:"version"`
-	Items          []PacketItem `json:"items"`
+	RadiusMeters   int     `json:"radius_meters"`
+	MinBasketValue float64 `json:"min_basket_value"`
+	Status         string  `json:"status"`
+	Version        int     `json:"version"`
+	// The merchant whose products the packet holds; nil for packets saved
+	// before packets became merchant-specific.
+	Merchant *PacketMerchant `json:"merchant"`
+	Items    []PacketItem    `json:"items"`
 }
 
-// PacketItem is one item of a packet's basket.
+// PacketMerchant is a packet's merchant: one provider of one BPP.
+type PacketMerchant struct {
+	BppID      string `json:"bpp_id" binding:"required"`
+	ProviderID string `json:"provider_id" binding:"required"`
+	Name       string `json:"name,omitempty"`
+}
+
+// PacketItem is one item of a packet's basket. In a merchant packet it is
+// ION_SKU with match_value = the merchant's resource id.
 type PacketItem struct {
 	ID          string `json:"id"`
 	MatchType   string `json:"match_type" enums:"GTIN,ION_SKU,TEXT_QUERY"`
 	MatchValue  string `json:"match_value"`
 	DisplayName string `json:"display_name"`
 	SortOrder   int    `json:"sort_order"`
+	// The product's picture and price when it was picked (merchant packets).
+	ImageURL *string  `json:"image_url"`
+	Price    *float64 `json:"price"`
 }
 
 // PacketView is the public view of a packet the buyer page shows.
 type PacketView struct {
-	ID                  string       `json:"id"`
-	Title               string       `json:"title"`
-	FormatType          string       `json:"format_type"`
-	AllowNodeAsDelivery bool         `json:"allow_node_as_delivery"`
-	RadiusMeters        int          `json:"radius_meters"`
-	MinBasketValue      float64      `json:"min_basket_value"`
-	Status              string       `json:"status"`
-	Version             int          `json:"version"`
-	Items               []PacketItem `json:"items"`
+	ID                  string  `json:"id"`
+	Title               string  `json:"title"`
+	FormatType          string  `json:"format_type"`
+	AllowNodeAsDelivery bool    `json:"allow_node_as_delivery"`
+	RadiusMeters        int     `json:"radius_meters"`
+	MinBasketValue      float64 `json:"min_basket_value"`
+	Status              string  `json:"status"`
+	Version             int     `json:"version"`
+	// The merchant the packet orders from; null for older packets, which
+	// order from any nearby merchant stocking the items.
+	Merchant *PacketMerchant `json:"merchant"`
+	Items    []PacketItem    `json:"items"`
 }
 
 func (p *Packet) view() PacketView {
 	return PacketView{
 		ID: p.ID, Title: p.Title, FormatType: p.FormatType,
 		AllowNodeAsDelivery: p.AllowNodeAsDelivery, RadiusMeters: p.RadiusMeters, MinBasketValue: p.MinBasketValue,
-		Status: p.Status, Version: p.Version, Items: p.Items,
+		Status: p.Status, Version: p.Version, Merchant: p.Merchant, Items: p.Items,
 	}
+}
+
+// merchantName is the packet merchant's name for the buyer ("" without one).
+func (p *Packet) merchantName() string {
+	if p.Merchant == nil {
+		return ""
+	}
+	if p.Merchant.Name != "" {
+		return p.Merchant.Name
+	}
+	return p.Merchant.ProviderID
 }
 
 // node is what checkout needs from the packet and the scan, copied onto each
@@ -153,10 +181,9 @@ type ResolveRequest struct {
 	// to the buyer and sent to the seller with the delivery address.
 	AreaLabel string `json:"area_label,omitempty" binding:"max=200" example:"Jl. Margonda Raya, Beji, Depok"`
 	// Scan simulator only (needs QR_DEMO_ENABLED=true): this BAP plays the
-	// merchants instead of the Beckn network. SINGLE = one merchant (fast
-	// checkout), MULTI = three to pick from, QUOTE_CHANGED = the total
-	// changes at checkout.
-	DemoScenario string `json:"demo_scenario,omitempty" enums:"SINGLE,MULTI,QUOTE_CHANGED"`
+	// packet's merchant instead of the Beckn network (SINGLE: fast checkout
+	// with the packet's prices).
+	DemoScenario string `json:"demo_scenario,omitempty" enums:"SINGLE"`
 }
 
 // ResolveResponse answers POST /api/v1/qr/resolve.
@@ -170,8 +197,11 @@ type ResolveResponse struct {
 	// Each line is priced for one unit; the buyer picks quantities, then quotes.
 	Candidates []CandidateView `json:"candidates"`
 	// NO_MERCHANT only.
-	Reason  string `json:"reason,omitempty" enums:"NO_ELIGIBLE_MERCHANT,DISCOVERY_NOT_CONFIGURED"`
+	Reason  string `json:"reason,omitempty" enums:"NO_ELIGIBLE_MERCHANT,OUT_OF_RANGE,MERCHANT_UNAVAILABLE,DISCOVERY_NOT_CONFIGURED"`
 	Message string `json:"message,omitempty"`
+	// OUT_OF_RANGE only: how far the packet's merchant is from the buyer
+	// (packet.radius_meters is how far it delivers).
+	MerchantDistanceMeters *int `json:"merchant_distance_meters,omitempty"`
 	// The items no merchant near the buyer sells at all (with NO_MERCHANT,
 	// every item). Shops that sell only some items are still candidates.
 	MissingItems []string `json:"missing_items,omitempty"`

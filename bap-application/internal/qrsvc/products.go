@@ -14,10 +14,10 @@ import (
 
 // Product search for the packet console's basket: instead of typing a match
 // rule, the admin searches the network (a Beckn discover, through onix-bap
-// like the rest of the QR flow) and picks products. Each result carries a
-// suggested match rule that finds the same product at any merchant: its
-// barcode (GTIN) when the catalog states one, otherwise the main words of
-// its name (TEXT_QUERY).
+// like the rest of the QR flow) and picks products. A packet is
+// merchant-specific: each result's suggested match names that merchant's own
+// product (a merchant-specific ION_SKU), and once one product is picked the
+// console searches only that merchant (bpp_id + provider_id).
 
 const maxProductResults = 60
 
@@ -35,10 +35,12 @@ type ProductResult struct {
 	Currency     string  `json:"currency"`
 	// -1 when the merchant's catalog states no location, or no location was given.
 	DistanceMeters int `json:"distance_meters"`
-	// The packet item this product becomes when picked.
+	// The packet item this product becomes when picked: ION_SKU with the
+	// resource id, in a packet whose merchant is this product's
+	// (bpp_id + provider_id). display_name is the full product name.
 	DisplayName    string `json:"display_name"`
 	SuggestedMatch struct {
-		MatchType  string `json:"match_type" enums:"GTIN,TEXT_QUERY"`
+		MatchType  string `json:"match_type" enums:"ION_SKU"`
 		MatchValue string `json:"match_value"`
 	} `json:"suggested_match"`
 }
@@ -50,8 +52,12 @@ type ProductSearchResponse struct {
 	NearLocation bool `json:"near_location"`
 }
 
-// SearchProducts runs a Beckn discover for q, around (lat, lon) when given.
-func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float64, radius int) (*ProductSearchResponse, error) {
+// MerchantFilter limits a product search to one merchant; zero = all.
+type MerchantFilter struct{ BppID, ProviderID string }
+
+// SearchProducts runs a Beckn discover for q, around (lat, lon) when given,
+// keeping only only's products when it names a merchant.
+func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float64, radius int, only MerchantFilter) (*ProductSearchResponse, error) {
 	q = strings.TrimSpace(q)
 	if len(q) < 2 {
 		return nil, newErr(400, "QUERY_TOO_SHORT", "Type at least 2 characters to search")
@@ -74,12 +80,15 @@ func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float6
 	seen := map[string]bool{}
 	terms := strings.Fields(strings.ToLower(q))
 	for _, cat := range resp.Message.Catalogs {
+		if only.BppID != "" && cat.BppID != only.BppID {
+			continue
+		}
 		for _, res := range cat.Resources {
 			if res.ID == "" || seen[cat.BppID+"|"+res.ID] || !hasAllTerms(res, terms) {
 				continue
 			}
 			pr, ok := productResult(cat, res, lat, lon)
-			if !ok {
+			if !ok || (only.ProviderID != "" && pr.ProviderID != only.ProviderID) {
 				continue
 			}
 			if near && pr.DistanceMeters > radius {
@@ -159,39 +168,25 @@ func productResult(cat catalog, res resource, lat, lon *float64) (ProductResult,
 			pr.DistanceMeters = int(d + 0.5)
 		}
 	}
-	pr.DisplayName = displayName(res.Descriptor.Name)
-	if gtin := findGTIN(res.ResourceAttributes); gtin != "" {
-		pr.GTIN = gtin
-		pr.SuggestedMatch.MatchType, pr.SuggestedMatch.MatchValue = "GTIN", gtin
-	} else {
-		pr.SuggestedMatch.MatchType, pr.SuggestedMatch.MatchValue = "TEXT_QUERY", nameQuery(res.Descriptor.Name)
-	}
+	pr.DisplayName = strings.TrimSpace(res.Descriptor.Name)
+	pr.GTIN = findGTIN(res.ResourceAttributes)
+	pr.SuggestedMatch.MatchType, pr.SuggestedMatch.MatchValue = "ION_SKU", res.ID
 	return pr, true
 }
 
 var (
-	parenRE   = regexp.MustCompile(`\s*\([^)]*\)`)
-	nonWordRE = regexp.MustCompile(`[^\p{L}\p{N}]+`)
-	digitsRE  = regexp.MustCompile(`^\d{8,14}$`)
+	parenRE  = regexp.MustCompile(`\s*\([^)]*\)`)
+	digitsRE = regexp.MustCompile(`^\d{8,14}$`)
 )
 
-// displayName is the product name without a bracketed translation:
+// displayName is the product name without a bracketed translation (the words
+// a scan searches discover with):
 // "Keripik Singkong Balado (Spicy Cassava Chips)" -> "Keripik Singkong Balado".
 func displayName(name string) string {
 	if d := strings.TrimSpace(parenRE.ReplaceAllString(name, "")); d != "" {
 		return d
 	}
 	return strings.TrimSpace(name)
-}
-
-// nameQuery is a TEXT_QUERY that finds the product by name at any merchant:
-// the display name's first words, lowercased, punctuation removed.
-func nameQuery(name string) string {
-	words := strings.Fields(strings.ToLower(nonWordRE.ReplaceAllString(displayName(name), " ")))
-	if len(words) > 5 {
-		words = words[:5]
-	}
-	return strings.Join(words, " ")
 }
 
 // findGTIN returns a barcode stated in resourceAttributes: the first value
@@ -239,13 +234,15 @@ func findGTIN(raw []byte) string {
 //
 //	@Summary		Search products for a packet's basket (Beckn discover)
 //	@ID				qrProducts
-//	@Description	Runs a Beckn discover for q (through onix-bap unless QR_DISCOVER_METHOD=GET), around lat/lon within radius_meters when given, and returns the matching products with the match rule each becomes as a packet item. Login required.
+//	@Description	Runs a Beckn discover for q (through onix-bap unless QR_DISCOVER_METHOD=GET), around lat/lon within radius_meters when given, and returns the matching products with the merchant-specific packet item each becomes. bpp_id + provider_id limit results to one merchant (a packet holds one merchant's products). Login required.
 //	@Tags			qr
 //	@Produce		json
 //	@Param			q				query		string	true	"Search words"
 //	@Param			lat				query		number	false	"Packet latitude"
 //	@Param			lon				query		number	false	"Packet longitude"
 //	@Param			radius_meters	query		int		false	"Packet radius"
+//	@Param			bpp_id			query		string	false	"Only this merchant's BPP"
+//	@Param			provider_id		query		string	false	"Only this merchant (provider)"
 //	@Success		200				{object}	ProductSearchResponse
 //	@Failure		401				{object}	ErrorResponse
 //	@Failure		502				{object}	ErrorResponse	"DISCOVERY_FAILED"
@@ -264,7 +261,8 @@ func (h *Handler) HandleProducts(c *gin.Context) {
 		lon = &v
 	}
 	radius, _ := strconv.Atoi(c.Query("radius_meters"))
-	resp, err := h.svc.SearchProducts(c.Request.Context(), c.Query("q"), lat, lon, radius)
+	only := MerchantFilter{BppID: strings.TrimSpace(c.Query("bpp_id")), ProviderID: strings.TrimSpace(c.Query("provider_id"))}
+	resp, err := h.svc.SearchProducts(c.Request.Context(), c.Query("q"), lat, lon, radius, only)
 	if err != nil {
 		fail(c, h.svc, err)
 		return

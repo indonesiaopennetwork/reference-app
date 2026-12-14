@@ -142,6 +142,9 @@ type matcher struct {
 	at             *point
 	allowUnlocated bool
 	merchants      map[string]*merchant
+	// tooFar is the distance of the nearest merchant skipped for being
+	// outside the radius (nil: none was).
+	tooFar *float64
 }
 
 func newMatcher(p *Packet, at *point, allowUnlocated bool) *matcher {
@@ -151,12 +154,27 @@ func newMatcher(p *Packet, at *point, allowUnlocated bool) *matcher {
 // add matches packet item idx against one discover response.
 func (m *matcher) add(idx int, resp discoverResponse) {
 	item := m.packet.Items[idx]
+	// A product picked in the console is one merchant's product: only that
+	// merchant (BPP + provider) can offer it.
+	if mp, resourceID, ok := merchantProduct(m.packet, item); ok {
+		for _, cat := range resp.Message.Catalogs {
+			if cat.BppID != mp.BppID {
+				continue
+			}
+			for _, res := range cat.Resources {
+				if res.ID == resourceID {
+					m.offerFor(idx, item, cat, res, mp.ProviderID)
+				}
+			}
+		}
+		return
+	}
 	for _, cat := range resp.Message.Catalogs {
 		for _, res := range cat.Resources {
 			if res.ID == "" || !resourceMatches(item, res) {
 				continue
 			}
-			m.offerFor(idx, item, cat, res)
+			m.offerFor(idx, item, cat, res, "")
 		}
 		// ION_SKU may name the offer rather than the resource.
 		if item.MatchType == "ION_SKU" {
@@ -167,7 +185,7 @@ func (m *matcher) add(idx int, resp discoverResponse) {
 				for _, rid := range o.ResourceIDs {
 					for _, res := range cat.Resources {
 						if res.ID == rid {
-							m.offerFor(idx, item, cat, res)
+							m.offerFor(idx, item, cat, res, "")
 						}
 					}
 				}
@@ -177,8 +195,8 @@ func (m *matcher) add(idx int, resp discoverResponse) {
 }
 
 // offerFor records the cheapest priced offer covering res as merchant's line
-// for packet item idx.
-func (m *matcher) offerFor(idx int, item PacketItem, cat catalog, res resource) {
+// for packet item idx. onlyProvider, when set, skips other providers' offers.
+func (m *matcher) offerFor(idx int, item PacketItem, cat catalog, res resource, onlyProvider string) {
 	for _, o := range cat.Offers {
 		if !contains(o.ResourceIDs, res.ID) {
 			continue
@@ -197,7 +215,7 @@ func (m *matcher) offerFor(idx int, item PacketItem, cat catalog, res resource) 
 		if prov == nil || prov.ID == "" {
 			prov = cat.Provider
 		}
-		if prov == nil || prov.ID == "" {
+		if prov == nil || prov.ID == "" || (onlyProvider != "" && prov.ID != onlyProvider) {
 			continue
 		}
 		mc := m.merchant(cat, prov)
@@ -258,6 +276,10 @@ func (m *matcher) merchant(cat catalog, prov *provider) *merchant {
 	if m.at != nil {
 		dist, addr, located = nearest(prov.AvailableAt, m.at.Lat, m.at.Lon)
 		if located && dist > float64(m.packet.RadiusMeters) {
+			if m.tooFar == nil || dist < *m.tooFar {
+				d := dist
+				m.tooFar = &d
+			}
 			return nil
 		}
 		if !located && !m.allowUnlocated {
@@ -391,6 +413,17 @@ func rankCandidates(cs []rankedCandidate) {
 	})
 }
 
+// merchantProduct reports whether item is the packet merchant's own product:
+// a packet with a merchant holds ION_SKU items whose match_value is that
+// merchant's resource id. Scanning such a packet finds only that merchant.
+func merchantProduct(p *Packet, item PacketItem) (*PacketMerchant, string, bool) {
+	if p == nil || p.Merchant == nil || item.MatchType != "ION_SKU" {
+		return nil, "", false
+	}
+	id := strings.TrimSpace(item.MatchValue)
+	return p.Merchant, id, id != ""
+}
+
 // textAltSep separates a TEXT_QUERY's alternative names ("indomie goreng|mie goreng").
 const textAltSep = "|"
 
@@ -426,6 +459,10 @@ func containsEveryWord(hay, query string) bool {
 //   - GTIN: the resource id or descriptor code is the GTIN, or any string
 //     value in resourceAttributes equals it (e.g. gtin, barcode, ean).
 //   - ION_SKU: the resource id or descriptor code is the SKU.
+//
+// A merchant packet's items skip this: matcher.add takes only the packet
+// merchant's resource with that id. TEXT_QUERY and GTIN stay for packets
+// saved before packets became merchant-specific.
 func resourceMatches(item PacketItem, res resource) bool {
 	v := strings.TrimSpace(item.MatchValue)
 	switch item.MatchType {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
-	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,37 +12,41 @@ import (
 	"github.com/ion/winroom/bap/internal/clientsvc"
 )
 
-// Demo scenarios for the QR scan simulator. With QR_DEMO_ENABLED=true a scan
-// may ask for one (ResolveRequest.DemoScenario); this BAP then plays the
-// merchants itself: no discover, select, init or confirm goes out. The rest
-// is the real flow: candidates, orders, the order states
-// and the console's live activity all use the same tables and code.
+// The QR scan simulator's demo. With QR_DEMO_ENABLED=true a scan may ask for
+// it (ResolveRequest.DemoScenario = SINGLE); this BAP then plays the packet's
+// merchant itself: no discover, select, init or confirm goes out. The rest
+// is the real flow: candidates, orders, the order states and the console's
+// live activity all use the same tables and code.
 //
-// Prices are deterministic per item (same packet, same totals). Demo orders
-// get a transactions row without a buyer, so they never appear in anyone's
-// shop order history.
-const (
-	DemoSingle       = "SINGLE"        // one merchant: fast checkout
-	DemoMulti        = "MULTI"         // three merchants: the buyer picks
-	DemoQuoteChanged = "QUOTE_CHANGED" // the price changes at checkout
-)
+// A merchant packet's demo shows its merchant (marked "(demo)") with the
+// prices and pictures stored on its items; an older packet without a merchant
+// gets a stand-in shop and stable made-up prices. Demo orders get a
+// transactions row without a buyer, so they never appear in anyone's shop
+// order history.
+const DemoSingle = "SINGLE" // the packet's merchant, played by this BAP
 
 // demoBppID marks a demo transaction's seller.
 const demoBppID = "demo.qr.local"
 
 type demoMerchant struct {
-	id, name, address string
-	distance          int
-	priceFactor       float64
-	deliveryFee       float64
+	id, name    string
+	distance    int
+	deliveryFee float64
 }
 
-// Demo merchants are placed at a fixed distance from wherever the buyer
-// scans, so they have no street address.
-var demoMerchants = []demoMerchant{
-	{"demo-warung-bu-sri", "Warung Bu Sri (demo)", "", 350, 1.00, 3000},
-	{"demo-toko-pak-budi", "Toko Pak Budi (demo)", "", 820, 0.96, 5000},
-	{"demo-minimarket-sejahtera", "Minimarket Sejahtera (demo)", "", 1450, 1.05, 7000},
+// demoMerchantFor is the shop the demo plays: the packet's merchant, or a
+// stand-in for a packet without one. It sits at a fixed distance from
+// wherever the buyer scans, so it has no street address.
+func demoMerchantFor(p *Packet) demoMerchant {
+	dm := demoMerchant{id: "demo-warung-bu-sri", name: "Warung Bu Sri", distance: 350, deliveryFee: 3000}
+	if m := p.Merchant; m != nil {
+		dm.id, dm.name = "demo-"+m.ProviderID, m.Name
+		if dm.name == "" {
+			dm.name = m.ProviderID
+		}
+	}
+	dm.name += " (demo)"
+	return dm
 }
 
 // Demo fulfilment: seconds after confirmation each stage is shown.
@@ -54,12 +57,14 @@ var demoStages = []struct {
 	{0, "PENDING"}, {10 * time.Second, "PACKED"}, {25 * time.Second, "OUT_FOR_DELIVERY"}, {45 * time.Second, "DELIVERED"},
 }
 
-func validDemoScenario(s string) bool {
-	return s == DemoSingle || s == DemoMulti || s == DemoQuoteChanged
-}
+func validDemoScenario(s string) bool { return s == DemoSingle }
 
-// demoUnitPrice is a stable price per item: IDR 2,000 .. 15,000 in steps of 500.
+// demoUnitPrice is the item's stored price (a merchant packet's), else a
+// stable made-up one: IDR 2,000 .. 15,000 in steps of 500.
 func demoUnitPrice(it PacketItem) float64 {
+	if it.Price != nil && *it.Price > 0 {
+		return round2(*it.Price)
+	}
 	h := fnv.New32a()
 	_, _ = h.Write([]byte(it.MatchType + ":" + it.MatchValue))
 	return float64(2000 + (h.Sum32()%27)*500)
@@ -73,46 +78,43 @@ func (s *Service) resolveDemo(ctx context.Context, p *Packet, req ResolveRequest
 		return nil, newErr(400, "DEMO_DISABLED", "Demo scenarios are off on this BAP (QR_DEMO_ENABLED)")
 	}
 	if !validDemoScenario(scenario) {
-		return nil, newErr(400, "INVALID_DEMO_SCENARIO", "demo_scenario must be SINGLE, MULTI or QUOTE_CHANGED")
+		return nil, newErr(400, "INVALID_DEMO_SCENARIO", "demo_scenario must be SINGLE")
 	}
 	resp.DemoScenario = scenario
-	merchants := demoMerchants[:1]
-	if scenario == DemoMulti {
-		merchants = demoMerchants
-	}
 
 	token, tokenHash := newGuestToken()
 	resp.GuestToken = token
-	nd := packetNode(p, req)
-	for i, dm := range merchants {
-		rc := demoCandidate(p, dm)
-		id := uuid.New()
-		if err := s.insertCandidate(ctx, id, p, scanID, tokenHash, nil, rc, nd, scenario); err != nil {
-			return nil, fmt.Errorf("store demo candidate: %w", err)
-		}
-		cv := candidateView(id, rc, len(p.Items))
-		cv.Recommended = i == 0
-		resp.Candidates = append(resp.Candidates, cv)
+	rc := demoCandidate(p, demoMerchantFor(p))
+	id := uuid.New()
+	if err := s.insertCandidate(ctx, id, p, scanID, tokenHash, nil, rc, packetNode(p, req), scenario); err != nil {
+		return nil, fmt.Errorf("store demo candidate: %w", err)
 	}
+	cv := candidateView(id, rc, len(p.Items))
+	cv.Recommended = true
+	resp.Candidates = append(resp.Candidates, cv)
 	resp.Mode = resolveMode(len(resp.Candidates))
 	return resp, nil
 }
 
-// demoCandidate prices every packet item at dm (demo merchants stock everything).
+// demoCandidate prices every packet item at dm (the demo merchant stocks everything).
 func demoCandidate(p *Packet, dm demoMerchant) rankedCandidate {
 	dist := float64(dm.distance)
 	fee := dm.deliveryFee
 	rc := rankedCandidate{
 		m: &merchant{
 			key: demoBppID + "|" + dm.id, bppID: demoBppID, providerID: dm.id, providerName: dm.name,
-			distance: &dist, address: dm.address,
+			distance: &dist,
 		},
 		deliveryFee: &fee,
 	}
 	for _, it := range p.Items {
-		unit := math.Round(demoUnitPrice(it)*dm.priceFactor/100) * 100
+		unit := demoUnitPrice(it)
+		image := ""
+		if it.ImageURL != nil {
+			image = *it.ImageURL
+		}
 		rc.lines = append(rc.lines, candidateLine{
-			PacketItemIDs: []string{it.ID}, Name: it.DisplayName, UnitPrice: unit,
+			PacketItemIDs: []string{it.ID}, Name: it.DisplayName, Image: image, UnitPrice: unit,
 			Select: clientsvc.SelectItem{
 				ResourceID: "demo-" + it.ID, OfferID: "demo-offer-" + it.ID, OfferName: it.DisplayName,
 				Quantity: 1, ProviderID: dm.id, ProviderName: dm.name, BppID: demoBppID,
@@ -158,17 +160,9 @@ func (s *Service) quoteDemo(ctx context.Context, c *storedCandidate, lines []can
 	return s.quoteResponse(txnID, c, lines, pricing), nil
 }
 
-// checkoutDemo stands in for init + on_init. In QUOTE_CHANGED, the first
-// checkout raises the first item's price and answers QUOTE_CHANGED like a
-// real changed on_init.
+// checkoutDemo stands in for init + on_init (the demo merchant keeps its prices).
 func (s *Service) checkoutDemo(ctx context.Context, o *storedOrder, mode, unit, name, phone string) (*CheckoutResponse, error) {
 	lines := o.lines
-	changed := false
-	if o.demoScenario == DemoQuoteChanged && o.state == StateQuoted && len(lines) > 0 {
-		changed = true
-		lines = append([]candidateLine(nil), lines...)
-		lines[0].UnitPrice += 1500
-	}
 	pricing := demoPricing(lines, o.deliveryFee)
 	linesJSON, _ := json.Marshal(lines)
 	if _, err := s.pool.Exec(ctx,
@@ -179,15 +173,7 @@ func (s *Service) checkoutDemo(ctx context.Context, o *storedOrder, mode, unit, 
 		return nil, err
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE transactions SET status = 'INIT_RECEIVED', updated_at = now() WHERE transaction_id = $1`, o.txnID)
-	out := &CheckoutResponse{TransactionID: o.txnID.String(), State: StateAwaitingConfirm, ContractID: "demo-" + o.txnID.String()[:8], Pricing: pricing}
-	if changed && o.total != nil && !sameAmount(*o.total, pricing.GrandTotal) {
-		prev := *o.total
-		out.PreviousTotal = &prev
-		e := newErr(409, "QUOTE_CHANGED", "The merchant changed the total, please review it")
-		e.data = out
-		return nil, e
-	}
-	return out, nil
+	return &CheckoutResponse{TransactionID: o.txnID.String(), State: StateAwaitingConfirm, ContractID: "demo-" + o.txnID.String()[:8], Pricing: pricing}, nil
 }
 
 // confirmDemo stands in for confirm + on_confirm.
