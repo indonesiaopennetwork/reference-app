@@ -17,4 +17,7 @@ export const config = {
   // 'key': no Zitadel; the user types the shared access key (the BAP's
   // QR_CONSOLE_KEY) once, and it goes with every call as X-QR-Console-Key.
   accessMode: env.ACCESS_MODE === 'key' ? 'key' : 'zitadel',
+  // The merchant whose catalog the New packet page shows as the oleh-oleh
+  // collection: city chips over a product grid (see qr/OlehOlehCollection.jsx).
+  collectionMerchant: env.COLLECTION_MERCHANT || 'OLEH-OLEH',
 }

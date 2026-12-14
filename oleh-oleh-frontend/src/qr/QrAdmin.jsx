@@ -11,6 +11,7 @@ import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge
 import Shell from '../Shell.jsx';
 import { brandedQrPng, brandedQrSvg, fileSlug, plainQrSvg, svgDataUrl } from './brandedQr.js';
 import { cx, inputClass } from './styles.js';
+import OlehOlehCollection from './OlehOlehCollection.jsx';
 
 // The Oleh-oleh app: two separate sections.
 //   <app>/packets[/new | /<id> | /<id>/edit | /<id>/poster]
@@ -611,6 +612,12 @@ function PacketForm({ id, navigate }) {
   const [errors, setErrors] = useState({});
   const [submitError, setSubmitError] = useState(null);
   const [saving, setSaving] = useState(false);
+  // Where products are picked from: the oleh-oleh collection (city grid,
+  // the default for a new packet) or a search of the whole network.
+  const [source, setSource] = useState(editing ? 'search' : 'collection');
+  // The title last suggested from a city chip, so a later chip can replace it
+  // but never a title typed by hand.
+  const suggestedTitle = useRef('');
 
   useEffect(() => {
     if (!editing) return;
@@ -639,6 +646,18 @@ function PacketForm({ id, navigate }) {
     const items = f.items.filter((_, k) => k !== j);
     return { ...f, items, merchant: items.length ? f.merchant : null };
   });
+  // removeProduct takes a picked product (a search result) out again.
+  const removeProduct = pr => setForm(f => {
+    const items = f.items.filter(it => !(it.match_type === pr.suggested_match.match_type && it.match_value === pr.suggested_match.match_value));
+    return { ...f, items, merchant: items.length ? f.merchant : null };
+  });
+  // A city chip suggests a title ("A Little Piece of Bali") while the title
+  // is empty or still the last suggestion.
+  const suggestTitle = city => {
+    if (!city || (form.title.trim() && form.title !== suggestedTitle.current)) return;
+    suggestedTitle.current = `A Little Piece of ${city}`;
+    set('title', suggestedTitle.current);
+  };
 
   const submit = async e => {
     e.preventDefault();
@@ -674,7 +693,7 @@ function PacketForm({ id, navigate }) {
         </>}>
         {editing
           ? <span className="flex flex-wrap items-center gap-2"><StatusBadge status={packet.status} /><span className="font-mono text-sm">{id}</span></span>
-          : 'Pick one merchant\'s products, set how far it delivers, then save it as a draft and validate it.'}
+          : 'Pick a city\'s oleh-oleh (or search one merchant\'s products), set how far it delivers, then save it as a draft and validate it.'}
       </PageHeader>
 
       {editing && packet.status === 'ACTIVE' && (
@@ -717,7 +736,17 @@ function PacketForm({ id, navigate }) {
 
         <div className="min-w-0">
           <Card title={`Products${form.items.length ? ` · ${form.items.length}` : ''}`}>
-            <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />
+            <div className="mb-4 grid grid-cols-2 gap-1 rounded-full bg-mist p-1" role="group" aria-label="Pick products from">
+              {[['collection', 'Oleh-oleh collection'], ['search', 'Search network']].map(([key, label]) => (
+                <button key={key} type="button" onClick={() => setSource(key)} aria-pressed={source === key}
+                  className={cx('h-8 rounded-full text-xs font-bold transition-all', source === key ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey hover:text-navy')}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {source === 'collection'
+              ? <OlehOlehCollection items={form.items} onAdd={addProduct} onRemove={removeProduct} onCity={suggestTitle} merchant={form.merchant} />
+              : <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />}
             {err('items') && <p className="mt-3 text-sm font-semibold text-rose-700">{err('items')}</p>}
             {form.items.length > 0 && (
               <>
