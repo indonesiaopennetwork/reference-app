@@ -82,6 +82,13 @@ input[type="checkbox"], input[type="range"] { accent-color: var(--color-brand); 
   body { background: #fff; }
 }
 
+/* The Publisher's artwork as the printer gets it: off screen, and alone on
+   the printed page, filling it. */
+.print-art { display: none; }
+@media print {
+  .print-art { display: block; position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+}
+
 /* Toasts rise in from the bottom. */
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(12px); }

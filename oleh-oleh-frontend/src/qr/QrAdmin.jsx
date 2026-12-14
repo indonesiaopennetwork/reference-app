@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Store, Plus, RefreshCw, AlertTriangle, XCircle, Info, Truck, Wallet, Receipt, PauseCircle, Archive, MoreHorizontal, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X, ArrowRight } from 'lucide-react';
 import { basePath } from '../auth.js';
 import { config } from '../config.js';
@@ -11,11 +12,14 @@ import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge
 import Shell from '../Shell.jsx';
 import { brandedQrPng, brandedQrSvg, fileSlug, plainQrSvg, svgDataUrl } from './brandedQr.js';
 import { cx, inputClass } from './styles.js';
+import { PRINT_FORMATS, codeWidthMm, formatArtSvg } from './printFormats.js';
 import OlehOlehCollection from './OlehOlehCollection.jsx';
 
-// The Oleh-oleh app: two separate sections.
+// The Oleh-oleh app: three sections.
 //   <app>/packets[/new | /<id> | /<id>/edit | /<id>/poster]
 //       Packets: create, list and view QR packets (and print them).
+//   <app>/publisher[/<id>]
+//       Publisher: a packet's master QR and print formats, pause or resume.
 //   <app>/simulator[/<id>]
 //       Scan simulator: the demonstration -- pick a packet and run the buyer
 //       flow on a simulated phone, on the real network or as a demo.
@@ -83,21 +87,23 @@ export default function QrAdminPanel() {
   const [route, navigate] = useRoute();
   const [section, a, b] = route.parts;
   const simulating = section === 'simulator';
+  const publishing = section === 'publisher';
   let page;
-  if (simulating) page = a ? <Simulator id={a} navigate={navigate} /> : <SimulatorPicker navigate={navigate} />;
+  if (publishing) page = <Publisher id={a} navigate={navigate} />;
+  else if (simulating) page = a ? <Simulator id={a} navigate={navigate} /> : <SimulatorPicker navigate={navigate} />;
   else if (!a) page = <PacketsList navigate={navigate} query={route.query} />;
   else if (a === 'new') page = <PacketForm navigate={navigate} />;
   else if (b === 'edit') page = <PacketForm id={a} navigate={navigate} />;
   else if (b === 'poster') page = <Poster id={a} navigate={navigate} />;
   else page = <PacketDetail id={a} navigate={navigate} />;
-  const nav = [['/packets', 'Experiences', !simulating], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
+  const nav = [['/packets', 'Experiences', !simulating && !publishing], ['/publisher', 'Publisher', publishing], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
     label, active, href: `${APP}${to}`,
     onClick: e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate(to); } },
   }));
   return (
     <Shell nav={nav}>
       {/* Keyed on the section so switching tabs fades the new page in. */}
-      <div key={simulating ? 'sim' : 'packets'} className="page-in space-y-8">{page}</div>
+      <div key={section || 'packets'} className="page-in space-y-8">{page}</div>
     </Shell>
   );
 }
@@ -998,7 +1004,7 @@ function download(blob, name) {
 // be told apart. Both open the packet's deep link.
 const QR_STYLES = [['branded', 'Branded'], ['plain', 'Plain']];
 
-function QrStudio({ packet, navigate }) {
+function QrStudio({ packet, navigate, title = 'QR code', poster = true }) {
   const [size, setSize] = useState(1024);
   const [style, setStyle] = useState('branded');
   const [copied, setCopied] = useState(false);
@@ -1015,7 +1021,7 @@ function QrStudio({ packet, navigate }) {
   const downloadSvg = () => download(new Blob([svg], { type: 'image/svg+xml' }), `${fileBase}.svg`);
   const copy = async () => { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   return (
-    <Card title="QR code" className="min-w-0 lg:sticky lg:top-24">
+    <Card title={title} className="min-w-0 lg:sticky lg:top-24">
       <div className="space-y-4">
         {/* The code on a soft panel, as demo.ion.id frames its app previews. */}
         <div className="grid grid-cols-2 gap-1 rounded-full bg-mist p-1">
@@ -1048,7 +1054,7 @@ function QrStudio({ packet, navigate }) {
           <Button size="sm" variant="secondary" busy={busy} onClick={downloadPng}><Download className="w-3.5 h-3.5" /> PNG</Button>
           <Button size="sm" variant="secondary" onClick={downloadSvg}><Download className="w-3.5 h-3.5" /> SVG</Button>
         </div>
-        <Button className="w-full" onClick={() => navigate(`/packets/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>
+        {poster && <Button className="w-full" onClick={() => navigate(`/packets/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>}
       </div>
     </Card>
   );
@@ -1585,5 +1591,155 @@ function Poster({ id, navigate }) {
         </footer>
       </article>
     </div>
+  );
+}
+
+/* ─────────────────────────── publisher ───────────────────────────────────── */
+
+// Publisher puts one packet into the world: its master QR (the same code
+// everywhere it is posted), its print formats, and pausing or resuming it.
+// id: the packet; without one, the first published packet (or any).
+function Publisher({ id, navigate }) {
+  const list = useLoad(signal => adminApi.list({ limit: 100 }, signal), []);
+  const packets = (list.data?.packets || []).filter(p => p.status !== 'RETIRED');
+  const chosen = id || (packets.find(p => p.status === 'ACTIVE') || packets[0])?.id;
+  const { data: packet, error, reload, setData } = useLoad(signal => (chosen ? adminApi.get(chosen, signal) : Promise.resolve(null)), [chosen]);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const clearResult = useCallback(() => setResult(null), []);
+  // Put the packet shown by default into the address, so pausing it (it is
+  // then no longer "the first published one") keeps it on screen.
+  useEffect(() => {
+    if (id || !chosen) return;
+    window.history.replaceState({}, '', `${APP}/publisher/${chosen}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, [id, chosen]);
+
+  const act = async action => {
+    setBusy(action);
+    try {
+      const r = await runAction(packet, action);
+      setResult(r);
+      if (r.packet) setData({ ...packet, ...r.packet }); else reload();
+      list.reload();
+    } finally { setBusy(null); }
+  };
+
+  const header = (
+    <PageHeader kicker="Publisher" title={packet ? packet.title : 'Publisher'}
+      actions={packets.length > 1 && (
+        <select value={chosen || ''} onChange={e => navigate(`/publisher/${e.target.value}`)} aria-label="Packet"
+          className={cx(inputClass(false), 'w-auto max-w-[260px] cursor-pointer')}>
+          {packets.map(p => <option key={p.id} value={p.id}>{p.title} · {statusLabel(p.status)}</option>)}
+        </select>
+      )}>
+      {packet ? (
+        <span className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={packet.status} />
+          <span>{packet.status === 'PAUSED' ? 'QR codes show a polite notice.' : packet.status === 'DRAFT' ? 'Not live yet: scans won\'t reach checkout.' : 'Live: scans open the packet.'}</span>
+        </span>
+      ) : 'Print and post a packet\'s QR code.'}
+    </PageHeader>
+  );
+
+  if (list.error) return <ErrorNote error={list.error} title="Could not load packets" />;
+  if (list.loading && !list.data) return <div className="flex justify-center py-16 text-grey"><Spinner className="w-6 h-6" /></div>;
+  if (!chosen) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <Card>
+          <div className="flex flex-col items-center gap-3 py-8 text-center">
+            <p className="font-display text-[15px] font-bold text-ink">No packets to publish yet</p>
+            <p className="max-w-md text-sm text-grey">Create a packet first; its QR code and print formats appear here.</p>
+            <Button onClick={() => navigate('/packets/new')}><Plus className="w-4 h-4" /> Create a packet</Button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+  if (error) return <div className="space-y-5">{header}<ErrorNote error={error} title="Could not load packet" /></div>;
+  if (!packet) return <div className="space-y-5">{header}<div className="flex justify-center py-16 text-grey"><Spinner className="w-6 h-6" /></div></div>;
+
+  const next = packet.status === 'ACTIVE' ? 'pause' : (packet.status === 'DRAFT' || packet.status === 'PAUSED') ? 'validate' : null;
+  const nextLabel = { pause: 'Pause packet', validate: packet.status === 'PAUSED' ? 'Resume packet' : 'Check and publish' }[next];
+
+  return (
+    <div className="space-y-[14px]">
+      <div className="print:hidden space-y-[14px]">
+        {header}
+        <div className="flex flex-wrap gap-2">
+          {next && <Button variant={next === 'pause' ? 'secondary' : 'primary'} busy={busy === next} disabled={Boolean(busy)} onClick={() => act(next)}>
+            {next === 'pause' ? <PauseCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />} {nextLabel}
+          </Button>}
+          <Button variant="secondary" onClick={() => navigate(`/packets/${packet.id}`)}>Open packet</Button>
+        </div>
+        <ActionResult result={result} onClose={clearResult} />
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-2">
+            <QrStudio packet={packet} navigate={navigate} title="Master QR" poster={false} />
+            <p className="px-1 text-[13px] leading-[1.45] text-grey">One code for every place it is posted. It opens the packet, so changing the products never needs a reprint.</p>
+          </div>
+          <Formats packet={packet} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Formats: the packet's QR laid out for each print format, previewed, then
+// printed at its paper size or saved as a PNG.
+function Formats({ packet }) {
+  const [key, setKey] = useState(PRINT_FORMATS[0].key);
+  const [busy, setBusy] = useState(false);
+  const format = PRINT_FORMATS.find(f => f.key === key);
+  const svg = useMemo(() => formatArtSvg(packet, format), [packet, format]);
+  const mm = useMemo(() => codeWidthMm(packet, format), [packet, format]);
+  const fileBase = [fileSlug(packet.title), format.key].filter(Boolean).join('-');
+
+  // Prints the artwork alone, on a page of the format's size.
+  const print = () => {
+    const page = document.createElement('style');
+    page.textContent = `@page { size: ${format.mm[0]}mm ${format.mm[1]}mm; margin: 0; }`;
+    document.head.appendChild(page);
+    const done = () => { page.remove(); window.removeEventListener('afterprint', done); };
+    window.addEventListener('afterprint', done);
+    window.print();
+  };
+  const savePng = async () => {
+    setBusy(true);
+    try { download(await brandedQrPng(svg, format.px[0]), `${fileBase}-${format.px.join('x')}.png`); } finally { setBusy(false); }
+  };
+  const saveSvg = () => download(new Blob([svg], { type: 'image/svg+xml' }), `${fileBase}.svg`);
+
+  return (
+    <Card title="Formats">
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Format">
+          {PRINT_FORMATS.map(f => <Chip key={f.key} active={f.key === key} onClick={() => setKey(f.key)}>{f.label}</Chip>)}
+        </div>
+        <p className="text-[13px] leading-[1.45] text-grey">
+          {format.note}{mm ? ` The code prints about ${mm} mm wide.` : ''}
+        </p>
+        <div className="grid place-items-center rounded-2xl bg-mist p-5">
+          <img src={svgDataUrl(svg)} alt={`${format.label} for ${packet.title}`}
+            className="w-full max-w-[300px] rounded-sm shadow-[0_14px_40px_rgba(26,43,76,0.16)]" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {format.mm
+            ? <Button onClick={print}><Printer className="w-4 h-4" /> Print {format.paper}</Button>
+            : <Button busy={busy} onClick={savePng}><Download className="w-4 h-4" /> PNG {format.px.join(' × ')}</Button>}
+          <Button variant="secondary" onClick={saveSvg}><Download className="w-4 h-4" /> SVG</Button>
+        </div>
+        {packet.status !== 'ACTIVE' && (
+          <p className="text-[13px] text-warn-ink">This packet is {statusLabel(packet.status).toLowerCase()}: a printed code shows a notice instead of the packet until it is published.</p>
+        )}
+      </div>
+      {/* What the printer gets: the artwork alone, filling the page. */}
+      {createPortal(
+        <img src={svgDataUrl(svg)} alt="" className="print-art" />,
+        document.body,
+      )}
+    </Card>
   );
 }
