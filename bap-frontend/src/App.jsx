@@ -2651,7 +2651,7 @@ const tourSteps = t => [
 ];
 
 export default function App() {
-  const { t, chosen: langChosen } = useI18n();
+  const { t } = useI18n();
   const steps = useMemo(() => tourSteps(t), [t]);
   const [catalog, setCatalog] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -2808,13 +2808,12 @@ export default function App() {
 
   /* ── Guided tour ──────────────────────────────────────────────────────── */
   // Opens by itself on a buyer's first visit; "Tour" in the header reruns it.
-  // First visit: the tour starts once a language has been picked.
   useEffect(() => {
-    if (!authReady || !langChosen) return;
+    if (!authReady) return;
     let done = false;
     try { done = localStorage.getItem(TOUR_DONE_KEY) === '1'; } catch { /* storage blocked */ }
     if (!done) setTourOpen(true);
-  }, [authReady, langChosen]);
+  }, [authReady]);
   const closeTour = useCallback(() => {
     setTourOpen(false);
     try { localStorage.setItem(TOUR_DONE_KEY, '1'); } catch { /* storage blocked */ }

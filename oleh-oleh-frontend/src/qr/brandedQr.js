@@ -31,16 +31,53 @@ function bagPath(tl, tr, br, bl, r) {
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+// The packet's name, printed above the code so printed QRs can be told
+// apart, on one line, or two for a long name.
+const TITLE_WIDTH = 900; // of the 1000-wide image
+const CHAR_EM = 0.58; // rough average glyph width of the bold font, in ems
+const fits = (t, size) => t.length * CHAR_EM * size <= TITLE_WIDTH;
+
+// cut shortens text to fit at size, ending in an ellipsis.
+function cut(text, size) {
+  if (fits(text, size)) return text;
+  const max = Math.floor(TITLE_WIDTH / (CHAR_EM * size)) - 1;
+  return `${text.slice(0, max).trimEnd()}…`;
+}
+
+// titleBlock lays the name out: one line, shrinking from 68 down to 52;
+// else two lines split at the word nearest the middle, shrinking down to
+// 44, the second line cut with an ellipsis if still too long. Returns the
+// SVG text and the height it takes (the band the code moves down by).
+function titleBlock(title) {
+  const text = String(title).trim().replace(/\s+/g, ' ');
+  const line = (t, y, size) => `<text x="500" y="${y}" text-anchor="middle" font-family="${FONT}" font-size="${size}" font-weight="800" fill="${NAVY}">${esc(t)}</text>`;
+  for (let size = 68; size >= 52; size -= 2) {
+    if (fits(text, size)) return { svg: line(text, 105, size), band: 150 };
+  }
+  const words = text.split(' ');
+  const gap = i => Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length);
+  let best = 1;
+  for (let i = 2; i < words.length; i++) if (gap(i) < gap(best)) best = i;
+  const a = words.slice(0, best).join(' ');
+  const b = words.slice(best).join(' ');
+  let size = 60;
+  while (size > 44 && !(fits(a, size) && fits(b, size))) size -= 2;
+  return { svg: line(cut(a, size), 95, size) + line(cut(b, size), 95 + size * 1.15, size), band: Math.round(130 + size * 1.15) };
+}
+
 // brandedQrSvg returns the branded QR as SVG markup. caption: false leaves
-// out the text under the bag (just the bag and its code).
-export function brandedQrSvg(url, { caption = true } = {}) {
+// out the text under the bag (just the bag and its code). title: the
+// packet's name, printed above the bag (omitted when empty).
+export function brandedQrSvg(url, { caption = true, title = '' } = {}) {
   const qr = qrcode(0, 'H');
   qr.addData(url);
   qr.make();
   const n = qr.getModuleCount();
 
   const W = 1000;
-  const H = caption ? 1290 : 940;
+  const head = title ? titleBlock(title) : { svg: '', band: 0 };
+  const top = head.band;
+  const H = (caption ? 1290 : 940) + top;
   // The code's square inside the bag.
   const qrSize = 480;
   const x0 = (W - qrSize) / 2;
@@ -97,18 +134,58 @@ export function brandedQrSvg(url, { caption = true } = {}) {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
     + `<title>${esc(url)}</title>`
     + `<rect width="${W}" height="${H}" fill="#fff"/>`
+    + head.svg
+    + `<g transform="translate(0 ${top})">`
     + `<path d="${bag}" fill="#fff" stroke="${NAVY}" stroke-width="34" stroke-linejoin="round"/>`
     + handle
     + `<g fill="${NAVY}">${modules}</g>`
     + finder(0, 0) + finder(0, n - 7) + finder(n - 7, 0)
     + cart
     + text
+    + '</g></svg>';
+}
+
+// plainQrSvg returns a plain black-on-white code for url, with the usual
+// four-module quiet zone, and the packet's name above it when title is set.
+// Same link as the branded one; error correction M, as qr-service's own.
+export function plainQrSvg(url, { title = '' } = {}) {
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  const n = qr.getModuleCount();
+  const W = 1000;
+  const m = W / (n + 8);
+  const head = title ? titleBlock(title) : { svg: '', band: 0 };
+  const top = head.band;
+  let modules = '';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (!qr.isDark(r, c)) continue;
+      let e = c;
+      while (e + 1 < n && qr.isDark(r, e + 1)) e++;
+      modules += `<rect x="${((c + 4) * m).toFixed(2)}" y="${(top + (r + 4) * m).toFixed(2)}" width="${((e - c + 1) * m + 0.4).toFixed(2)}" height="${(m + 0.4).toFixed(2)}"/>`;
+      c = e;
+    }
+  }
+  const H = W + top;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
+    + `<title>${esc(url)}</title>`
+    + `<rect width="${W}" height="${H}" fill="#fff"/>`
+    + head.svg
+    + `<g fill="#000">${modules}</g>`
     + '</svg>';
+}
+
+// fileSlug turns a packet's name into a file-name part:
+// "Kos Melati – Paket Malam" -> "kos-melati-paket-malam".
+export function fileSlug(title) {
+  return String(title || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 
 export const svgDataUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
-// brandedQrPng draws the SVG onto a canvas `width` pixels wide.
+// brandedQrPng draws an SVG (branded or plain) onto a canvas `width` pixels wide.
 export function brandedQrPng(svg, width) {
   return new Promise((resolve, reject) => {
     const img = new Image();

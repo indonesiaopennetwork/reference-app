@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Store, Plus, RefreshCw, AlertTriangle, XCircle, Info, Truck, Wallet, Receipt, PauseCircle, Archive, MoreHorizontal, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X, ArrowRight } from 'lucide-react';
 import { basePath } from '../auth.js';
 import { config } from '../config.js';
@@ -9,7 +9,7 @@ import {
 } from './domain.js';
 import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge, Tag } from './ui.jsx';
 import Shell from '../Shell.jsx';
-import { brandedQrPng, brandedQrSvg, svgDataUrl } from './brandedQr.js';
+import { brandedQrPng, brandedQrSvg, fileSlug, plainQrSvg, svgDataUrl } from './brandedQr.js';
 import { cx, inputClass } from './styles.js';
 
 // The Oleh-oleh app: two separate sections.
@@ -775,8 +775,9 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// The two looks a packet's QR comes in: the branded bag (drawn here) or
-// qr-service's plain code. Both open the packet's deep link.
+// The two looks a packet's QR comes in: the branded bag or a plain code,
+// both drawn here with the packet's name above the code so printed QRs can
+// be told apart. Both open the packet's deep link.
 const QR_STYLES = [['branded', 'Branded'], ['plain', 'Plain']];
 
 function QrStudio({ packet, navigate }) {
@@ -785,14 +786,15 @@ function QrStudio({ packet, navigate }) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const branded = style === 'branded';
-  const svg = branded ? brandedQrSvg(packet.deep_link_url) : null;
-  const png = useBlobUrl(signal => (branded ? null : adminApi.qrPng(packet.id, size, signal)), [packet.id, size, branded]);
+  const svg = useMemo(() => (branded ? brandedQrSvg : plainQrSvg)(packet.deep_link_url, { title: packet.title }),
+    [branded, packet.deep_link_url, packet.title]);
+  // Files named after the packet: kos-melati-paket-malam-<id>[-plain].png
+  const fileBase = [fileSlug(packet.title), packet.id].filter(Boolean).join('-') + (branded ? '' : '-plain');
   const downloadPng = async () => {
-    if (!branded) { download(png.blob, `packet-${packet.id}-${size}.png`); return; }
     setBusy(true);
-    try { download(await brandedQrPng(svg, size), `packet-${packet.id}-branded-${size}.png`); } finally { setBusy(false); }
+    try { download(await brandedQrPng(svg, size), `${fileBase}-${size}.png`); } finally { setBusy(false); }
   };
-  const downloadSvg = async () => download(branded ? new Blob([svg], { type: 'image/svg+xml' }) : await adminApi.qrSvg(packet.id), `packet-${packet.id}${branded ? '-branded' : ''}.svg`);
+  const downloadSvg = () => download(new Blob([svg], { type: 'image/svg+xml' }), `${fileBase}.svg`);
   const copy = async () => { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   return (
     <Card title="QR code" className="min-w-0 lg:sticky lg:top-24">
@@ -807,11 +809,8 @@ function QrStudio({ packet, navigate }) {
           ))}
         </div>
         <div className="grid place-items-center rounded-2xl bg-gradient-to-br from-mist to-[#E9EEF5] p-6">
-          <div className={cx('grid w-full place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', branded ? 'max-w-[230px]' : 'aspect-square max-w-[220px]')}>
-            {branded ? <img src={svgDataUrl(svg)} alt={`QR code for ${packet.title}`} className="w-full" />
-              : png.url ? <img src={png.url} alt={`QR code for ${packet.title}`} className="h-full w-full object-contain" />
-              : png.error ? <p className="p-4 text-center text-sm text-rose-600">{png.error.message}</p>
-                : <Spinner className="w-6 h-6 text-slate-400" />}
+          <div className={cx('grid w-full place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', branded ? 'max-w-[230px]' : 'max-w-[220px]')}>
+            <img src={svgDataUrl(svg)} alt={`QR code for ${packet.title}`} className="w-full" />
           </div>
         </div>
         <div>
@@ -828,7 +827,7 @@ function QrStudio({ packet, navigate }) {
             className="min-h-[32px] cursor-pointer rounded-full bg-white px-3 text-xs font-bold text-navy shadow-[inset_0_0_0_1px_rgba(26,43,76,0.28)] outline-none">
             {[256, 512, 1024, 2048].map(s => <option key={s} value={s}>{s}px</option>)}
           </select>
-          <Button size="sm" variant="secondary" disabled={!branded && !png.blob} busy={busy} onClick={downloadPng}><Download className="w-3.5 h-3.5" /> PNG</Button>
+          <Button size="sm" variant="secondary" busy={busy} onClick={downloadPng}><Download className="w-3.5 h-3.5" /> PNG</Button>
           <Button size="sm" variant="secondary" onClick={downloadSvg}><Download className="w-3.5 h-3.5" /> SVG</Button>
         </div>
         <Button className="w-full" onClick={() => navigate(`/packets/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>
