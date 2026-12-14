@@ -262,16 +262,16 @@ func (h *Handler) HandleSupport(c *gin.Context) {
 //
 //	@Summary		A QR order's Beckn messages
 //	@ID				qrOrderBecknMessages
-//	@Description	Every Beckn message the BAP logged for the order (select, on_select, init, …), oldest first. Login required.
+//	@Description	Every Beckn message the BAP logged for the order (select, on_select, init, …), oldest first. Login, or the console access key, required.
 //	@Tags			qr
 //	@Produce		json
 //	@Param			id	path		string	true	"Transaction id"
+//	@Param			X-QR-Console-Key	header	string	false	"Shared access key (QR_CONSOLE_KEY), in place of a login"
 //	@Success		200	{array}		BecknMessage
 //	@Security		BearerAuth
 //	@Router			/api/v1/qr/orders/{id}/beckn [get]
 func (h *Handler) HandleBecknMessages(c *gin.Context) {
-	if subject(c) == nil {
-		fail(c, h.svc, newErr(401, "LOGIN_REQUIRED", "Log in to see Beckn messages"))
+	if h.authorizeConsole(c, "Log in to see Beckn messages") == consoleDenied {
 		return
 	}
 	msgs, err := h.svc.BecknMessages(c.Request.Context(), c.Param("id"))

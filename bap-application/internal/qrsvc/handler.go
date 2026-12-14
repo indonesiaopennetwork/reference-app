@@ -67,7 +67,8 @@ const (
 )
 
 // authorizeConsole lets a packet console call through on a logged-in user,
-// or on the shared access key when QR_CONSOLE_KEY is set. On denial it has
+// or on the shared access key when QR_CONSOLE_KEY is set. Every console-only
+// route uses it: admin/*, packet-orders, products and orders/:id/beckn. On denial it has
 // already written the 401.
 func (h *Handler) authorizeConsole(c *gin.Context, loginMsg string) consoleAccess {
 	if key := c.GetHeader(ConsoleKeyHeader); key != "" {
