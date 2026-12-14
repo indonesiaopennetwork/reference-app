@@ -46,7 +46,7 @@ export function validGTIN(s) {
 /** Client-side mirror of qr-service's rules: {formKey: message}. */
 export function validatePacketForm(f) {
   const e = {};
-  if (!f.title.trim()) e.title = 'Title is required';
+  if (!f.title.trim()) e.title = 'Give the packet a name';
   else if (f.title.length > 120) e.title = 'Max 120 characters';
   const r = Number(f.radius_meters);
   if (!Number.isInteger(r) || r < 100 || r > 25000) e.radius_meters = 'Whole meters, 100 to 25000';

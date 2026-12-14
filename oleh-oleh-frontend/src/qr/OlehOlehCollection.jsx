@@ -21,9 +21,10 @@ const ALL = 'All';
 //   onCity(c)   a chip was picked: the city, or null for All
 //   merchant    the packet's merchant ({bpp_id, provider_id}) or null; when
 //               it is another merchant, the grid can't add to the packet
-export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, merchant }) {
+//   initialCity the city chip to open on (All when the catalog has none of it)
+export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, merchant, initialCity }) {
   const [state, setState] = useState({ loading: true, error: null, products: [] });
-  const [city, setCity] = useState(ALL);
+  const [picked, setCity] = useState(initialCity || ALL);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -41,6 +42,8 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
     return Object.keys(n).sort((a, b) => (a === 'Other') - (b === 'Other') || n[b] - n[a] || a.localeCompare(b))
       .map(c => ({ name: c, count: n[c] }));
   }, [state.products]);
+  // The chosen chip, or All when the catalog has no such city.
+  const city = picked === ALL || cities.some(c => c.name === picked) ? picked : ALL;
 
   const own = state.products[0];
   const blocked = Boolean(merchant && own && (merchant.bpp_id !== own.bpp_id || merchant.provider_id !== own.provider_id));
@@ -100,7 +103,7 @@ export default function OlehOlehCollection({ items, onAdd, onRemove, onCity, mer
       </div>
 
       {/* Scrolls inside the card, so the form stays in view. */}
-      <ul className="-mx-1 grid max-h-[640px] grid-cols-2 gap-3 overflow-y-auto px-1 pb-1">
+      <ul className="-mx-1 grid max-h-[640px] grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 overflow-y-auto px-1 pb-1">
         {shown.map(pr => {
           const on = inPacket(pr);
           return (
