@@ -756,6 +756,7 @@ If something fails:
 | qr-service code changed | `task redeploy:qr-service` |
 | New migration in `ion-qr-code/db/migrations` | `task redeploy:migrate-qr`, then `task redeploy:qr-service` |
 | Rotate the shared admin token | `cd terraform && terraform apply -replace=random_password.qr_admin_token`, then `task redeploy:qr-service` **and** `task redeploy:bap`. Both must restart to read the new `latest` version. |
+| A frontend's runtime URL changed in Terraform (e.g. landing-page's `QR_URL`, the Oleh-oleh card's link, or ion-landing-page's `QR_FRONTEND_URL`) | `cd terraform && terraform apply -target=google_cloud_run_v2_service.landing_page -target=google_cloud_run_v2_service.ion_landing_page`. The deploy workflow only rolls out images, so env changes need this apply. Until then the landing page works out Oleh-oleh's link from its own address (`<its path>/oleh-oleh`, see landing-page/src/config.js) instead of using `http://localhost:3004`. |
 | Custom QR domain (before printing real QRs) | Verify the domain in Search Console. Set `qr_domain = "qr.<domain>"` in tfvars, run `terraform plan` → `task deploy:full-apply`, then create the records from `terraform output qr_domain_dns_records` |
 
 ### Switching qr-service to production
