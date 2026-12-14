@@ -6,11 +6,25 @@
 // dev-fallback convention in this repo.
 const env = typeof window !== 'undefined' ? window.__env__ || {} : {}
 
+// Oleh-oleh's address when QR_URL isn't set: locally its own port; in the
+// cloud it sits next to this app (ion-landing-page serves it at
+// <this app's path>oleh-oleh), so a deployment whose landing-page service
+// never got QR_URL still links there instead of to localhost. No trailing
+// slash: the card adds /?token=…. The URL goes through a variable for the
+// reason given on basePath below.
+function defaultQrUrl() {
+  if (typeof window === 'undefined') return 'http://localhost:3004'
+  const { hostname, origin } = window.location
+  if (hostname === 'localhost' || hostname === '127.0.0.1') return 'http://localhost:3004'
+  const here = import.meta.url
+  return `${origin}${new URL('..', here).pathname}oleh-oleh`
+}
+
 export const config = {
   bapUrl: env.BAP_URL || 'http://localhost:3000',
   bppUrl: env.BPP_URL || 'http://localhost:3001',
   // Oleh-oleh: the QR packet console (oleh-oleh-frontend).
-  qrUrl: env.QR_URL || 'http://localhost:3004',
+  qrUrl: env.QR_URL || defaultQrUrl(),
   bppApiUrl: env.BPP_API_URL || 'http://localhost:8080',
   zitadelIssuer: env.ZITADEL_ISSUER || 'http://localhost:8090',
   zitadelClientId: env.ZITADEL_CLIENT_ID || '',
