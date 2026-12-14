@@ -256,6 +256,14 @@ definitions:
         items:
           $ref: '#/definitions/clientsvc.SelectItem'
         type: array
+      performance:
+        allOf:
+        - $ref: '#/definitions/clientsvc.SelectPerformance'
+        description: |-
+          How the order reaches the buyer, when already known (the QR checkout
+          asks before quoting): the seller prices delivery from it (none for a
+          pickup, by postal zone for a delivery). Omitted, select carries the
+          usual placeholder delivery.
     required:
     - items
     type: object
@@ -673,6 +681,22 @@ definitions:
       resource_id:
         type: string
     type: object
+  clientsvc.SelectPerformance:
+    properties:
+      address_locality:
+        type: string
+      mode:
+        description: DELIVERY or SELF_PICKUP (IONTradePerformance performanceMode).
+        enum:
+        - DELIVERY
+        - SELF_PICKUP
+        type: string
+      postal_code:
+        type: string
+      street_address:
+        description: Where it goes (delivery) or is collected (pickup).
+        type: string
+    type: object
   clientsvc.SelectResponse:
     properties:
       transaction_id:
@@ -680,6 +704,722 @@ definitions:
         type: string
     required:
     - transaction_id
+    type: object
+  qrsvc.BecknMessage:
+    properties:
+      ack_status:
+        enum:
+        - ACK
+        - NACK
+        type: string
+      action:
+        example: on_select
+        type: string
+      at:
+        type: string
+      direction:
+        enum:
+        - OUTBOUND
+        - INBOUND
+        type: string
+      duration_ms:
+        type: integer
+      error:
+        type: string
+    type: object
+  qrsvc.BreakupLine:
+    properties:
+      amount:
+        type: number
+      title:
+        type: string
+      type:
+        type: string
+    type: object
+  qrsvc.CancelRequest:
+    properties:
+      reason_code:
+        example: CHANGE_OF_MIND
+        type: string
+    required:
+    - reason_code
+    type: object
+  qrsvc.CandidateView:
+    properties:
+      address:
+        type: string
+      bpp_id:
+        type: string
+      candidate_id:
+        format: uuid
+        type: string
+      currency:
+        type: string
+      delivery_fee:
+        description: The seller's per-order delivery fee from its offers; null when
+          none stated.
+        type: number
+      distance_meters:
+        description: Null when the merchant's catalog states no location.
+        type: integer
+      estimated_subtotal:
+        description: One of each item it sells.
+        type: number
+      items_covered:
+        type: integer
+      items_total:
+        type: integer
+      lines:
+        items:
+          $ref: '#/definitions/qrsvc.LineView'
+        type: array
+      missing_items:
+        description: |-
+          The packet items (display names) this merchant doesn't sell; empty
+          when it has them all.
+        items:
+          type: string
+        type: array
+      provider_id:
+        type: string
+      provider_name:
+        type: string
+      recommended:
+        type: boolean
+    type: object
+  qrsvc.CheckoutRequest:
+    properties:
+      buyer_email:
+        type: string
+      buyer_name:
+        type: string
+      buyer_phone:
+        example: "081234567890"
+        type: string
+      fulfillment_mode:
+        enum:
+        - DELIVERY_TO_QR_NODE
+        - SELF_PICKUP
+        type: string
+      pickup_point_id:
+        description: |-
+          SELF_PICKUP only (required): the collection centre (settings'
+          pickup_points[].id).
+        example: BALI_DPS
+        type: string
+      postal_code:
+        description: 'Delivery only (required): the 5-digit Indonesian postal code.'
+        example: "16424"
+        type: string
+      transaction_id:
+        format: uuid
+        type: string
+      unit_label:
+        description: |-
+          Delivery only (required): the delivery address. With a scan location
+          it is the house number, room or landmark there (e.g. "Kos Melati
+          kamar 12"); without one, the full address.
+        type: string
+    required:
+    - buyer_name
+    - buyer_phone
+    - fulfillment_mode
+    - transaction_id
+    type: object
+  qrsvc.CheckoutResponse:
+    properties:
+      contract_id:
+        type: string
+      previous_total:
+        description: 'Set on QUOTE_CHANGED: the total the buyer saw before.'
+        type: number
+      pricing:
+        $ref: '#/definitions/qrsvc.Pricing'
+      state:
+        type: string
+      transaction_id:
+        format: uuid
+        type: string
+    type: object
+  qrsvc.CoverageItem:
+    properties:
+      display_name:
+        type: string
+      match_type:
+        enum:
+        - GTIN
+        - ION_SKU
+        - TEXT_QUERY
+        type: string
+      match_value:
+        type: string
+    required:
+    - display_name
+    - match_type
+    - match_value
+    type: object
+  qrsvc.CoverageProvider:
+    properties:
+      bpp_id:
+        type: string
+      distance_meters:
+        description: -1 when the merchant's catalog states no location.
+        type: integer
+      provider_id:
+        type: string
+      provider_name:
+        type: string
+    type: object
+  qrsvc.CoverageRequest:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/qrsvc.CoverageItem'
+        minItems: 1
+        type: array
+      merchant:
+        allOf:
+        - $ref: '#/definitions/qrsvc.PacketMerchant'
+        description: 'Set for a merchant packet: only that merchant counts.'
+    required:
+    - items
+    type: object
+  qrsvc.CoverageResponse:
+    properties:
+      eligible_providers:
+        description: Merchants stocking every item (anywhere on the network).
+        items:
+          $ref: '#/definitions/qrsvc.CoverageProvider'
+        type: array
+      missing_items:
+        description: Empty when some merchant stocks everything.
+        items:
+          type: string
+        type: array
+    type: object
+  qrsvc.ErrorResponse:
+    properties:
+      code:
+        description: |-
+          Machine-readable: PACKET_NOT_FOUND, PACKET_NOT_ACTIVE, QR_NOT_CONFIGURED,
+          QR_SERVICE_UNAVAILABLE, INVALID_GUEST_TOKEN, CANDIDATE_EXPIRED,
+          QUOTE_UNAVAILABLE, QUOTE_TIMEOUT, QUOTE_CHANGED, INVALID_STATE,
+          INVALID_PHONE, UNIT_REQUIRED, NODE_DELIVERY_NOT_ALLOWED,
+          DISCOVERY_FAILED, BECKN_FAILED, ...
+        type: string
+      data:
+        type: object
+      error:
+        type: string
+    type: object
+  qrsvc.LineView:
+    properties:
+      image:
+        type: string
+      name:
+        type: string
+      offer_name:
+        type: string
+      packet_item_id:
+        type: string
+      quantity:
+        type: integer
+      subtotal:
+        type: number
+      unit_price:
+        type: number
+    type: object
+  qrsvc.OrderView:
+    properties:
+      buyer_name:
+        type: string
+      contract_id:
+        type: string
+      created_at:
+        type: string
+      currency:
+        type: string
+      demo_scenario:
+        type: string
+      fulfillment_mode:
+        type: string
+      fulfillment_status:
+        description: The seller's fulfilment stage from its latest contract (e.g.
+          PACKED).
+        type: string
+      last_error:
+        type: string
+      lines:
+        items:
+          $ref: '#/definitions/qrsvc.LineView'
+        type: array
+      node:
+        $ref: '#/definitions/qrsvc.node'
+      packet_id:
+        type: string
+      payment_status:
+        description: |-
+          PaymentStatus is the latest DOKU payment attempt (PENDING, PAID, FAILED,
+          EXPIRED) while the order is AWAITING_PAYMENT; empty when none was made.
+        type: string
+      payment_url:
+        description: |-
+          PaymentURL is DOKU's hosted payment page, only in the place-order
+          answer that started a payment: the buyer's browser goes there.
+        type: string
+      provider_name:
+        type: string
+      state:
+        type: string
+      total:
+        type: number
+      transaction_id:
+        format: uuid
+        type: string
+      transaction_status:
+        type: string
+      unit_label:
+        type: string
+      updated_at:
+        type: string
+    type: object
+  qrsvc.PacketItem:
+    properties:
+      display_name:
+        type: string
+      id:
+        type: string
+      image_url:
+        description: The product's picture and price when it was picked (merchant
+          packets).
+        type: string
+      match_type:
+        enum:
+        - GTIN
+        - ION_SKU
+        - TEXT_QUERY
+        type: string
+      match_value:
+        type: string
+      price:
+        type: number
+      sort_order:
+        type: integer
+    type: object
+  qrsvc.PacketMerchant:
+    properties:
+      bpp_id:
+        type: string
+      name:
+        type: string
+      provider_id:
+        type: string
+    required:
+    - bpp_id
+    - provider_id
+    type: object
+  qrsvc.PacketOrder:
+    properties:
+      created_at:
+        type: string
+      currency:
+        type: string
+      demo_scenario:
+        description: Set for a simulator demo checkout (no Beckn calls).
+        type: string
+      distance_meters:
+        description: How far the merchant was from the buyer; nil when it states no
+          location.
+        type: integer
+      fulfillment_mode:
+        type: string
+      last_error:
+        type: string
+      packet_version:
+        type: integer
+      provider_name:
+        type: string
+      scan_area:
+        description: |-
+          Where the buyer scanned, which is the delivery point: its area name
+          (may be empty) and coordinates. A packet works anywhere, so this is
+          how the console tells its orders apart.
+        type: string
+      scan_lat:
+        type: number
+      scan_lon:
+        type: number
+      state:
+        type: string
+      total:
+        type: number
+      transaction_id:
+        format: uuid
+        type: string
+      transaction_status:
+        type: string
+      unit_label:
+        type: string
+    type: object
+  qrsvc.PacketView:
+    properties:
+      allow_node_as_delivery:
+        type: boolean
+      format_type:
+        type: string
+      id:
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/qrsvc.PacketItem'
+        type: array
+      merchant:
+        allOf:
+        - $ref: '#/definitions/qrsvc.PacketMerchant'
+        description: |-
+          The merchant the packet orders from; null for older packets, which
+          order from any nearby merchant stocking the items.
+      min_basket_value:
+        type: number
+      radius_meters:
+        type: integer
+      status:
+        type: string
+      title:
+        type: string
+      version:
+        type: integer
+    type: object
+  qrsvc.PickupPoint:
+    properties:
+      address:
+        type: string
+      city:
+        example: Badung, Bali
+        type: string
+      hours:
+        example: Daily 06:00–22:00
+        type: string
+      id:
+        example: BALI_DPS
+        type: string
+      lat:
+        type: number
+      lon:
+        type: number
+      name:
+        example: Bali Airport Collection Center
+        type: string
+      postal_code:
+        example: "80361"
+        type: string
+    type: object
+  qrsvc.PlaceOrderRequest:
+    properties:
+      expected_amount:
+        description: The total the buyer agreed to; must equal the order's current
+          total.
+        type: number
+    required:
+    - expected_amount
+    type: object
+  qrsvc.Pricing:
+    properties:
+      breakup:
+        items:
+          $ref: '#/definitions/qrsvc.BreakupLine'
+        type: array
+      currency:
+        type: string
+      delivery_fee:
+        type: number
+      grand_total:
+        type: number
+      items_subtotal:
+        type: number
+      tax:
+        type: number
+    type: object
+  qrsvc.ProductResult:
+    properties:
+      bpp_id:
+        type: string
+      currency:
+        type: string
+      display_name:
+        description: |-
+          The packet item this product becomes when picked: ION_SKU with the
+          resource id, in a packet whose merchant is this product's
+          (bpp_id + provider_id). display_name is the full product name.
+        type: string
+      distance_meters:
+        description: -1 when the merchant's catalog states no location, or no location
+          was given.
+        type: integer
+      gtin:
+        type: string
+      image:
+        type: string
+      name:
+        type: string
+      price:
+        type: number
+      provider_id:
+        type: string
+      provider_name:
+        type: string
+      resource_id:
+        type: string
+      short_desc:
+        type: string
+      suggested_match:
+        properties:
+          match_type:
+            enum:
+            - ION_SKU
+            type: string
+          match_value:
+            type: string
+        type: object
+    type: object
+  qrsvc.ProductSearchResponse:
+    properties:
+      near_location:
+        description: True when results were limited to the radius around lat/lon.
+        type: boolean
+      products:
+        items:
+          $ref: '#/definitions/qrsvc.ProductResult'
+        type: array
+    type: object
+  qrsvc.QuoteFulfillment:
+    properties:
+      mode:
+        enum:
+        - DELIVERY_TO_QR_NODE
+        - SELF_PICKUP
+        type: string
+      pickup_point_id:
+        description: 'Pickup: the collection centre (settings'' pickup_points[].id).'
+        example: BALI_DPS
+        type: string
+      postal_code:
+        description: 'Delivery: the buyer''s 5-digit postal code.'
+        example: "16424"
+        type: string
+    required:
+    - mode
+    type: object
+  qrsvc.QuoteItem:
+    properties:
+      packet_item_id:
+        type: string
+      quantity:
+        maximum: 999
+        minimum: 1
+        type: integer
+    required:
+    - packet_item_id
+    - quantity
+    type: object
+  qrsvc.QuoteRequest:
+    properties:
+      candidate_id:
+        format: uuid
+        type: string
+      fulfillment:
+        allOf:
+        - $ref: '#/definitions/qrsvc.QuoteFulfillment'
+        description: |-
+          How the order reaches the buyer. The seller prices delivery from it:
+          none for a pickup, by postal zone for a delivery. Checkout must then
+          use the same. Without it the seller's flat delivery fee applies.
+      items:
+        description: |-
+          What the buyer chose from the candidate's lines. Their product subtotal
+          must reach the packet's minimum basket.
+        items:
+          $ref: '#/definitions/qrsvc.QuoteItem'
+        minItems: 1
+        type: array
+    required:
+    - candidate_id
+    - items
+    type: object
+  qrsvc.QuoteResponse:
+    properties:
+      lines:
+        items:
+          $ref: '#/definitions/qrsvc.LineView'
+        type: array
+      merchant:
+        $ref: '#/definitions/qrsvc.CandidateView'
+      node:
+        $ref: '#/definitions/qrsvc.node'
+      pricing:
+        $ref: '#/definitions/qrsvc.Pricing'
+      state:
+        type: string
+      transaction_id:
+        format: uuid
+        type: string
+    type: object
+  qrsvc.RateRequest:
+    properties:
+      feedback:
+        type: string
+      rating:
+        maximum: 5
+        minimum: 1
+        type: integer
+    required:
+    - rating
+    type: object
+  qrsvc.ResolveRequest:
+    properties:
+      area_label:
+        description: |-
+          The area name at that location (the page's reverse geocode), shown
+          to the buyer and sent to the seller with the delivery address.
+        example: Jl. Margonda Raya, Beji, Depok
+        maxLength: 200
+        type: string
+      client_scan_key:
+        description: |-
+          When there is no scan_id (the link was opened another way), a
+          client-generated key: the scan is recorded in qr-service as
+          DIRECT_RESOLVE, idempotently on this key.
+        type: string
+      demo_scenario:
+        description: |-
+          Scan simulator only (needs QR_DEMO_ENABLED=true): this BAP plays the
+          packet's merchant instead of the Beckn network (SINGLE: fast checkout
+          with the packet's prices).
+        enum:
+        - SINGLE
+        type: string
+      lat:
+        description: |-
+          Where the buyer is, optional (both or neither). With it, merchants are
+          searched within the packet's radius of it. Without it, the packet's
+          merchant is found wherever it is, and the buyer gives a delivery
+          address or picks a collection centre at checkout.
+        example: -6.3625
+        maximum: 90
+        minimum: -90
+        type: number
+      lon:
+        example: 106.8295
+        maximum: 180
+        minimum: -180
+        type: number
+      packet_id:
+        example: k8x2m9pq7r4w
+        type: string
+      scan_id:
+        description: scan_id from qr-service's redirect (?scan_id=). Optional.
+        format: uuid
+        type: string
+    required:
+    - packet_id
+    type: object
+  qrsvc.ResolveResponse:
+    properties:
+      candidates:
+        description: |-
+          Ranked best first. Present for FAST_CHECKOUT too (the one candidate).
+          Each line is priced for one unit; the buyer picks quantities, then quotes.
+        items:
+          $ref: '#/definitions/qrsvc.CandidateView'
+        type: array
+      demo_scenario:
+        description: Set when this is a demo checkout (no Beckn calls).
+        type: string
+      guest_token:
+        description: Authorises every later call of this checkout (header X-QR-Guest-Token).
+        type: string
+      merchant_distance_meters:
+        description: |-
+          OUT_OF_RANGE only: how far the packet's merchant is from the buyer
+          (packet.radius_meters is how far it delivers).
+        type: integer
+      message:
+        type: string
+      missing_items:
+        description: |-
+          The items no merchant near the buyer sells at all (with NO_MERCHANT,
+          every item). Shops that sell only some items are still candidates.
+        items:
+          type: string
+        type: array
+      mode:
+        enum:
+        - FAST_CHECKOUT
+        - SELECT_MERCHANT
+        - NO_MERCHANT
+        type: string
+      packet:
+        $ref: '#/definitions/qrsvc.PacketView'
+      reason:
+        description: NO_MERCHANT only.
+        enum:
+        - NO_ELIGIBLE_MERCHANT
+        - OUT_OF_RANGE
+        - MERCHANT_UNAVAILABLE
+        - DISCOVERY_NOT_CONFIGURED
+        type: string
+      scan_id:
+        type: string
+    type: object
+  qrsvc.SettingsResponse:
+    properties:
+      demo_enabled:
+        description: The scan simulator's demo scenarios are available.
+        type: boolean
+      enabled:
+        description: |-
+          QR packets are set up on this BAP (QR_SERVICE_URL is set): the shop
+          shows its QR Packets console link only then.
+        type: boolean
+      online_payment:
+        description: |-
+          Orders are paid online (PAYMENT_MODE=doku): placing one opens DOKU's
+          payment page. Demo orders never are.
+        type: boolean
+      pickup_points:
+        description: The collection centres a QR order can be picked up from.
+        items:
+          $ref: '#/definitions/qrsvc.PickupPoint'
+        type: array
+    type: object
+  qrsvc.SupportRequest:
+    properties:
+      description:
+        maxLength: 500
+        type: string
+    required:
+    - description
+    type: object
+  qrsvc.node:
+    properties:
+      allow_node_as_delivery:
+        type: boolean
+      lat:
+        description: 'The scan location: where merchants were searched and where delivery
+          goes.'
+        type: number
+      location_label:
+        description: |-
+          The area around the scan location (from the buyer's phone, e.g.
+          "Jl. Margonda Raya, Beji, Depok"); may be empty.
+        type: string
+      lon:
+        type: number
+      min_basket_value:
+        description: The product subtotal the buyer's chosen items must reach.
+        type: number
+      title:
+        type: string
     type: object
   reconcilesvc.BppReconciliation:
     properties:
@@ -1702,6 +2442,565 @@ paths:
       summary: Start payment (DOKU Checkout, or direct mock payment)
       tags:
       - orders
+  /api/v1/qr/admin/{path}:
+    get:
+      description: Any method. Responses are qr-service's own (alya envelope, or raw
+        PNG/SVG for qr.png / qr.svg).
+      operationId: qrAdmin
+      parameters:
+      - description: packets, packets/{id}, packets/{id}/validate, ...
+        in: path
+        name: path
+        required: true
+        type: string
+      responses:
+        "200":
+          description: OK
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Packet console proxy to qr-service
+      tags:
+      - qr
+  /api/v1/qr/checkout:
+    post:
+      consumes:
+      - application/json
+      description: Sends init with the buyer's name and phone and either a delivery
+        address (unit_label and a 5-digit postal_code, both required) or, for SELF_PICKUP,
+        a collection centre (pickup_point_id, from GET /api/v1/qr/settings' pickup_points),
+        and waits for on_init. A changed total answers 409 QUOTE_CHANGED with the
+        new pricing; the order then waits to be placed at that total.
+      operationId: qrCheckout
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.CheckoutRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.CheckoutResponse'
+        "400":
+          description: INVALID_PHONE / UNIT_REQUIRED / NODE_DELIVERY_NOT_ALLOWED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "409":
+          description: 'QUOTE_CHANGED (data: CheckoutResponse) / INVALID_STATE / FULFILLMENT_CHANGED'
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Check out a QR order (Beckn init)
+      tags:
+      - qr
+  /api/v1/qr/coverage:
+    post:
+      consumes:
+      - application/json
+      description: 'Runs the Beckn discover (through onix-bap unless QR_DISCOVER_METHOD=GET)
+        for a packet''s items (no area: packets have no location) and reports the
+        merchants that stock every item. Called by qr-service before it activates
+        a packet; authenticated with X-Service-Key = QR_COVERAGE_KEY.'
+      operationId: qrCoverage
+      parameters:
+      - description: QR_COVERAGE_KEY
+        in: header
+        name: X-Service-Key
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.CoverageRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.CoverageResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "502":
+          description: DISCOVERY_FAILED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "503":
+          description: COVERAGE_NOT_CONFIGURED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Merchant coverage for a packet (for qr-service)
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}:
+    get:
+      operationId: qrOrder
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+      summary: Read a QR order
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/beckn:
+    get:
+      description: Every Beckn message the BAP logged for the order (select, on_select,
+        init, …), oldest first. Login required.
+      operationId: qrOrderBecknMessages
+      parameters:
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/qrsvc.BecknMessage'
+            type: array
+      security:
+      - BearerAuth: []
+      summary: A QR order's Beckn messages
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/cancel:
+    post:
+      consumes:
+      - application/json
+      operationId: qrOrderCancel
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.CancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+        "409":
+          description: CANCEL_NOT_ALLOWED / INVALID_STATE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Cancel a QR order (Beckn cancel)
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/place:
+    post:
+      consumes:
+      - application/json
+      description: 'Places an order whose on_init is in (AWAITING_CONFIRM), at the
+        total the buyer agreed to. PAYMENT_MODE=direct (and demo orders): sends confirm
+        with a mock payment. PAYMENT_MODE=doku: the order becomes AWAITING_PAYMENT
+        and the answer carries payment_url (DOKU''s hosted payment page); DOKU''s
+        notification confirms it. An AWAITING_PAYMENT order can be placed again to
+        retry the payment.'
+      operationId: qrPlaceOrder
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.PlaceOrderRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+        "409":
+          description: QUOTE_CHANGED / INVALID_STATE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "502":
+          description: PAYMENT_UNAVAILABLE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Place a QR order (Beckn confirm)
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/rate:
+    post:
+      consumes:
+      - application/json
+      operationId: qrOrderRate
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.RateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+      summary: Rate a QR order (Beckn rate)
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/status:
+    post:
+      operationId: qrOrderStatus
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+      summary: Ask the seller for a QR order's status (Beckn status)
+      tags:
+      - qr
+  /api/v1/qr/orders/{id}/support:
+    post:
+      consumes:
+      - application/json
+      operationId: qrOrderSupport
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Transaction id
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.SupportRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.OrderView'
+      summary: Ask the seller for help with a QR order (Beckn support)
+      tags:
+      - qr
+  /api/v1/qr/packet-orders/{packet_id}:
+    get:
+      description: The checkouts started from a packet's QR code, newest first (at
+        most 100). Login required.
+      operationId: qrPacketOrders
+      parameters:
+      - description: Packet id
+        in: path
+        name: packet_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/qrsvc.PacketOrder'
+            type: array
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List a packet's QR orders
+      tags:
+      - qr
+  /api/v1/qr/packets/{id}:
+    get:
+      description: The packet a QR code points to (qr-service, read with this BAP's
+        service key), in any status. The buyer page shows it while resolve runs.
+      operationId: qrPacket
+      parameters:
+      - description: Packet id
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.PacketView'
+        "404":
+          description: PACKET_NOT_FOUND
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "502":
+          description: QR_SERVICE_UNAVAILABLE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "503":
+          description: QR_NOT_CONFIGURED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Read a QR packet
+      tags:
+      - qr
+  /api/v1/qr/products:
+    get:
+      description: Runs a Beckn discover for q (through onix-bap unless QR_DISCOVER_METHOD=GET),
+        around lat/lon within radius_meters when given, and returns the matching products
+        with the merchant-specific packet item each becomes. bpp_id + provider_id
+        limit results to one merchant (a packet holds one merchant's products). Login
+        required.
+      operationId: qrProducts
+      parameters:
+      - description: Search words
+        in: query
+        name: q
+        required: true
+        type: string
+      - description: Packet latitude
+        in: query
+        name: lat
+        type: number
+      - description: Packet longitude
+        in: query
+        name: lon
+        type: number
+      - description: Packet radius
+        in: query
+        name: radius_meters
+        type: integer
+      - description: Only this merchant's BPP
+        in: query
+        name: bpp_id
+        type: string
+      - description: Only this merchant (provider)
+        in: query
+        name: provider_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.ProductSearchResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "502":
+          description: DISCOVERY_FAILED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Search products for a packet's basket (Beckn discover)
+      tags:
+      - qr
+  /api/v1/qr/quote:
+    post:
+      consumes:
+      - application/json
+      description: 'Sends select for the items the buyer chose from the candidate
+        (with quantities) and waits for on_select. The chosen items'' subtotal must
+        reach the packet''s minimum basket. fulfillment (optional) says how the hamper
+        reaches the buyer: DELIVERY_TO_QR_NODE with a 5-digit postal_code (the seller
+        adds a postal-zone surcharge to its delivery fee) or SELF_PICKUP with a pickup_point_id
+        (no delivery fee); checkout must then use the same choice (409 FULFILLMENT_CHANGED).
+        An item the seller can no longer supply fails the quote (409 QUOTE_UNAVAILABLE).'
+      operationId: qrQuote
+      parameters:
+      - description: Guest token from resolve
+        in: header
+        name: X-QR-Guest-Token
+        required: true
+        type: string
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.QuoteRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.QuoteResponse'
+        "400":
+          description: INVALID_ITEMS / INVALID_POSTAL_CODE / PICKUP_POINT_REQUIRED
+            / INVALID_FULFILLMENT_MODE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "403":
+          description: INVALID_GUEST_TOKEN
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "409":
+          description: QUOTE_UNAVAILABLE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "410":
+          description: CANDIDATE_EXPIRED
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "422":
+          description: BELOW_MIN_BASKET
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "504":
+          description: QUOTE_TIMEOUT
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Quote a merchant for a QR packet (Beckn select)
+      tags:
+      - qr
+  /api/v1/qr/resolve:
+    post:
+      consumes:
+      - application/json
+      description: 'Reads the packet, runs discover and ranks the merchants that sell
+        at least one item (most items first, then nearest, then cheapest; missing_items
+        lists what each lacks). One merchant: FAST_CHECKOUT (the buyer goes straight
+        to choosing items). Several: SELECT_MERCHANT. None: NO_MERCHANT with the reason.
+        lat/lon are optional (both or neither): the buyer page sends none, and a merchant
+        packet''s merchant is then found wherever it is, with no radius check; with
+        a location, merchants are searched within the packet''s radius_meters of it.
+        Returns the guest token later calls need.'
+      operationId: qrResolve
+      parameters:
+      - description: Request body
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/qrsvc.ResolveRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.ResolveResponse'
+        "400":
+          description: INVALID_REQUEST / INVALID_LOCATION (only one of lat, lon)
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "404":
+          description: PACKET_NOT_FOUND
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "409":
+          description: PACKET_NOT_ACTIVE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+        "502":
+          description: DISCOVERY_FAILED / QR_SERVICE_UNAVAILABLE
+          schema:
+            $ref: '#/definitions/qrsvc.ErrorResponse'
+      summary: Resolve a scanned QR packet
+      tags:
+      - qr
+  /api/v1/qr/settings:
+    get:
+      operationId: qrSettings
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/qrsvc.SettingsResponse'
+      summary: QR checkout settings
+      tags:
+      - qr
   /api/v1/rate:
     post:
       consumes:
