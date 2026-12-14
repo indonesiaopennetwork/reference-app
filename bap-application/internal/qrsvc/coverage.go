@@ -20,7 +20,9 @@ import (
 
 // CoverageRequest is POST /api/v1/qr/coverage.
 type CoverageRequest struct {
-	Items []CoverageItem `json:"items" binding:"required,min=1,dive"`
+	// Set for a merchant packet: only that merchant counts.
+	Merchant *PacketMerchant `json:"merchant"`
+	Items    []CoverageItem  `json:"items" binding:"required,min=1,dive"`
 }
 
 // CoverageItem is one packet item to look for.
@@ -49,7 +51,7 @@ type CoverageProvider struct {
 
 // Coverage runs the Beckn discover for a packet's items across the network.
 func (s *Service) Coverage(ctx context.Context, req CoverageRequest) (*CoverageResponse, error) {
-	p := &Packet{}
+	p := &Packet{Merchant: req.Merchant}
 	for i, it := range req.Items {
 		p.Items = append(p.Items, PacketItem{
 			ID: strconv.Itoa(i), MatchType: it.MatchType, MatchValue: it.MatchValue, DisplayName: it.DisplayName,

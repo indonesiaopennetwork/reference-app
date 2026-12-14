@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { QrCode, Plus, RefreshCw, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X } from 'lucide-react';
+import { Store, QrCode, Plus, RefreshCw, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X } from 'lucide-react';
 import { basePath } from '../auth.js';
 import { adminApi, AdminError, qrApi } from './api.js';
 import {
@@ -108,7 +108,7 @@ function SimulatorPicker({ navigate, onExit }) {
   const packets = data?.packets || [];
   const q = query.trim().toLowerCase();
   const shown = q
-    ? packets.filter(p => `${p.title} ${p.id}`.toLowerCase().includes(q))
+    ? packets.filter(p => `${p.title} ${p.id} ${merchantName(p.merchant)}`.toLowerCase().includes(q))
     : packets;
   // A pasted id that isn't in the active list can still be opened (any status).
   const pastedId = PACKET_ID_RE.test(q) && !packets.some(p => p.id === q) ? q : null;
@@ -123,7 +123,7 @@ function SimulatorPicker({ navigate, onExit }) {
             </button>
           )}
           <h1 className="mt-1 text-2xl text-white">Scan Simulator</h1>
-          <p className="text-sm text-slate-400">Pick a packet and go through the buyer flow on a simulated phone, with real or demo merchants.</p>
+          <p className="text-sm text-slate-400">Pick a packet and go through the buyer flow on a simulated phone, on the real network or as a demo.</p>
         </div>
         <Button variant="secondary" onClick={reload} busy={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button>
       </header>
@@ -132,7 +132,7 @@ function SimulatorPicker({ navigate, onExit }) {
         <div className="relative min-w-[260px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-500" />
           <input className={cx(inputClass(false), 'pl-9')} value={query} onChange={e => setQuery(e.target.value)}
-            placeholder="Search by title, address or id, or paste any packet id" aria-label="Search packets" />
+            placeholder="Search by title, merchant or id, or paste any packet id" aria-label="Search packets" />
         </div>
         {data && <span className="text-xs text-slate-500">{q ? `${shown.length} of ${packets.length}` : packets.length} active packet{packets.length === 1 ? '' : 's'}</span>}
       </form>
@@ -168,9 +168,10 @@ function SimulatorPicker({ navigate, onExit }) {
                 <Tag>{p.id}</Tag>
               </div>
               <h2 className="mt-3 line-clamp-2 text-base text-white" style={{ fontFamily: 'inherit', letterSpacing: 'normal' }}>{p.title}</h2>
+              {p.merchant && <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-400"><Store className="w-3.5 h-3.5 shrink-0" /> {merchantName(p.merchant)}</p>}
               <dl className="mt-3 grid grid-cols-3 gap-2 text-[11px]">
-                <div className="rounded-lg bg-white/[0.03] px-2 py-1.5"><dt className="text-slate-500">Radius</dt><dd className="text-slate-200">{formatDistance(p.radius_meters)}</dd></div>
-                <div className="rounded-lg bg-white/[0.03] px-2 py-1.5"><dt className="text-slate-500">Min basket</dt><dd className="text-slate-200">{rupiah(p.min_basket_value)}</dd></div>
+                <div className="rounded-lg bg-white/[0.03] px-2 py-1.5"><dt className="text-slate-500">Delivers within</dt><dd className="text-slate-200">{formatDistance(p.radius_meters)}</dd></div>
+                <div className="rounded-lg bg-white/[0.03] px-2 py-1.5"><dt className="text-slate-500">Minimum order</dt><dd className="text-slate-200">{p.min_basket_value > 0 ? rupiah(p.min_basket_value) : 'None'}</dd></div>
                 <div className="rounded-lg bg-white/[0.03] px-2 py-1.5"><dt className="text-slate-500">Version</dt><dd className="text-slate-200">v{p.version}</dd></div>
               </dl>
               <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
@@ -214,7 +215,9 @@ async function runAction(packet, action) {
       };
     }
     if (err.has('COVERAGE_INCOMPLETE')) {
-      return { tone: 'error', title: 'No merchant on the network stocks every item', lines: err.data?.missing_items?.length ? [`Missing: ${err.data.missing_items.join(', ')}`] : [], coverage: err.data };
+      const m = packet.merchant;
+      const title = m ? `${m.name || m.provider_id} doesn't sell every item` : 'No merchant on the network stocks every item';
+      return { tone: 'error', title, lines: err.data?.missing_items?.length ? [`Missing: ${err.data.missing_items.join(', ')}`] : [], packet };
     }
     return { tone: 'error', title: err.message, lines: err.messages.slice(1).map(m => m.errcode) };
   }
@@ -241,17 +244,26 @@ async function deletePacket(packet) {
 function ActionResult({ result, onClose }) {
   if (!result) return null;
   const cov = result.coverage;
+  const merchantPacket = Boolean(result.packet?.merchant);
   return (
     <Alert tone={result.tone} title={result.title} onClose={onClose}>
       {result.lines.map((l, i) => <p key={i}>{l}</p>)}
       {cov && (
         <div className="mt-2 space-y-1">
-          <p className="font-semibold">Merchants that stock every item</p>
-          {cov.eligible_providers?.length ? (
-            <ul className="list-disc pl-4">
-              {cov.eligible_providers.map(p => <li key={`${p.bpp_id}|${p.provider_id}`}>{p.provider_name || p.provider_id}{p.distance_meters >= 0 && ` · ${formatDistance(p.distance_meters)}`}</li>)}
-            </ul>
-          ) : <p>No eligible merchants.</p>}
+          {merchantPacket || cov.eligible_providers?.length === 1 ? (
+            cov.eligible_providers?.length
+              ? <p>{cov.eligible_providers[0].provider_name || cov.eligible_providers[0].provider_id} sells every item.</p>
+              : <p>The merchant doesn&apos;t sell every item{cov.missing_items?.length ? `: missing ${cov.missing_items.join(', ')}` : ''}.</p>
+          ) : (
+            <>
+              <p className="font-semibold">Merchants that stock every item</p>
+              {cov.eligible_providers?.length ? (
+                <ul className="list-disc pl-4">
+                  {cov.eligible_providers.map(p => <li key={`${p.bpp_id}|${p.provider_id}`}>{p.provider_name || p.provider_id}{p.distance_meters >= 0 && ` · ${formatDistance(p.distance_meters)}`}</li>)}
+                </ul>
+              ) : <p>No eligible merchants.</p>}
+            </>
+          )}
         </div>
       )}
     </Alert>
@@ -292,7 +304,7 @@ function PacketsList({ navigate, query, onExit }) {
             </button>
           )}
           <h1 className="mt-1 text-2xl text-white">QR Packets</h1>
-          <p className="text-sm text-slate-400">Curated baskets behind a QR code. Print it anywhere: each buyer who scans it orders from the nearest merchant that stocks the basket, delivered to where they are.</p>
+          <p className="text-sm text-slate-400">A merchant's products behind a QR code. Print it anywhere: a buyer who scans it orders from that merchant, delivered to where they are.</p>
         </div>
         <div className="flex gap-2">
           <Button variant="secondary" onClick={reload} busy={loading}><RefreshCw className="w-4 h-4" /> Refresh</Button>
@@ -335,7 +347,7 @@ function PacketsList({ navigate, query, onExit }) {
                   <tr key={p.id} className="hover:bg-white/[0.02]">
                     <td className="px-4 py-3">
                       <Link to={`/${p.id}`} navigate={navigate} className="font-semibold text-white hover:underline">{p.title}</Link>
-                      <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500"><Tag>{p.id}</Tag><span>{formatDistance(p.radius_meters)} radius</span></div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500"><Tag>{p.id}</Tag>{p.merchant && <span className="flex items-center gap-1 text-slate-400"><Store className="w-3 h-3" />{merchantName(p.merchant)}</span>}<span>delivers within {formatDistance(p.radius_meters)}</span></div>
                     </td>
                     <td className="px-4 py-3 text-slate-300">{formatLabel(p.format_type)}</td>
                     <td className="px-4 py-3"><StatusBadge status={p.status} /><div className="mt-0.5 text-xs text-slate-500">v{p.version}</div></td>
@@ -377,24 +389,39 @@ function PacketsList({ navigate, query, onExit }) {
 
 /* ─────────────────────────── basket: product search + rows ───────────────── */
 
-// A TEXT_QUERY item may list alternative names, stored as "a|b|c"; a
-// merchant's product matches when its name has every word of any one of them
-// (bap-application qrsvc textAlternatives).
-const ALT_SEP = '|';
-const MAX_NAMES = 5;
-const splitNames = v => v.split(ALT_SEP).map(s => s.trim()).filter(Boolean);
+// A packet holds one merchant's products. qr-service stores the merchant on
+// the packet ({bpp_id, provider_id, name}) and each item as that merchant's
+// product (ION_SKU, match_value = its resource id) with its name, image and
+// price. Once one product is picked, search shows only that merchant, and a
+// scan finds only that merchant.
+
+// merchantName is a packet merchant's display name ('' without one).
+const merchantName = m => m ? (m.name || m.provider_id) : '';
+
+// itemRule says how an item is found when the QR is scanned. Name and barcode
+// rules only exist on packets saved before packets became merchant-specific.
+const itemRule = (it, merchant) => {
+  if (merchant && it.match_type === 'ION_SKU') return `Product id ${it.match_value}`;
+  if (it.match_type === 'TEXT_QUERY') return `Name: ${it.match_value.split('|').map(s => s.trim()).filter(Boolean).join(' or ')}`;
+  return `${it.match_type === 'GTIN' ? 'Barcode' : 'Product id'} ${it.match_value}`;
+};
 
 // ProductSearch searches the network (a Beckn discover through the BAP) for
-// products to add to the basket (the whole network: the radius only matters at scan time).
+// products to add to the basket (the whole network: the radius only matters at
+// scan time). With merchant set ({bpp_id, provider_id, name}), only that
+// merchant's products are shown.
 // SEARCH_DEBOUNCE_MS: the pause after typing before a search runs.
 const SEARCH_DEBOUNCE_MS = 500;
 
-function ProductSearch({ items, onAdd }) {
+function ProductSearch({ items, onAdd, merchant }) {
   const [q, setQ] = useState('');
   const [state, setState] = useState({ loading: false, error: null, data: null, query: '' });
   const ctrlRef = useRef(null);
-  const inBasket = pr => items.some(it => it.match_type === pr.suggested_match.match_type
-    && splitNames(it.match_value).some(n => n.toLowerCase() === pr.suggested_match.match_value.toLowerCase()));
+  const inBasket = pr => items.some(it => it.match_type === pr.suggested_match.match_type && it.match_value === pr.suggested_match.match_value);
+  const bppId = merchant?.bpp_id;
+  const providerId = merchant?.provider_id;
+  // A saved packet has no merchant name; the merchant's own results carry it.
+  const merchantName = merchant && (merchant.name || state.data?.products[0]?.provider_name || merchant.provider_id);
 
   // Runs one search, cancelling the one before; a stale answer is dropped.
   const runSearch = useCallback(async raw => {
@@ -408,12 +435,12 @@ function ProductSearch({ items, onAdd }) {
     ctrlRef.current = ctrl;
     setState(st => ({ ...st, loading: true, error: null, query }));
     try {
-      const data = await adminApi.products({ q: query }, ctrl.signal);
+      const data = await adminApi.products({ q: query, bpp_id: bppId, provider_id: providerId }, ctrl.signal);
       if (!ctrl.signal.aborted) setState({ loading: false, error: null, data, query });
     } catch (err) {
       if (err.name !== 'AbortError' && !ctrl.signal.aborted) setState({ loading: false, error: err, data: null, query });
     }
-  }, []);
+  }, [bppId, providerId]);
 
   // Search as you type, once typing pauses.
   useEffect(() => {
@@ -426,6 +453,12 @@ function ProductSearch({ items, onAdd }) {
   // would also submit (and validate) the packet.
   return (
     <div>
+      {merchant && (
+        <div className="mb-3 flex items-center gap-2.5 rounded-xl border border-brand/20 bg-brand/[0.06] px-3 py-2">
+          <Store className="w-4 h-4 shrink-0 text-brand" />
+          <p className="min-w-0 text-sm text-slate-300">Products from <span className="font-semibold text-white">{merchantName}</span></p>
+        </div>
+      )}
       <div className="relative">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 w-4 h-4 -translate-y-1/2 text-slate-500" />
         <input className={cx(inputClass(false), 'py-3 pl-10 pr-10')} value={q} onChange={e => setQ(e.target.value)}
@@ -433,18 +466,18 @@ function ProductSearch({ items, onAdd }) {
             if (e.key === 'Enter') { e.preventDefault(); runSearch(q); }
             if (e.key === 'Escape') setQ('');
           }}
-          placeholder="Search products to add, e.g. keripik, indomie, aqua" aria-label="Search products" />
+          placeholder={merchant ? `Search more products from ${merchantName}` : 'Search products to add, e.g. keripik, indomie, aqua'} aria-label="Search products" />
         <span className="absolute right-3 top-1/2 -translate-y-1/2">
           {state.loading ? <Spinner className="w-4 h-4 text-brand" />
             : q && <button type="button" onClick={() => setQ('')} className="grid h-6 w-6 place-items-center rounded-full text-slate-400 hover:bg-white/10 hover:text-white" aria-label="Clear search"><X className="w-3.5 h-3.5" /></button>}
         </span>
       </div>
 
-      {state.loading && !state.data && <p className="mt-3 flex items-center gap-2 text-sm text-slate-400"><Spinner className="w-4 h-4" /> Searching the network…</p>}
+      {state.loading && !state.data && <p className="mt-3 flex items-center gap-2 text-sm text-slate-400"><Spinner className="w-4 h-4" /> {merchant ? `Searching ${merchantName}…` : 'Searching the network…'}</p>}
       {state.error && <div className="mt-3"><ErrorNote error={state.error} title="Search failed" /></div>}
       {state.data && (
         state.data.products.length === 0 ? (
-          <p className="mt-3 text-sm text-slate-400">No products match &quot;{state.query}&quot;.</p>
+          <p className="mt-3 text-sm text-slate-400">{merchant ? `${merchantName} has no products matching` : 'No products match'} &quot;{state.query}&quot;.</p>
         ) : (
           <div className="mt-2 overflow-hidden rounded-xl border border-white/10 bg-slate-950/40">
             <p className="border-b border-white/[0.06] px-3 py-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
@@ -483,61 +516,18 @@ function Thumb({ src, size = 'h-10 w-10' }) {
 
 // BasketItem is one packet item, added from search. The buyer chooses which
 // items to order and how many after scanning, so there is no quantity here.
-// It shows how the item is found at a merchant when the QR is scanned: by
-// barcode, or by name, where more names can be added (any one may match).
-function BasketItem({ it, i, err, remove, update }) {
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState('');
-  const itemErr = err(`items.${i}.match_value`) || err(`items.${i}.display_name`);
-  const byName = it.match_type === 'TEXT_QUERY';
-  const names = byName ? splitNames(it.match_value) : [];
-
-  const setNames = list => update(i, { match_value: list.join(ALT_SEP) });
-  const addName = () => {
-    const n = draft.replace(/\|/g, ' ').trim().toLowerCase();
-    if (n && !names.includes(n) && [...names, n].join(ALT_SEP).length <= 200) setNames([...names, n]);
-    setDraft(''); setAdding(false);
-  };
+// An item saved before packets became merchant-specific shows its old rule.
+function BasketItem({ it, i, err, remove, merchant }) {
+  const itemErr = err(`items.${i}.match_type`) || err(`items.${i}.match_value`) || err(`items.${i}.display_name`);
+  const legacy = !merchant || it.match_type !== 'ION_SKU';
 
   return (
-    <li className={cx('flex gap-3 rounded-xl border p-3', itemErr ? 'border-rose-400/40 bg-rose-500/5' : 'border-white/10 bg-white/[0.03]')}>
-      <Thumb src={it._image} />
+    <li className={cx('flex items-center gap-3 rounded-xl border p-3', itemErr ? 'border-rose-400/40 bg-rose-500/5' : 'border-white/10 bg-white/[0.03]')}>
+      <Thumb src={it.image_url} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-white" title={it.display_name}>{it.display_name}</p>
-        {byName ? (
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span className="text-xs text-slate-500">Matches names with:</span>
-            {names.map((n, k) => (
-              <span key={n} title={k === 0 ? 'Original name from the picked product' : undefined}
-                className={cx('inline-flex items-center gap-1 rounded-md bg-brand/10 py-0.5 text-xs font-semibold text-brand', k === 0 ? 'px-2' : 'pl-2 pr-1')}>
-                {n}
-                {/* The first name comes from the picked product and stays; only added names can be removed. */}
-                {k > 0 && (
-                  <button type="button" onClick={() => setNames(names.filter((_, j) => j !== k))} aria-label={`Remove name ${n}`}
-                    className="grid h-4 w-4 place-items-center rounded hover:bg-brand/20"><X className="w-3 h-3" /></button>
-                )}
-              </span>
-            ))}
-            {adding ? (
-              <input autoFocus value={draft} onChange={e => setDraft(e.target.value)} onBlur={addName}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') { e.preventDefault(); addName(); }
-                  if (e.key === 'Escape') { setDraft(''); setAdding(false); }
-                }}
-                placeholder="another name, e.g. keripik balado" aria-label="Another name"
-                className="w-48 rounded-md border border-brand/40 bg-white/[0.06] px-2 py-0.5 text-xs text-white outline-none placeholder:text-slate-500" />
-            ) : names.length < MAX_NAMES && (
-              <button type="button" onClick={() => setAdding(true)}
-                className="inline-flex items-center gap-0.5 rounded-md border border-dashed border-white/20 px-2 py-0.5 text-xs font-semibold text-slate-300 hover:border-brand/50 hover:text-brand">
-                <Plus className="w-3 h-3" /> Add name
-              </button>
-            )}
-          </div>
-        ) : (
-          <p className="mt-1 text-xs text-slate-500">
-            Matches by {it.match_type === 'GTIN' ? 'barcode' : 'product id'} <span className="font-mono text-slate-300">{it.match_value}</span>
-          </p>
-        )}
+        <p className="text-sm font-semibold text-white">{it.display_name}</p>
+        {it.price != null && <p className="mt-0.5 text-xs text-slate-400">{rupiah(it.price)}</p>}
+        {legacy && <p className="mt-0.5 truncate text-xs text-slate-500">{itemRule(it, merchant)}</p>}
         {itemErr && <p className="mt-1 text-xs font-semibold text-rose-300">{itemErr}: remove it and add it again from search.</p>}
       </div>
       <button type="button" onClick={() => remove(i)} aria-label={`Remove ${it.display_name}`} title="Remove"
@@ -567,19 +557,23 @@ function PrefillMenu({ label, options, onPick }) {
 // A packet has no location: each scan searches around the buyer's phone.
 const blankForm = () => ({
   title: '', format_type: 'GENERAL', allow_node_as_delivery: true,
-  radius_meters: 3000, min_basket_value: 0, items: [],
+  radius_meters: 3000, min_basket_value: 0, merchant: null, items: [],
 });
 
 const fromPacket = p => ({
   title: p.title, format_type: p.format_type, allow_node_as_delivery: p.allow_node_as_delivery,
-  radius_meters: p.radius_meters, min_basket_value: p.min_basket_value,
-  items: (p.items || []).map(({ id, match_type, match_value, display_name }, i) => ({ match_type, match_value, display_name, _key: id || `saved-${i}` })),
+  radius_meters: p.radius_meters, min_basket_value: p.min_basket_value, merchant: p.merchant || null,
+  items: (p.items || []).map(({ id, match_type, match_value, display_name, image_url, price }, i) => ({ match_type, match_value, display_name, image_url, price, _key: id || `saved-${i}` })),
 });
 
 const toInput = f => ({
   title: f.title.trim(), format_type: f.format_type, allow_node_as_delivery: f.allow_node_as_delivery,
   radius_meters: Number(f.radius_meters), min_basket_value: Number(f.min_basket_value),
-  items: f.items.map((it, i) => ({ match_type: it.match_type, match_value: it.match_value.trim(), display_name: it.display_name.trim(), sort_order: i })),
+  ...(f.merchant ? { merchant: f.merchant } : {}),
+  items: f.items.map((it, i) => ({
+    match_type: it.match_type, match_value: it.match_value.trim(), display_name: it.display_name.trim(), sort_order: i,
+    ...(it.image_url ? { image_url: it.image_url } : {}), ...(it.price != null ? { price: it.price } : {}),
+  })),
 });
 
 function PacketForm({ id, navigate }) {
@@ -601,17 +595,22 @@ function PacketForm({ id, navigate }) {
     const p = PACKET_PRESETS.find(x => x.name === name);
     if (p) setForm(f => ({ ...f, ...p.values }));
   };
-  // A picked product becomes a packet item that finds it at any merchant
-  // (barcode, or the main words of its name). An untouched blank row is replaced.
+  // The first picked product sets the packet's merchant; after that only that
+  // merchant's products can be added (search shows only them anyway).
   const addProduct = pr => setForm(f => {
+    const m = f.merchant;
+    if (m && (m.bpp_id !== pr.bpp_id || m.provider_id !== pr.provider_id)) return f;
     const item = {
       match_type: pr.suggested_match.match_type, match_value: pr.suggested_match.match_value,
-      display_name: pr.display_name,
-      _image: pr.image, _key: `${pr.bpp_id}|${pr.resource_id}|${Date.now()}`,
+      display_name: pr.display_name, image_url: pr.image || null, price: pr.price ?? null,
+      _key: `${pr.bpp_id}|${pr.resource_id}|${Date.now()}`,
     };
-    const blank = it => !it.match_value.trim() && !it.display_name.trim();
-    const items = f.items.length === 1 && blank(f.items[0]) ? [item] : [...f.items, item];
-    return { ...f, items };
+    return { ...f, merchant: m || { bpp_id: pr.bpp_id, provider_id: pr.provider_id, name: pr.provider_name }, items: [...f.items, item] };
+  });
+  // Removing the last product frees the packet to pick another merchant.
+  const removeItem = j => setForm(f => {
+    const items = f.items.filter((_, k) => k !== j);
+    return { ...f, items, merchant: items.length ? f.merchant : null };
   });
 
   const submit = async e => {
@@ -679,10 +678,12 @@ function PacketForm({ id, navigate }) {
               <div className="sm:col-span-2">
                 <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
               </div>
-              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:col-span-2">
-                <input type="checkbox" className="w-4 h-4 accent-cyan-400" checked={form.allow_node_as_delivery} onChange={e => set('allow_node_as_delivery', e.target.checked)} />
-                <span className="text-sm text-slate-100">Deliver to the buyer</span>
-                <span className="text-xs text-slate-500">(self pickup is always offered)</span>
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 sm:col-span-2">
+                <input type="checkbox" className="mt-0.5 w-4 h-4 shrink-0 accent-cyan-400" checked={form.allow_node_as_delivery} onChange={e => set('allow_node_as_delivery', e.target.checked)} />
+                <span className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="text-sm text-slate-100">Deliver to the buyer</span>
+                  <span className="text-xs text-slate-500">Self pickup is always offered</span>
+                </span>
               </label>
             </div>
           </Card>
@@ -690,18 +691,16 @@ function PacketForm({ id, navigate }) {
 
         <div className="min-w-0">
           <Card title={`Products${form.items.length ? ` · ${form.items.length}` : ''}`}>
-            <ProductSearch items={form.items} onAdd={addProduct} />
+            <ProductSearch items={form.items} onAdd={addProduct} merchant={form.merchant} />
             {err('items') && <p className="mt-3 text-sm font-semibold text-rose-300">{err('items')}</p>}
             {form.items.length > 0 && (
               <>
-                <ul className="mt-4 space-y-2">
+                <p className="mt-5 mb-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">In this packet</p>
+                <ul className="space-y-2">
                   {form.items.map((it, i) => (
-                    <BasketItem key={it._key} it={it} i={i} err={err}
-                      remove={j => set('items', form.items.filter((_, k) => k !== j))}
-                      update={(j, patch) => set('items', form.items.map((x, k) => (k === j ? { ...x, ...patch } : x)))} />
+                    <BasketItem key={it._key} it={it} i={i} err={err} merchant={form.merchant} remove={removeItem} />
                   ))}
                 </ul>
-                {form.items.some(it => it.match_type === 'TEXT_QUERY') && <p className="mt-3 text-xs text-slate-500">When the QR is scanned, a nearby shop&apos;s product counts if its name contains every word of one of these names.</p>}
               </>
             )}
           </Card>
@@ -711,12 +710,12 @@ function PacketForm({ id, navigate }) {
   );
 }
 
-// RadiusControl: how far from the scanning buyer a merchant may be.
+// RadiusControl: how far from the merchant a buyer may be to order.
 function RadiusControl({ value, error, onChange }) {
   return (
     <div>
       <div className="mb-2 flex items-center justify-between">
-        <label htmlFor="radius" className="text-xs font-semibold text-slate-400">Merchant radius <span className="font-normal text-slate-500">(around the buyer)</span></label>
+        <label htmlFor="radius" className="text-xs font-semibold text-slate-400">Delivery range <span className="font-normal text-slate-500">(merchant to buyer)</span></label>
         <span className="text-sm font-semibold text-brand">{formatDistance(value)}</span>
       </div>
       <input id="radius" type="range" min="100" max="25000" step="100" className="w-full accent-cyan-400" value={value} onChange={e => onChange(Number(e.target.value))} />
@@ -792,17 +791,17 @@ function PacketOrders({ packetId }) {
                 <tbody className="divide-y divide-white/[0.05]">
                   {data.map(o => (
                     <tr key={o.transaction_id} title={o.transaction_id}>
-                      <td className="px-4 py-2 text-xs text-slate-400">{shortTime(o.created_at)}<div className="font-mono text-[10px] text-slate-600">{o.transaction_id.slice(0, 8)} · v{o.packet_version}</div></td>
-                      <td className="max-w-[240px] px-4 py-2 text-xs text-slate-300">
+                      <td className="whitespace-nowrap px-4 py-2 align-top text-xs text-slate-400">{shortTime(o.created_at)}<div className="font-mono text-[10px] text-slate-600">{o.transaction_id.slice(0, 8)} · v{o.packet_version}</div></td>
+                      <td className="max-w-[240px] px-4 py-2 align-top text-xs text-slate-300">
                         <a className="line-clamp-2 hover:text-brand hover:underline" target="_blank" rel="noreferrer" title="Open on the map"
                           href={`https://www.openstreetmap.org/?mlat=${o.scan_lat}&mlon=${o.scan_lon}#map=17/${o.scan_lat}/${o.scan_lon}`}>
                           {o.scan_area || (Number.isFinite(o.scan_lat) && Number.isFinite(o.scan_lon) ? `${o.scan_lat.toFixed(5)}, ${o.scan_lon.toFixed(5)}` : '—')}
                         </a>
                         {o.fulfillment_mode !== 'SELF_PICKUP' && o.unit_label && <div className="truncate text-[11px] text-slate-500">{o.unit_label}</div>}
                       </td>
-                      <td className="px-4 py-2 text-slate-200">{o.provider_name}<div className="text-[11px] text-slate-500">{[o.distance_meters != null && `${formatDistance(o.distance_meters)} away`, o.fulfillment_mode === 'SELF_PICKUP' ? 'Self pickup' : o.fulfillment_mode ? 'Delivery' : ''].filter(Boolean).join(' · ')}</div></td>
-                      <td className={cx('px-4 py-2 text-xs font-semibold', ORDER_TONE[o.state])}>{o.state}{o.demo_scenario && <span className="ml-1.5 rounded bg-violet-500/20 px-1 py-0.5 text-[10px] font-bold text-violet-200">DEMO</span>}<div className="font-normal text-slate-500">{o.transaction_status}</div>{o.last_error && <div className="max-w-[220px] truncate font-normal text-rose-300/80" title={o.last_error}>{o.last_error}</div>}</td>
-                      <td className="px-4 py-2 text-right text-slate-200">{rupiah(o.total)}</td>
+                      <td className="px-4 py-2 align-top text-slate-200">{o.provider_name}<div className="whitespace-nowrap text-[11px] text-slate-500">{[o.distance_meters != null && `${formatDistance(o.distance_meters)} away`, o.fulfillment_mode === 'SELF_PICKUP' ? 'Self pickup' : o.fulfillment_mode ? 'Delivery' : ''].filter(Boolean).join(' · ')}</div></td>
+                      <td className={cx('px-4 py-2 align-top text-xs font-semibold', ORDER_TONE[o.state])}>{o.state}{o.demo_scenario && <span className="ml-1.5 rounded bg-violet-500/20 px-1 py-0.5 text-[10px] font-bold text-violet-200">DEMO</span>}{o.transaction_status && o.transaction_status !== o.state && <div className="font-normal text-slate-500">{o.transaction_status}</div>}{o.last_error && <div className="max-w-[220px] truncate font-normal text-rose-300/80" title={o.last_error}>{o.last_error}</div>}</td>
+                      <td className="whitespace-nowrap px-4 py-2 align-top text-right text-slate-200">{rupiah(o.total)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -847,7 +846,7 @@ function PacketDetail({ id, navigate }) {
           <Link to="" navigate={navigate} className="flex items-center gap-1 text-xs text-slate-400 hover:text-white"><ArrowLeft className="w-3 h-3" /> All packets</Link>
           <h1 className="mt-1 text-2xl text-white">{packet.title}</h1>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-slate-400">
-            <StatusBadge status={packet.status} /><Tag>{packet.id}</Tag>{packet.format_type !== 'GENERAL' && <span>{formatLabel(packet.format_type)}</span>}<span>· v{packet.version}</span><span>· updated {shortTime(packet.updated_at)}</span>
+            <StatusBadge status={packet.status} /><Tag>{packet.id}</Tag>{packet.format_type !== 'GENERAL' && <span>{formatLabel(packet.format_type)}</span>}<span>v{packet.version} · updated {shortTime(packet.updated_at)}</span>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -862,31 +861,34 @@ function PacketDetail({ id, navigate }) {
 
       <ActionResult result={result} onClose={() => setResult(null)} />
       {packet.status === 'DRAFT' && !result && (
-        <Alert tone="info" title="Draft: scans don't reach checkout yet">Validating checks that some merchant on the network stocks every item, then activates the packet. Each scan then looks for merchants within {formatDistance(packet.radius_meters)} of the buyer.</Alert>
+        <Alert tone="info" title="Draft: scans don't reach checkout yet">{packet.merchant
+          ? <>Validating checks that {(packet.merchant.name || packet.merchant.provider_id)} sells every item, then activates the packet. Buyers within {formatDistance(packet.radius_meters)} of the merchant can then order.</>
+          : <>Validating checks that some merchant on the network stocks every item, then activates the packet. Each scan then looks for merchants within {formatDistance(packet.radius_meters)} of the buyer.</>}</Alert>
       )}
 
       <div className="grid gap-5 lg:grid-cols-3">
-        <div className="space-y-5 lg:col-span-2">
+        <div className="min-w-0 space-y-5 lg:col-span-2">
           <Card title="Rules">
             <dl className="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
+              {packet.merchant && <div><dt className="text-xs text-slate-500">Merchant</dt><dd className="text-slate-200">{packet.merchant.name || packet.merchant.provider_id}</dd></div>}
               <div><dt className="text-xs text-slate-500">Delivery</dt><dd className="text-slate-200">{packet.allow_node_as_delivery ? 'To the buyer, or self pickup' : 'Self pickup only'}</dd></div>
-              <div><dt className="text-xs text-slate-500">Merchant radius</dt><dd className="text-slate-200">{formatDistance(packet.radius_meters)} around the buyer</dd></div>
-              <div><dt className="text-xs text-slate-500">Min basket</dt><dd className="text-slate-200">{rupiah(packet.min_basket_value)}</dd></div>
+              <div><dt className="text-xs text-slate-500">Delivery range</dt><dd className="text-slate-200">{formatDistance(packet.radius_meters)} {packet.merchant ? 'from the merchant' : 'around the buyer'}</dd></div>
+              <div><dt className="text-xs text-slate-500">Minimum order</dt><dd className="text-slate-200">{packet.min_basket_value > 0 ? rupiah(packet.min_basket_value) : 'None'}</dd></div>
               <div><dt className="text-xs text-slate-500">Created by</dt><dd className="font-mono text-xs text-slate-300">{packet.created_by}</dd></div>
             </dl>
           </Card>
 
-          <Card title={`Basket · ${packet.items.length} items (buyers choose what and how many)`} bodyClassName="p-0">
-            <table className="w-full text-left text-sm">
-              <tbody className="divide-y divide-white/[0.05]">
-                {packet.items.map(it => (
-                  <tr key={it.id}>
-                    <td className="px-4 py-2 text-slate-100">{it.display_name}</td>
-                    <td className="px-4 py-2 text-xs text-slate-400">{it.match_type === 'TEXT_QUERY' ? `Name: ${splitNames(it.match_value).join(' or ')}` : <>{it.match_type === 'GTIN' ? 'Barcode' : 'Product id'} <span className="font-mono">{it.match_value}</span></>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <Card title={`Products · ${packet.items.length}`} bodyClassName="p-0">
+            <ul className="divide-y divide-white/[0.05]">
+              {packet.items.map(it => (
+                <li key={it.id} className="flex items-center gap-3 px-4 py-2.5">
+                  <Thumb src={it.image_url} size="h-9 w-9" />
+                  <p className="min-w-0 flex-1 text-sm leading-snug text-slate-100">{it.display_name}</p>
+                  <p className="shrink-0 whitespace-nowrap text-right text-sm text-slate-300">{it.price != null ? rupiah(it.price) : <span className="text-xs text-slate-500">{itemRule(it, packet.merchant)}</span>}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="border-t border-white/[0.05] px-4 py-2 text-xs text-slate-500">Buyers choose which products and how many. Prices are from when each product was added; buyers pay the merchant&apos;s price at checkout.</p>
           </Card>
 
           <PacketOrders packetId={packet.id} />
@@ -952,12 +954,12 @@ function Simulator({ id, navigate }) {
   const qr = useBlobUrl(signal => adminApi.qrPng(id, 512, signal), [id]);
   const [mode, setMode] = useState('direct'); // direct | redirect
   const [frameKey, setFrameKey] = useState(0);
-  // '' = the real network; SINGLE | MULTI | QUOTE_CHANGED = demo merchants
-  // played by the BAP (only when it has QR_DEMO_ENABLED). null until known.
+  // '' = the real network; SINGLE = the packet's merchant played by the BAP
+  // (only when it has QR_DEMO_ENABLED). null until known.
   const [scenario, setScenario] = useState(null);
   const { data: settings } = useLoad(signal => qrApi.settings(signal), []);
   const demoEnabled = Boolean(settings?.demo_enabled);
-  const activeScenario = scenario ?? (demoEnabled ? 'SINGLE' : '');
+  const activeScenario = scenario ?? '';
   const [since, setSince] = useState(() => new Date().toISOString());
   const [orders, setOrders] = useState(null);
   const [trail, setTrail] = useState(null); // transaction id whose Beckn messages are open
@@ -1016,10 +1018,8 @@ function Simulator({ id, navigate }) {
     setFrameKey(k => k + 1);
   };
   const scenarios = [
-    ['', 'Real network', 'Discover, select, init and confirm go out over Beckn to real merchants.'],
-    ['SINGLE', 'Demo: one merchant', 'Fast checkout: a single clear match is quoted straight away.'],
-    ['MULTI', 'Demo: several merchants', 'Three shops nearby; the buyer picks one (nearest is recommended).'],
-    ['QUOTE_CHANGED', 'Demo: price changes', 'At checkout the merchant raises a price; the buyer accepts the new total.'],
+    ['', 'Real network', `Discover, select, init and confirm go over Beckn to ${packet.merchant ? merchantName(packet.merchant) : 'real merchants'}: a real order.`],
+    ['SINGLE', 'Demo', `${packet.merchant ? `${packet.merchant.name || packet.merchant.provider_id}, played` : 'One merchant, played'} by this app at the packet's prices: fast checkout, nothing reaches a seller.`],
   ];
   const recent = (orders || []).slice(0, 8);
   const modes = [
@@ -1069,7 +1069,7 @@ function Simulator({ id, navigate }) {
             <p className="mt-3 text-xs text-slate-500">
               {useRedirect
                 ? 'Through the QR code the phone uses this browser’s real location, not the pin.'
-                : `Where the simulated phone scans. The circle is the ${formatDistance(packet.radius_meters)} merchant radius.`}
+                : `Where the simulated phone scans. The circle is the ${formatDistance(packet.radius_meters)} delivery range.`}
             </p>
           </Card>
 
@@ -1089,8 +1089,8 @@ function Simulator({ id, navigate }) {
             </div>
             <p className="mt-3 text-xs text-slate-500">
               {demoEnabled
-                ? 'Demo merchants are played by this BAP: no Beckn calls, and nothing reaches a seller. Scan and order states are real.'
-                : 'Demo merchants are off on this BAP (set QR_DEMO_ENABLED=true to turn them on).'}
+                ? 'Demo makes no Beckn calls. Scan and order states are real.'
+                : 'Demo is off on this BAP (set QR_DEMO_ENABLED=true to turn it on).'}
             </p>
           </Card>
 
@@ -1105,7 +1105,7 @@ function Simulator({ id, navigate }) {
                 </button>
               ))}
             </div>
-            {activeScenario && <p className="mt-3 text-xs text-slate-500">Demo scenarios open by direct link: the QR redirect can't carry the scenario.</p>}
+            {activeScenario && <p className="mt-3 text-xs text-slate-500">Demo opens by direct link: the QR redirect can't carry it.</p>}
             {useRedirect && (
               <p className="mt-3 text-xs text-amber-200/80">
                 qr-service sends the phone to its TENANT_WEB_BASE_URL. It must point at this app ({window.location.origin}); otherwise the frame lands elsewhere.
@@ -1206,7 +1206,7 @@ function Poster({ id, navigate }) {
           </ul>
         </section>
         <footer className="flex items-center justify-between gap-4 bg-slate-100 px-8 py-3 text-xs text-slate-700">
-          <span className="font-semibold">Diantar dari toko terdekat · From the nearest shop</span><span className="font-mono text-slate-500">{packet.id}</span>
+          <span className="font-semibold">{packet.merchant ? `Diantar oleh ${(packet.merchant.name || packet.merchant.provider_id)} · Delivered by ${(packet.merchant.name || packet.merchant.provider_id)}` : 'Diantar dari toko terdekat · From the nearest shop'}</span><span className="font-mono text-slate-500">{packet.id}</span>
         </footer>
       </article>
     </div>

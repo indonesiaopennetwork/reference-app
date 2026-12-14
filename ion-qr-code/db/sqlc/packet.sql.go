@@ -33,13 +33,15 @@ const createPacket = `-- name: CreatePacket :one
 INSERT INTO packet (
     id, tenant_id, title, format_type, allow_node_as_delivery,
     radius_meters, min_basket_value,
+    merchant_bpp_id, merchant_provider_id, merchant_name,
     status, created_by
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
-    'DRAFT', $8
+    $8, $9, $10,
+    'DRAFT', $11
 )
-RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name
 `
 
 type CreatePacketParams struct {
@@ -50,6 +52,9 @@ type CreatePacketParams struct {
 	AllowNodeAsDelivery bool           `json:"allow_node_as_delivery"`
 	RadiusMeters        int32          `json:"radius_meters"`
 	MinBasketValue      pgtype.Numeric `json:"min_basket_value"`
+	MerchantBppID       *string        `json:"merchant_bpp_id"`
+	MerchantProviderID  *string        `json:"merchant_provider_id"`
+	MerchantName        *string        `json:"merchant_name"`
 	CreatedBy           string         `json:"created_by"`
 }
 
@@ -62,6 +67,9 @@ func (q *Queries) CreatePacket(ctx context.Context, arg CreatePacketParams) (Pac
 		arg.AllowNodeAsDelivery,
 		arg.RadiusMeters,
 		arg.MinBasketValue,
+		arg.MerchantBppID,
+		arg.MerchantProviderID,
+		arg.MerchantName,
 		arg.CreatedBy,
 	)
 	var i Packet
@@ -78,6 +86,9 @@ func (q *Queries) CreatePacket(ctx context.Context, arg CreatePacketParams) (Pac
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
 	)
 	return i, err
 }
@@ -125,7 +136,7 @@ func (q *Queries) DeletePacketScans(ctx context.Context, packetID string) error 
 }
 
 const getPacket = `-- name: GetPacket :one
-SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at FROM packet WHERE id = $1 AND tenant_id = $2
+SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name FROM packet WHERE id = $1 AND tenant_id = $2
 `
 
 type GetPacketParams struct {
@@ -149,12 +160,15 @@ func (q *Queries) GetPacket(ctx context.Context, arg GetPacketParams) (Packet, e
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
 	)
 	return i, err
 }
 
 const getPacketForUpdate = `-- name: GetPacketForUpdate :one
-SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at FROM packet WHERE id = $1 AND tenant_id = $2 FOR UPDATE
+SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name FROM packet WHERE id = $1 AND tenant_id = $2 FOR UPDATE
 `
 
 type GetPacketForUpdateParams struct {
@@ -181,6 +195,9 @@ func (q *Queries) GetPacketForUpdate(ctx context.Context, arg GetPacketForUpdate
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
 	)
 	return i, err
 }
@@ -218,16 +235,18 @@ func (q *Queries) GetPacketWithTenant(ctx context.Context, id string) (GetPacket
 }
 
 const insertPacketItem = `-- name: InsertPacketItem :exec
-INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
 `
 
 type InsertPacketItemParams struct {
-	PacketID    string `json:"packet_id"`
-	MatchType   string `json:"match_type"`
-	MatchValue  string `json:"match_value"`
-	DisplayName string `json:"display_name"`
-	SortOrder   int32  `json:"sort_order"`
+	PacketID    string         `json:"packet_id"`
+	MatchType   string         `json:"match_type"`
+	MatchValue  string         `json:"match_value"`
+	DisplayName string         `json:"display_name"`
+	SortOrder   int32          `json:"sort_order"`
+	ImageUrl    *string        `json:"image_url"`
+	Price       pgtype.Numeric `json:"price"`
 }
 
 func (q *Queries) InsertPacketItem(ctx context.Context, arg InsertPacketItemParams) error {
@@ -237,12 +256,14 @@ func (q *Queries) InsertPacketItem(ctx context.Context, arg InsertPacketItemPara
 		arg.MatchValue,
 		arg.DisplayName,
 		arg.SortOrder,
+		arg.ImageUrl,
+		arg.Price,
 	)
 	return err
 }
 
 const listPacketItems = `-- name: ListPacketItems :many
-SELECT id, packet_id, match_type, match_value, display_name, sort_order FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
+SELECT id, packet_id, match_type, match_value, display_name, sort_order, image_url, price FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
 `
 
 func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]PacketItem, error) {
@@ -261,6 +282,8 @@ func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]Packe
 			&i.MatchValue,
 			&i.DisplayName,
 			&i.SortOrder,
+			&i.ImageUrl,
+			&i.Price,
 		); err != nil {
 			return nil, err
 		}
@@ -273,7 +296,7 @@ func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]Packe
 }
 
 const listPackets = `-- name: ListPackets :many
-SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at FROM packet
+SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name FROM packet
 WHERE tenant_id = $1
   AND ($2::text IS NULL OR status = $2::text)
 ORDER BY created_at DESC, id
@@ -314,6 +337,9 @@ func (q *Queries) ListPackets(ctx context.Context, arg ListPacketsParams) ([]Pac
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.MerchantBppID,
+			&i.MerchantProviderID,
+			&i.MerchantName,
 		); err != nil {
 			return nil, err
 		}
@@ -332,7 +358,7 @@ WHERE id = $2
   AND tenant_id = $3
   AND version = $4
   AND status = ANY($5::text[])
-RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name
 `
 
 type TransitionPacketStatusParams struct {
@@ -366,6 +392,9 @@ func (q *Queries) TransitionPacketStatus(ctx context.Context, arg TransitionPack
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
 	)
 	return i, err
 }
@@ -377,14 +406,17 @@ SET title                  = $1,
     allow_node_as_delivery = $3,
     radius_meters          = $4,
     min_basket_value       = $5,
-    status                 = $6,
+    merchant_bpp_id        = $6,
+    merchant_provider_id   = $7,
+    merchant_name          = $8,
+    status                = $9,
     version                = version + 1,
     updated_at             = NOW()
-WHERE id = $7
-  AND tenant_id = $8
-  AND version = $9
+WHERE id = $10
+  AND tenant_id = $11
+  AND version = $12
   AND status <> 'RETIRED'
-RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at
+RETURNING id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name
 `
 
 type UpdatePacketParams struct {
@@ -393,6 +425,9 @@ type UpdatePacketParams struct {
 	AllowNodeAsDelivery bool           `json:"allow_node_as_delivery"`
 	RadiusMeters        int32          `json:"radius_meters"`
 	MinBasketValue      pgtype.Numeric `json:"min_basket_value"`
+	MerchantBppID       *string        `json:"merchant_bpp_id"`
+	MerchantProviderID  *string        `json:"merchant_provider_id"`
+	MerchantName        *string        `json:"merchant_name"`
 	Status              string         `json:"status"`
 	ID                  string         `json:"id"`
 	TenantID            string         `json:"tenant_id"`
@@ -407,6 +442,9 @@ func (q *Queries) UpdatePacket(ctx context.Context, arg UpdatePacketParams) (Pac
 		arg.AllowNodeAsDelivery,
 		arg.RadiusMeters,
 		arg.MinBasketValue,
+		arg.MerchantBppID,
+		arg.MerchantProviderID,
+		arg.MerchantName,
 		arg.Status,
 		arg.ID,
 		arg.TenantID,
@@ -426,6 +464,9 @@ func (q *Queries) UpdatePacket(ctx context.Context, arg UpdatePacketParams) (Pac
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
 	)
 	return i, err
 }

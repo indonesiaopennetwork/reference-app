@@ -45,8 +45,20 @@ type PacketInput struct {
 	RadiusMeters int32 `json:"radius_meters" validate:"omitempty,min=100,max=25000"`
 	// The minimum product subtotal (IDR, before delivery) a buyer's order
 	// must reach; at most 2 decimals.
-	MinBasketValue float64           `json:"min_basket_value" validate:"min=0,max=9999999999.99"`
-	Items          []PacketItemInput `json:"items" validate:"required,min=1,max=50,dive"`
+	MinBasketValue float64 `json:"min_basket_value" validate:"min=0,max=9999999999.99"`
+	// The merchant whose products the packet holds. When set, every item is
+	// that merchant's own product (ION_SKU, match_value = its Beckn resource
+	// id) and buyers can only order from that merchant. Omitted only by
+	// packets saved before packets became merchant-specific.
+	Merchant *Merchant         `json:"merchant" validate:"omitempty"`
+	Items    []PacketItemInput `json:"items" validate:"required,min=1,max=50,dive"`
+}
+
+// Merchant is one seller on the network: a provider of a BPP.
+type Merchant struct {
+	BppID      string `json:"bpp_id" validate:"required,max=200"`
+	ProviderID string `json:"provider_id" validate:"required,max=200"`
+	Name       string `json:"name" validate:"max=200"`
 }
 
 // PacketItemInput is one item a buyer can choose from. The buyer picks
@@ -56,6 +68,10 @@ type PacketItemInput struct {
 	MatchValue  string `json:"match_value" validate:"required,max=200"`
 	DisplayName string `json:"display_name" validate:"required,max=200"`
 	SortOrder   int32  `json:"sort_order" validate:"min=0,max=10000"`
+	// The product's picture and its price (IDR) when it was picked; shown in
+	// the console. The price a buyer pays comes from the merchant at scan time.
+	ImageURL *string  `json:"image_url" validate:"omitempty,max=2000"`
+	Price    *float64 `json:"price" validate:"omitempty,min=0,max=999999999999.99"`
 }
 
 // CreatePacketRequest is POST /api/v1/packets.
@@ -95,6 +111,9 @@ type PacketResponse struct {
 	UpdatedAt           time.Time `json:"updated_at"`
 	// The URL the packet's QR code encodes ({PUBLIC_BASE_URL}/p/{id}).
 	DeepLinkURL string `json:"deep_link_url"`
+	// The packet's merchant; null for packets saved before packets became
+	// merchant-specific.
+	Merchant *Merchant `json:"merchant"`
 	// Omitted in list responses.
 	Items []PacketItemResponse `json:"items,omitempty"`
 }
@@ -106,6 +125,8 @@ type PacketItemResponse struct {
 	MatchValue  string    `json:"match_value"`
 	DisplayName string    `json:"display_name"`
 	SortOrder   int32     `json:"sort_order"`
+	ImageURL    *string   `json:"image_url"`
+	Price       *float64  `json:"price"`
 }
 
 // PacketWriteResponse answers create/update/status actions.

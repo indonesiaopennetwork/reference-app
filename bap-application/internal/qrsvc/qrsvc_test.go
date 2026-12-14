@@ -296,11 +296,11 @@ func TestPricingOf(t *testing.T) {
 
 func TestDemoPricingAndStages(t *testing.T) {
 	p := testPacket()
-	rc := demoCandidate(p, demoMerchants[0])
+	rc := demoCandidate(p, demoMerchantFor(p))
 	if rc.covered != 3 || len(rc.lines) != 3 || rc.m.distance == nil || *rc.m.distance != 350 {
 		t.Fatalf("demo merchant should stock every item at 350 m: %+v", rc)
 	}
-	again := demoCandidate(p, demoMerchants[0])
+	again := demoCandidate(p, demoMerchantFor(p))
 	if again.subtotal != rc.subtotal {
 		t.Fatal("demo prices must be deterministic")
 	}
@@ -316,17 +316,24 @@ func TestDemoPricingAndStages(t *testing.T) {
 			t.Errorf("after %s: %s, want %s", after, got, want)
 		}
 	}
-	if !validDemoScenario(DemoMulti) || validDemoScenario("multi") {
-		t.Error("scenario names are exact")
+	if !validDemoScenario(DemoSingle) || validDemoScenario("MULTI") || validDemoScenario("single") {
+		t.Error("only SINGLE is a demo scenario")
+	}
+
+	// A merchant packet's demo plays its merchant with the stored prices.
+	price, img := 49950.0, "https://img/k.jpg"
+	mp := &Packet{Merchant: &PacketMerchant{BppID: "pn.bpp", ProviderID: "smart-app", Name: "Smart App"},
+		Items: []PacketItem{{ID: "i1", MatchType: "ION_SKU", MatchValue: "r1", DisplayName: "Keripik", Price: &price, ImageURL: &img}}}
+	dm := demoMerchantFor(mp)
+	mrc := demoCandidate(mp, dm)
+	if dm.name != "Smart App (demo)" || mrc.subtotal != 49950 || mrc.lines[0].Image != img {
+		t.Fatalf("merchant demo = %q %+v", dm.name, mrc)
 	}
 }
 
 func TestProductSuggestions(t *testing.T) {
 	if got := displayName("Keripik Singkong Balado (Spicy Cassava Chips)"); got != "Keripik Singkong Balado" {
 		t.Errorf("displayName = %q", got)
-	}
-	if got := nameQuery("Aqua Botol 600ml, Mineral Water (Bottled) Extra Long Name"); got != "aqua botol 600ml mineral water" {
-		t.Errorf("nameQuery = %q", got)
 	}
 	if got := findGTIN([]byte(`{"identity":{"brand":"X","gtin":"8998866200301"}}`)); got != "8998866200301" {
 		t.Errorf("findGTIN nested = %q", got)
@@ -343,13 +350,74 @@ func TestProductSuggestions(t *testing.T) {
 		[]map[string]any{off("o1", "r1", 25000, 0), off("o2", "r1", 24000, 0)})).Message.Catalogs[0]
 	lat, lon := -6.3625, 106.8295
 	pr, ok := productResult(cat, cat.Resources[0], &lat, &lon)
-	if !ok || pr.Price != 24000 || pr.DistanceMeters <= 0 || pr.DisplayName != "Keripik Singkong Balado" ||
-		pr.SuggestedMatch.MatchType != "TEXT_QUERY" || pr.SuggestedMatch.MatchValue != "keripik singkong balado" {
+	if !ok || pr.Price != 24000 || pr.DistanceMeters <= 0 || pr.DisplayName != "Keripik Singkong Balado (Spicy)" ||
+		pr.SuggestedMatch.MatchType != "ION_SKU" || pr.SuggestedMatch.MatchValue != "r1" || pr.BppID != "bpp1" || pr.ProviderID != "warung" {
 		t.Fatalf("productResult = %+v", pr)
 	}
 	// The suggested rule finds the product again.
 	item := PacketItem{MatchType: pr.SuggestedMatch.MatchType, MatchValue: pr.SuggestedMatch.MatchValue}
 	if !resourceMatches(item, cat.Resources[0]) {
 		t.Error("suggested match must match its own product")
+	}
+}
+
+// A packet built from search is merchant-specific: the same product id at
+// another provider or BPP is not the packet's product.
+func TestMerchantSpecificItemsMatchOnlyTheirMerchant(t *testing.T) {
+	near := []float64{106.8300, -6.3630}
+	p := &Packet{RadiusMeters: 3000, Merchant: &PacketMerchant{BppID: "bpp1", ProviderID: "warung"}, Items: []PacketItem{
+		{ID: "i1", MatchType: "ION_SKU", MatchValue: "r1", DisplayName: "Keripik Singkong"},
+		{ID: "i2", MatchType: "ION_SKU", MatchValue: "r2", DisplayName: "Aqua 600ml"},
+	}}
+	resp := decode(t,
+		catalogJSON("bpp1", "warung", "Warung Bu Sari", near,
+			[]map[string]any{res("r1", "Keripik Singkong", nil), res("r2", "Aqua 600ml", nil)},
+			[]map[string]any{off("o1", "r1", 10000, 0), off("o2", "r2", 4000, 0)}),
+		catalogJSON("bpp1", "toko", "Toko Lain", near,
+			[]map[string]any{res("r1", "Keripik Singkong", nil)},
+			[]map[string]any{off("o3", "r1", 9000, 0)}),
+		catalogJSON("bpp2", "warung", "Same id, other BPP", near,
+			[]map[string]any{res("r1", "Keripik Singkong", nil)},
+			[]map[string]any{off("o4", "r1", 8000, 0)}),
+	)
+	m := newMatcher(p, testScan, true)
+	m.add(0, resp)
+	m.add(1, resp)
+	sum := m.summarize()
+	if len(sum.eligible) != 1 {
+		t.Fatalf("want only the packet's merchant, got %d merchants", len(sum.eligible))
+	}
+	c := sum.eligible[0]
+	if c.m.bppID != "bpp1" || c.m.providerID != "warung" || c.covered != 2 || c.subtotal != 14000 {
+		t.Fatalf("got %s/%s covered=%d subtotal=%v", c.m.bppID, c.m.providerID, c.covered, c.subtotal)
+	}
+
+	// Without a merchant (an older packet) an ION_SKU matches at any merchant.
+	if _, _, ok := merchantProduct(&Packet{}, p.Items[0]); ok {
+		t.Error("a packet without a merchant has no merchant products")
+	}
+	open := newMatcher(&Packet{RadiusMeters: 3000, Items: p.Items[:1]}, testScan, true)
+	open.add(0, resp)
+	if n := len(open.summarize().eligible); n != 3 {
+		t.Errorf("plain ION_SKU: want 3 merchants, got %d", n)
+	}
+}
+
+// A merchant beyond the radius is not a candidate, but the matcher remembers
+// how far it is, so the buyer can be told it doesn't deliver there.
+func TestMerchantOutOfRangeIsReported(t *testing.T) {
+	p := &Packet{RadiusMeters: 3000, Merchant: &PacketMerchant{BppID: "bpp1", ProviderID: "warung"}, Items: []PacketItem{
+		{ID: "i1", MatchType: "ION_SKU", MatchValue: "r1", DisplayName: "Keripik"},
+	}}
+	far := []float64{106.9500, -6.3630} // ~13 km east of testScan
+	resp := decode(t, catalogJSON("bpp1", "warung", "Warung", far,
+		[]map[string]any{res("r1", "Keripik", nil)}, []map[string]any{off("o1", "r1", 10000, 0)}))
+	m := newMatcher(p, testScan, true)
+	m.add(0, resp)
+	if n := len(m.summarize().candidates); n != 0 {
+		t.Fatalf("want no candidates, got %d", n)
+	}
+	if m.tooFar == nil || *m.tooFar < 10000 {
+		t.Fatalf("tooFar = %v", m.tooFar)
 	}
 }

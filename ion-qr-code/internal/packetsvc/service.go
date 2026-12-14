@@ -64,6 +64,8 @@ const (
 	errDuplicateItem = "DUPLICATE_ITEM"
 	errInvalidGTIN   = "INVALID_GTIN"
 	errInvalidAmount = "INVALID_AMOUNT"
+	// A merchant packet's items must be that merchant's products (ION_SKU).
+	errNotMerchantProduct = "NOT_MERCHANT_PRODUCT"
 )
 
 // maxIDAttempts bounds retries on the (astronomically rare) packet ID collision.
@@ -90,7 +92,16 @@ type normalized struct {
 	allowNodeAsDelivery bool
 	radiusMeters        int32
 	minBasketValue      pgtype.Numeric
+	merchant            *Merchant // nil: a packet from before merchant packets
 	items               []sqlc.InsertPacketItemParams
+}
+
+// merchantColumns are the packet's merchant columns (all nil without one).
+func (n normalized) merchantColumns() (bppID, providerID, name *string) {
+	if n.merchant == nil {
+		return nil, nil, nil
+	}
+	return &n.merchant.BppID, &n.merchant.ProviderID, &n.merchant.Name
 }
 
 // ---------------------------------------------------------------------------
@@ -138,6 +149,7 @@ func (s *Service) insertPacket(ctx context.Context, id, subject string, n normal
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
 		var err error
+		bppID, providerID, name := n.merchantColumns()
 		created, err = q.CreatePacket(ctx, sqlc.CreatePacketParams{
 			ID:                  id,
 			TenantID:            s.cfg.TenantID,
@@ -146,6 +158,9 @@ func (s *Service) insertPacket(ctx context.Context, id, subject string, n normal
 			AllowNodeAsDelivery: n.allowNodeAsDelivery,
 			RadiusMeters:        n.radiusMeters,
 			MinBasketValue:      n.minBasketValue,
+			MerchantBppID:       bppID,
+			MerchantProviderID:  providerID,
+			MerchantName:        name,
 			CreatedBy:           subject,
 		})
 		if err != nil {
@@ -235,11 +250,11 @@ func (s *Service) Update(ctx context.Context, subject, id string, version int32,
 		warnings = []string{}
 	)
 	newStatus := current.Status
-	if coverageChanged(currentItems, n) {
+	if coverageChanged(current, currentItems, n) {
 		cov, warnings = s.previewCoverage(ctx, n)
 		if current.Status == StatusActive {
 			newStatus = StatusDraft
-			warnings = append(warnings, "Items changed on an ACTIVE packet: it is now DRAFT. Call POST /api/v1/packets/"+id+"/validate to re-activate.")
+			warnings = append(warnings, "Products changed on a live packet: it is DRAFT again until validated (POST /api/v1/packets/"+id+"/validate).")
 		}
 	}
 
@@ -247,12 +262,16 @@ func (s *Service) Update(ctx context.Context, subject, id string, version int32,
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tq := sqlc.New(tx)
 		var err error
+		bppID, providerID, name := n.merchantColumns()
 		updated, err = tq.UpdatePacket(ctx, sqlc.UpdatePacketParams{
 			Title:               n.title,
 			FormatType:          n.formatType,
 			AllowNodeAsDelivery: n.allowNodeAsDelivery,
 			RadiusMeters:        n.radiusMeters,
 			MinBasketValue:      n.minBasketValue,
+			MerchantBppID:       bppID,
+			MerchantProviderID:  providerID,
+			MerchantName:        name,
 			Status:              newStatus,
 			ID:                  id,
 			TenantID:            s.cfg.TenantID,
@@ -281,11 +300,11 @@ func (s *Service) Update(ctx context.Context, subject, id string, version int32,
 }
 
 // coverageChanged reports whether n differs from the stored packet in
-// anything that affects whether merchants can fulfil it: only the items.
-// The radius applies around each buyer at scan time, and the minimum order
-// to what the buyer chooses at checkout.
-func coverageChanged(items []sqlc.PacketItem, n normalized) bool {
-	if len(items) != len(n.items) {
+// anything that affects whether merchants can fulfil it: the merchant and
+// the items. The radius applies around each buyer at scan time, and the
+// minimum order to what the buyer chooses at checkout.
+func coverageChanged(p sqlc.Packet, items []sqlc.PacketItem, n normalized) bool {
+	if !sameMerchant(packetMerchant(p), n.merchant) || len(items) != len(n.items) {
 		return true
 	}
 	type key struct{ matchType, matchValue string }
@@ -328,7 +347,7 @@ func (s *Service) Validate(ctx context.Context, subject, id string, version int3
 
 	warnings := []string{}
 	var checked *coverage.Result
-	res, err := s.coverage.Check(ctx, coverageItems(items))
+	res, err := s.coverage.Check(ctx, coverageMerchant(packetMerchant(p)), coverageItems(items))
 	if err != nil && !errors.Is(err, coverage.ErrNotConfigured) {
 		s.lh.WithModule("packetsvc").Warn().Error(err).Log("coverage check failed")
 	}
@@ -487,16 +506,20 @@ func (s *Service) previewCoverage(ctx context.Context, n normalized) (*coverage.
 	}
 	ctx, cancel := context.WithTimeout(ctx, previewCoverageTimeout)
 	defer cancel()
-	res, err := s.coverage.Check(ctx, items)
+	res, err := s.coverage.Check(ctx, coverageMerchant(n.merchant), items)
 	if err != nil {
 		if !errors.Is(err, coverage.ErrNotConfigured) {
 			s.lh.WithModule("packetsvc").Warn().Error(err).Log("coverage preview failed")
 		}
-		return nil, []string{coverageWarning(err) + " Packet saved as DRAFT; activation needs a successful POST /validate."}
+		return nil, []string{coverageWarning(err) + " Packet saved as DRAFT; validating it runs the check."}
 	}
 	warnings := []string{}
 	if !res.Covered() {
-		warnings = append(warnings, "No merchant on the network stocks every item ("+strings.Join(res.MissingItems, ", ")+"); the packet can't be activated until coverage is complete.")
+		who := "No merchant on the network stocks every item"
+		if n.merchant != nil {
+			who = merchantLabel(n.merchant) + " doesn't sell every item"
+		}
+		warnings = append(warnings, who+" ("+strings.Join(res.MissingItems, ", ")+"); the packet can't be activated until it does.")
 	}
 	return &res, warnings
 }
@@ -507,6 +530,40 @@ func coverageItems(items []sqlc.PacketItem) []coverage.Item {
 		out = append(out, coverage.Item{MatchType: it.MatchType, MatchValue: it.MatchValue, DisplayName: it.DisplayName})
 	}
 	return out
+}
+
+// merchantLabel names a merchant for messages.
+func merchantLabel(m *Merchant) string {
+	if m.Name != "" {
+		return m.Name
+	}
+	return m.ProviderID
+}
+
+// packetMerchant is the stored packet's merchant, nil without one.
+func packetMerchant(p sqlc.Packet) *Merchant {
+	if p.MerchantBppID == nil || p.MerchantProviderID == nil {
+		return nil
+	}
+	m := &Merchant{BppID: *p.MerchantBppID, ProviderID: *p.MerchantProviderID}
+	if p.MerchantName != nil {
+		m.Name = *p.MerchantName
+	}
+	return m
+}
+
+func sameMerchant(a, b *Merchant) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.BppID == b.BppID && a.ProviderID == b.ProviderID
+}
+
+func coverageMerchant(m *Merchant) *coverage.Merchant {
+	if m == nil {
+		return nil
+	}
+	return &coverage.Merchant{BppID: m.BppID, ProviderID: m.ProviderID}
 }
 
 func coverageCause(err error) error {
@@ -551,6 +608,16 @@ func normalize(in PacketInput) (normalized, error) {
 		return normalized{}, &InputError{Code: errInvalidAmount, Field: "min_basket_value"}
 	}
 
+	if m := in.Merchant; m != nil {
+		n.merchant = &Merchant{BppID: strings.TrimSpace(m.BppID), ProviderID: strings.TrimSpace(m.ProviderID), Name: strings.TrimSpace(m.Name)}
+		if n.merchant.BppID == "" {
+			return normalized{}, &InputError{Code: "missing", Field: "merchant.bpp_id"}
+		}
+		if n.merchant.ProviderID == "" {
+			return normalized{}, &InputError{Code: "missing", Field: "merchant.provider_id"}
+		}
+	}
+
 	type itemKey struct{ matchType, matchValue string }
 	seen := make(map[itemKey]bool, len(in.Items))
 	for i, it := range in.Items {
@@ -558,6 +625,9 @@ func normalize(in PacketInput) (normalized, error) {
 		field := fmt.Sprintf("items[%d].match_value", i)
 		if value == "" {
 			return normalized{}, &InputError{Code: "missing", Field: field}
+		}
+		if n.merchant != nil && it.MatchType != "ION_SKU" {
+			return normalized{}, &InputError{Code: errNotMerchantProduct, Field: fmt.Sprintf("items[%d].match_type", i), Vals: []string{it.MatchType}}
 		}
 		if it.MatchType == "GTIN" && !validGTIN(value) {
 			return normalized{}, &InputError{Code: errInvalidGTIN, Field: field, Vals: []string{value}}
@@ -567,12 +637,23 @@ func normalize(in PacketInput) (normalized, error) {
 			return normalized{}, &InputError{Code: errDuplicateItem, Field: field, Vals: []string{it.MatchType, value}}
 		}
 		seen[k] = true
-		n.items = append(n.items, sqlc.InsertPacketItemParams{
+		item := sqlc.InsertPacketItemParams{
 			MatchType:   it.MatchType,
 			MatchValue:  value,
 			DisplayName: strings.TrimSpace(it.DisplayName),
 			SortOrder:   it.SortOrder,
-		})
+		}
+		if it.ImageURL != nil {
+			if u := strings.TrimSpace(*it.ImageURL); u != "" {
+				item.ImageUrl = &u
+			}
+		}
+		if it.Price != nil {
+			if err := item.Price.Scan(strconv.FormatFloat(*it.Price, 'f', 2, 64)); err != nil {
+				return normalized{}, &InputError{Code: errInvalidAmount, Field: fmt.Sprintf("items[%d].price", i)}
+			}
+		}
+		n.items = append(n.items, item)
 	}
 	return n, nil
 }
@@ -632,10 +713,14 @@ func (s *Service) withItems(ctx context.Context, q *sqlc.Queries, p sqlc.Packet)
 	}
 	out := make([]PacketItemResponse, 0, len(items))
 	for _, it := range items {
-		out = append(out, PacketItemResponse{
+		r := PacketItemResponse{
 			ID: it.ID, MatchType: it.MatchType, MatchValue: it.MatchValue, DisplayName: it.DisplayName,
-			SortOrder: it.SortOrder,
-		})
+			SortOrder: it.SortOrder, ImageURL: it.ImageUrl,
+		}
+		if f, err := it.Price.Float64Value(); err == nil && f.Valid {
+			r.Price = &f.Float64
+		}
+		out = append(out, r)
 	}
 	return s.toResponse(p, out), nil
 }
@@ -656,6 +741,7 @@ func (s *Service) toResponse(p sqlc.Packet, items []PacketItemResponse) PacketRe
 		CreatedAt:           p.CreatedAt,
 		UpdatedAt:           p.UpdatedAt,
 		DeepLinkURL:         s.cfg.DeepLinkURL(p.ID),
+		Merchant:            packetMerchant(p),
 		Items:               items,
 	}
 }

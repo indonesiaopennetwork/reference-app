@@ -2,11 +2,13 @@
 INSERT INTO packet (
     id, tenant_id, title, format_type, allow_node_as_delivery,
     radius_meters, min_basket_value,
+    merchant_bpp_id, merchant_provider_id, merchant_name,
     status, created_by
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7,
-    'DRAFT', $8
+    $8, $9, $10,
+    'DRAFT', $11
 )
 RETURNING *;
 
@@ -41,7 +43,10 @@ SET title                  = sqlc.arg(title),
     allow_node_as_delivery = sqlc.arg(allow_node_as_delivery),
     radius_meters          = sqlc.arg(radius_meters),
     min_basket_value       = sqlc.arg(min_basket_value),
-    status                 = sqlc.arg(status),
+    merchant_bpp_id        = sqlc.narg(merchant_bpp_id),
+    merchant_provider_id   = sqlc.narg(merchant_provider_id),
+    merchant_name          = sqlc.narg(merchant_name),
+    status                = sqlc.arg(status),
     version                = version + 1,
     updated_at             = NOW()
 WHERE id = sqlc.arg(id)
@@ -67,8 +72,8 @@ SELECT * FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
 DELETE FROM packet_item WHERE packet_id = $1;
 
 -- name: InsertPacketItem :exec
-INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order)
-VALUES ($1, $2, $3, $4, $5);
+INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price)
+VALUES ($1, $2, $3, $4, $5, $6, $7);
 
 -- name: GetPacketForUpdate :one
 -- Locks the packet row for a delete. A concurrent scan insert (its foreign key

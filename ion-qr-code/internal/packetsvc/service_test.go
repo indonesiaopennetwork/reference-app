@@ -99,7 +99,7 @@ func TestCoverageChanged(t *testing.T) {
 		{MatchType: "GTIN", MatchValue: "8998866200301"},
 		{MatchType: "TEXT_QUERY", MatchValue: "chitato"},
 	}
-	if coverageChanged(items, n) {
+	if coverageChanged(sqlc.Packet{}, items, n) {
 		t.Fatal("identical packet reported as coverage change")
 	}
 
@@ -110,14 +110,14 @@ func TestCoverageChanged(t *testing.T) {
 	retitled.MinBasketValue = 50000
 	retitled.RadiusMeters = 5000
 	n2, _ := normalize(retitled)
-	if coverageChanged(items, n2) {
+	if coverageChanged(sqlc.Packet{}, items, n2) {
 		t.Fatal("title, label, radius or minimum-order edits must not count as coverage change")
 	}
 
 	swapped := validInput()
 	swapped.Items[1] = PacketItemInput{MatchType: "TEXT_QUERY", MatchValue: "aqua 600ml", DisplayName: "Aqua"}
 	n4, _ := normalize(swapped)
-	if !coverageChanged(items, n4) {
+	if !coverageChanged(sqlc.Packet{}, items, n4) {
 		t.Fatal("a different item must count as coverage change")
 	}
 }
@@ -172,5 +172,52 @@ func TestNormalize_FormatTypeIsOptional(t *testing.T) {
 	in.FormatType = "NOT_A_FORMAT"
 	if errs := wscutils.WscValidate(in, apierr.ValidationVals); len(errs) == 0 {
 		t.Fatal("an unknown format must still be rejected")
+	}
+}
+
+// A merchant packet holds only that merchant's products, stores their
+// details, and changing the merchant counts as a coverage change.
+func TestNormalize_MerchantPacket(t *testing.T) {
+	img, price := " https://img/keripik.jpg ", 49950.0
+	in := PacketInput{
+		Title:    "Paket Keripik",
+		Merchant: &Merchant{BppID: " pn.bpp ", ProviderID: "smart-app", Name: "Smart App"},
+		Items: []PacketItemInput{{
+			MatchType: "ION_SKU", MatchValue: "res-keripik", ImageURL: &img, Price: &price,
+			DisplayName: "Keripik Singkong Balado (Spicy Cassava Chips)",
+		}},
+	}
+	n, err := normalize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.merchant == nil || n.merchant.BppID != "pn.bpp" || n.merchant.ProviderID != "smart-app" {
+		t.Fatalf("merchant = %+v", n.merchant)
+	}
+	it := n.items[0]
+	if it.ImageUrl == nil || *it.ImageUrl != "https://img/keripik.jpg" || it.DisplayName != "Keripik Singkong Balado (Spicy Cassava Chips)" {
+		t.Fatalf("item = %+v", it)
+	}
+	if f, _ := it.Price.Float64Value(); !f.Valid || f.Float64 != 49950 {
+		t.Fatalf("price = %+v", f)
+	}
+
+	// Name and barcode rules are not a merchant's product.
+	bad := in
+	bad.Items = []PacketItemInput{{MatchType: "TEXT_QUERY", MatchValue: "keripik", DisplayName: "Keripik"}}
+	var ie *InputError
+	if _, err := normalize(bad); !errors.As(err, &ie) || ie.Code != errNotMerchantProduct {
+		t.Fatalf("err = %v, want %s", err, errNotMerchantProduct)
+	}
+
+	bpp, prov := "pn.bpp", "smart-app"
+	stored := sqlc.Packet{MerchantBppID: &bpp, MerchantProviderID: &prov}
+	items := []sqlc.PacketItem{{MatchType: "ION_SKU", MatchValue: "res-keripik"}}
+	if coverageChanged(stored, items, n) {
+		t.Fatal("same merchant and items is no coverage change")
+	}
+	other := "toko-lain"
+	if !coverageChanged(sqlc.Packet{MerchantBppID: &bpp, MerchantProviderID: &other}, items, n) {
+		t.Fatal("a different merchant is a coverage change")
 	}
 }
