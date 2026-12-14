@@ -1,27 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Minus, Plus, Store, Truck, Plane, CheckCircle2, AlertCircle, RefreshCw, ChevronRight, ShieldCheck, Receipt, PackageCheck, QrCode, Star, ArrowLeft, XCircle, LifeBuoy, Clock, Copy, Check, Landmark, MapPin, User, Gift,
+  CheckCircle2, AlertCircle, RefreshCw, ChevronRight, Star, ArrowLeft, XCircle, LifeBuoy, Clock, Copy, Check, Gift, Store, Truck, Plane, Share2,
 } from 'lucide-react';
 import { LANGS, useI18n } from '../i18n.jsx';
 import { basePath, captureTokenFromUrl, getToken } from '../auth.js';
 import { qrApi, QrError } from './api.js';
-import { formatDistance, rupiah } from './domain.js';
+import { formatDistance, packetCity, rupiah } from './domain.js';
 import { Alert, Button, Card, Field, Spinner } from './ui.jsx';
 import { cx, inputClass } from './styles.js';
 
 // The page a buyer lands on after scanning a packet QR: qr-service redirects
-// {bap-frontend}/?packet_id=…&scan_id=… here. No login needed. Three steps:
-//   1. Hamper      - resolve finds the packet's merchant (or nearby shops for
-//                    older packets: the buyer picks one), then the buyer
-//                    chooses items and quantities (min basket) → quote
-//                    (Beckn select).
-//   2. Fulfillment - delivery to an address the buyer types, or pickup at a
-//                    collection centre (the BAP's pickup_points), plus name
-//                    and phone → checkout (Beckn init).
-//   3. Pay now     - the order at the merchant's total, then this page's own
-//                    payment screen (QRIS or a bank virtual account; no
-//                    DOKU, nothing leaves the page). "Simulate payment"
-//                    stands in for the buyer paying → place (Beckn confirm).
+// {bap-frontend}/?packet_id=…&scan_id=… here. No login needed. It follows
+// the ION QR traveller journey: Yours → Receive → Pay → Enjoy.
+//   1. Yours   - resolve finds the packet's merchant (or nearby shops for
+//                older packets: the buyer picks one); the packet opens with
+//                one of each item, and the buyer changes or removes any
+//                (min basket) → quote (Beckn select).
+//   2. Receive - delivery to an address the buyer types, or pickup at a
+//                collection centre (the BAP's pickup_points), plus name
+//                and WhatsApp → checkout (Beckn init).
+//   3. Pay     - the order at the merchant's total and a method (QRIS or a
+//                bank virtual account), then this page's own payment screen
+//                (no DOKU, nothing leaves the page). "Simulate payment"
+//                stands in for the buyer paying → place (Beckn confirm).
+//   4. Enjoy   - the order, its status and what the buyer can do with it.
 // The page never asks for the phone's location.
 // Progress is kept in sessionStorage so a reload resumes the same checkout.
 
@@ -113,8 +115,11 @@ function keepAvailable(chosen, lines) {
   return Object.keys(kept).length ? kept : oneOfEach(lines);
 }
 
-// Which of the three steps a stage belongs to (0 = before / outside them).
-const STEP_OF = { pick: 1, choose: 1, fulfil: 2, pay: 3, payment: 3, place: 3 };
+// Which part of the journey a stage belongs to: 0 Yours, 1 Receive, 2 Pay,
+// 3 Enjoy (none: before or outside it).
+const PHASE_OF = { pick: 0, choose: 0, fulfil: 1, pay: 2, payment: 2, place: 2, order: 3 };
+// Stages whose actions sit in the bar on the screen's bottom edge.
+const WITH_FOOTER = new Set(['choose', 'fulfil', 'pay', 'payment', 'place', 'order']);
 
 export default function QrBuyer() {
   const { t } = useI18n();
@@ -125,8 +130,8 @@ export default function QrBuyer() {
   const [demo] = useState(() => (new URLSearchParams(window.location.search).get("demo") || "").toUpperCase());
 
   const [packet, setPacketState] = useState(null);
-  // A fresh tab starts on the hamper as soon as the packet is in; a tab
-  // with a checkout first looks the order up (loading).
+  // A fresh tab starts on the packet as soon as it is in; a tab with a
+  // checkout first looks the order up (loading).
   // This tab's checkout (restored first).
   const [session, setSessionState] = useState(() => sessionOnLoad(packetId));
   const [stage, setStage] = useState(() => (!packetId ? 'error' : readJSON(sessionStorage, SESSION_KEY(packetId))?.transactionId ? 'loading' : 'resolving')); // loading | resolving | pick | choose | fulfil | pay | payment | place | order | none | error
@@ -138,6 +143,7 @@ export default function QrBuyer() {
   const [fulfil, setFulfil] = useState(null);
   // The checkout for those answers: { key, pricing, previous (a changed total) }.
   const [checkout, setCheckout] = useState(null);
+  const [payMethod, setPayMethod] = useState('QRIS'); // QRIS | VA
   const [amount, setAmount] = useState(null); // order total to place (resumed order)
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState(() => (packetId ? null : new QrError(404, 'PACKET_NOT_FOUND', 'This link has no packet id')));
@@ -156,7 +162,7 @@ export default function QrBuyer() {
 
   // resolve finds the packet's merchant (no location: it is found wherever
   // it is; the buyer says where the order goes in step 2). A merchant
-  // packet's hamper shows from the packet itself meanwhile; only an older
+  // packet's items show from the packet itself meanwhile; only an older
   // packet (any shop) waits on it to know whom to buy from.
   const resolve = useCallback(() => {
     setError(null);
@@ -199,7 +205,7 @@ export default function QrBuyer() {
     return run;
   }, [packetId, scanId, demo, setSession, setPacket]);
 
-  // On load: the packet (its hamper shows at once), then resume a checkout
+  // On load: the packet (its items show at once), then resume a checkout
   // from this tab or resolve.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('token')) captureTokenFromUrl();
@@ -235,7 +241,7 @@ export default function QrBuyer() {
   };
 
   // Step 1 → 2 at once: nothing is asked of the merchant yet, because the
-  // price (its delivery fee) depends on how the hamper gets to the buyer.
+  // price (its delivery fee) depends on how the packet gets to the buyer.
   const toFulfillment = () => {
     quoting.current = null;
     setQuote(null);
@@ -243,9 +249,9 @@ export default function QrBuyer() {
     setStage('fulfil');
   };
 
-  // The quote (Beckn select) for the hamper and the buyer's fulfillment
+  // The quote (Beckn select) for the packet and the buyer's fulfillment
   // choice: the merchant prices delivery from the postal code (nothing for a
-  // pickup). The same hamper and choice reuse the quote already asked for.
+  // pickup). The same packet and choice reuse the quote already asked for.
   const quoteFor = fulfillment => {
     const items = Object.entries(chosen).filter(([, n]) => n > 0).map(([id, n]) => ({ packet_item_id: id, quantity: n }));
     const key = JSON.stringify([candidate?.candidate_id || '', items, fulfillment]);
@@ -274,44 +280,43 @@ export default function QrBuyer() {
   const restart = () => { setSession(null); resolve(); };
   // The merchant a packet orders from (older packets have none: any nearby shop).
   const merchantName = packet?.merchant ? (packet.merchant.name || packet.merchant.provider_id) : '';
-  const step = STEP_OF[stage] || 0;
+  const phase = PHASE_OF[stage];
   const pickupPoints = settings?.pickup_points || [];
-  // The hamper's lines: the merchant's live ones once resolve is in,
+  // The packet's lines: the merchant's live ones once resolve is in,
   // the packet's own (its picked products and prices) until then.
   const hamperLines = candidate?.lines || (packet?.merchant ? packetLines(packet) : []);
+  const city = packetCity(packet);
+  const showHero = ['loading', 'resolving', 'pick', 'choose', 'none', 'error'].includes(stage);
 
   return (
     // qr-scope hands button backgrounds and borders back to the utilities
     // (index.css resets them on every <button>); qr-light is the light theme.
-    <div className={cx('qr-scope qr-light min-h-screen text-ion-ink', stage === 'choose' ? 'pb-28' : 'pb-5')}>
-      <header className="sticky top-0 z-20 border-b border-ion-line bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-md items-center gap-2 px-4">
-          <a href={basePath} className="text-xl font-extrabold tracking-[-0.04em] text-ion-navy no-underline">ION</a>
-          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-ion-green-soft px-2.5 py-1 text-xs font-bold text-ion-green-dark">
-            <QrCode className="w-3.5 h-3.5" /> {t('QR order')}
-          </span>
+    <div className={cx('qr-scope qr-light min-h-screen bg-white text-ion-ink', WITH_FOOTER.has(stage) ? 'pb-44' : 'pb-6')}>
+      <header className="sticky top-0 z-20 border-b border-qr-line bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-[62px] max-w-md items-center gap-2 px-5">
+          <a href={basePath} className="qr-heading text-[22px] font-bold tracking-[-0.04em] text-ion-navy no-underline">ION</a>
           {demo && (
             <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-violet-700" title={t('Demo: no real order is placed')}>
               DEMO
             </span>
           )}
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {step > 0 && (
+            {phase !== undefined && (
               <button type="button" onClick={restart} title={t('Start over')} aria-label={t('Start over')}
-                className="grid h-8 w-8 place-items-center rounded-full text-ion-grey transition-colors hover:bg-ion-mist hover:text-ion-navy">
+                className="grid h-11 w-11 place-items-center rounded-full text-qr-muted transition-colors hover:bg-qr-pick hover:text-ion-navy">
                 <RefreshCw className="w-4 h-4" />
               </button>
             )}
-            <LangSwitch />
+            <LangToggle />
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-md space-y-4 px-4 pt-4">
-        <PacketHeader packet={packet} merchantName={merchantName} />
-        {step > 0 && <Stepper step={step} />}
+      <main className="mx-auto max-w-md">
+        {phase !== undefined && <Journey phase={phase} />}
+        {showHero && <PacketHero packet={packet} city={city} merchantName={merchantName} count={hamperLines.length} />}
 
-        <div key={stage} className="qr-step-in space-y-4">
+        <div key={stage} className="qr-step-in space-y-[14px] px-5 pt-[18px]">
           {(stage === 'loading' || (stage === 'resolving' && !packet)) && <Skeleton />}
           {stage === 'resolving' && packet && <Progress title={t('Finding a merchant…')} lines={[t('Searching shops on the ION network'), t('Checking which items each shop has')]} />}
           {stage === 'error' && <ErrorScreen error={error} onRetry={resolve} />}
@@ -347,6 +352,8 @@ export default function QrBuyer() {
               checkout={checkout}
               fulfil={fulfil}
               point={pickupPoints.find(p => p.id === fulfil?.pointId)}
+              method={payMethod}
+              setMethod={setPayMethod}
               demo={Boolean(demo)}
               onBack={() => setStage('fulfil')}
               onNext={() => setStage('payment')}
@@ -357,6 +364,7 @@ export default function QrBuyer() {
               amount={stage === 'payment' ? checkout.pricing.grand_total : amount}
               merchantName={quote?.merchant?.provider_name || merchantName}
               transactionId={session.transactionId}
+              initialMethod={payMethod}
               demo={Boolean(demo)}
               onBack={stage === 'payment' ? () => setStage('pay') : null}
               onCancel={restart}
@@ -364,7 +372,9 @@ export default function QrBuyer() {
               onDone={() => setStage('order')}
             />
           ) : null}
-          {stage === 'order' && session && <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} onNew={restart} />}
+          {stage === 'order' && session && (
+            <OrderTracking transactionId={session.transactionId} guestToken={session.guestToken} city={city} packetId={packetId} onNew={restart} />
+          )}
         </div>
       </main>
     </div>
@@ -373,72 +383,100 @@ export default function QrBuyer() {
 
 /* ─────────────────────────── chrome ──────────────────────────────────────── */
 
-// LangSwitch: EN | ID, in the page's light style.
-function LangSwitch() {
+// LangToggle: one pill that switches to the other language (EN ⇄ ID).
+function LangToggle() {
   const { lang, setLang, t } = useI18n();
+  const other = LANGS.find(l => l.code !== lang) || LANGS[0];
   return (
-    <fieldset aria-label={t('Language')} className="inline-flex shrink-0 rounded-full bg-ion-mist p-0.5 text-[11px] font-bold">
-      {LANGS.map(l => (
-        <button key={l.code} type="button" onClick={() => setLang(l.code)} aria-pressed={lang === l.code} title={l.label}
-          className={cx('rounded-full px-2.5 py-1 transition-colors', lang === l.code ? 'bg-white text-ion-navy shadow-sm' : 'text-ion-grey hover:text-ion-navy')}>
-          {l.short}
-        </button>
-      ))}
-    </fieldset>
+    <button type="button" onClick={() => setLang(other.code)} aria-label={t('Switch language')} title={other.label}
+      className="h-11 rounded-full border border-qr-edge bg-white px-[14px] text-sm font-semibold text-ion-navy transition-colors hover:bg-qr-pick">
+      {other.short}
+    </button>
   );
 }
 
-// PacketHeader: the packet and its merchant.
-function PacketHeader({ packet, merchantName }) {
+// Journey: the four parts of the journey as bars, done ones green.
+function Journey({ phase }) {
   const { t } = useI18n();
-  if (!packet) return <div className="h-28 animate-pulse rounded-3xl bg-white" />;
+  const parts = [t('Yours'), t('Receive'), t('Pay'), t('Enjoy')];
   return (
-    <section className="relative overflow-hidden rounded-3xl border border-ion-line bg-white p-5 shadow-[0_10px_30px_rgba(26,43,76,0.06)]">
-      <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-ion-green-soft" />
-      <div className="relative">
-        <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-ion-green">{t('Oleh-oleh hamper')}</p>
-        <h1 className="mt-1.5 text-[26px] font-bold leading-tight text-ion-navy">{packet.title}</h1>
+    <ol className="grid grid-cols-4 gap-1.5 px-5 pt-2.5" aria-label={t('Progress')}>
+      {parts.map((label, i) => (
+        <li key={label} className="flex flex-col gap-[5px]" aria-current={i === phase ? 'step' : undefined}>
+          <span className={cx('h-[3px] rounded-sm transition-colors', i <= phase ? 'bg-qr-green' : 'bg-qr-line')} />
+          <span className={cx('text-[11px] font-semibold', i <= phase ? 'text-ion-ink' : 'text-qr-muted')}>{label}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// Landscape: the packet's picture, a volcano over rice terraces under the
+// sun; Bali adds its split gate.
+function Landscape({ city }) {
+  const { t } = useI18n();
+  return (
+    <svg role="img" aria-label={city ? t('Illustration of {city}', { city }) : t('Illustration of Indonesia')} viewBox="0 0 390 190" className="block h-auto w-full">
+      <rect width="390" height="190" fill="#E7F1F4" />
+      <circle cx="292" cy="62" r="30" fill="#F2B45A" />
+      <path d="M0 118 L86 52 L170 118Z" fill="#8FB3A4" />
+      <path d="M58 74 L86 52 L114 74 L100 70 L88 80 L76 68Z" fill="#E7F1F4" />
+      <path d="M0 112 C90 90 190 136 390 104 V190 H0Z" fill="#6E9E7A" />
+      <path d="M0 132 C90 110 190 156 390 124 V190 H0Z" fill="#57895F" />
+      <path d="M0 152 C90 130 190 176 390 144 V190 H0Z" fill="#447349" />
+      <path d="M0 172 C90 150 190 196 390 164 V190 H0Z" fill="#335C39" />
+      {city === 'Bali' && (
+        <>
+          <path transform="translate(232 44)" d="M0 120 V16 L8 16 L8 34 L18 34 L18 56 L26 56 L26 80 L34 80 L34 120Z" fill="#1A2B4C" />
+          <path transform="translate(318 44) scale(-1 1)" d="M0 120 V16 L8 16 L8 34 L18 34 L18 56 L26 56 L26 80 L34 80 L34 120Z" fill="#1A2B4C" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+// PacketHero: the packet's picture, where it is from, its name and merchant.
+function PacketHero({ packet, city, merchantName, count }) {
+  const { t } = useI18n();
+  if (!packet) return <div className="h-[190px] animate-pulse bg-qr-pick" />;
+  return (
+    <section>
+      <div className="mt-2.5"><Landscape city={city} /></div>
+      <div className="space-y-3 px-5 pt-[18px]">
+        <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-qr-green">
+          Oleh-oleh Indonesia{city ? ` · ${city}` : ''}
+        </p>
+        <h1 className="qr-display text-[32px] text-ion-ink">{packet.title}</h1>
+        {count > 0 && (
+          <p className="text-[13px] leading-[1.45] text-qr-muted">
+            {count === 1 ? t('A local favourite, ready to take home.') : t('{n} local favourites, ready to take home. Keep what you like.', { n: count })}
+          </p>
+        )}
         {merchantName && (
-          <p className="mt-1.5 flex items-center gap-1.5 text-sm text-ion-grey">
-            <Store className="w-4 h-4 shrink-0 text-ion-green" /> {t('From {m}', { m: merchantName })}
+          <p className="flex items-center gap-1.5 text-[13px] text-qr-muted">
+            <Store className="w-4 h-4 shrink-0 text-qr-green" /> {t('From {m}', { m: merchantName })}
           </p>
         )}
         {packet.status && packet.status !== 'ACTIVE' && (
-          <p className="mt-3 text-xs font-semibold text-amber-700">{t('This packet is not taking orders right now.')}</p>
+          <p role="alert" className="rounded-[10px] bg-[#FFF4E5] px-3 py-2.5 text-[13px] text-[#7C3A00]">{t('This packet is not taking orders right now.')}</p>
         )}
       </div>
     </section>
   );
 }
 
-// Stepper: Hamper → Fulfillment → Pay now.
-function Stepper({ step }) {
-  const { t } = useI18n();
-  const steps = [t('Hamper'), t('Fulfillment'), t('Pay now')];
-  // Number over label, so the labels never truncate on a narrow phone. The
-  // line between two steps runs level with the numbers and stops 6px short
-  // of each circle (circle 28px: centre ± 20px), never entering one.
+// Footer: a step's actions, in a bar on the screen's bottom edge so they
+// stay in reach while the buyer scrolls.
+function Footer({ children }) {
   return (
-    <ol className="flex rounded-2xl border border-ion-line bg-white px-2 py-3">
-      {steps.map((label, i) => {
-        const n = i + 1;
-        const done = n < step;
-        const current = n === step;
-        return (
-          <li key={label} className="relative flex min-w-0 flex-1 flex-col items-center gap-1.5">
-            {i > 0 && <span className={cx('absolute top-[13px] h-0.5 rounded-full', n <= step ? 'bg-ion-green' : 'bg-ion-line')}
-              style={{ left: 'calc(-50% + 20px)', width: 'calc(100% - 40px)' }} />}
-            <span className={cx('relative grid h-7 w-7 place-items-center rounded-full text-xs font-extrabold transition-colors',
-              done ? 'bg-ion-green text-white' : current ? 'bg-ion-navy text-white ring-4 ring-ion-navy/10' : 'bg-ion-mist text-ion-grey')}>
-              {done ? <CheckCircle2 className="w-4 h-4" /> : n}
-            </span>
-            <span className={cx('max-w-full truncate text-[11px] font-bold', current ? 'text-ion-navy' : done ? 'text-ion-green-dark' : 'text-ion-grey')}>{label}</span>
-          </li>
-        );
-      })}
-    </ol>
+    <div className="fixed inset-x-0 bottom-0 z-20 border-t border-qr-line bg-white">
+      <div className="mx-auto flex max-w-md flex-col gap-2 px-5 pb-[18px] pt-3">{children}</div>
+    </div>
   );
 }
+
+// FooterNote: the small line under a footer's buttons.
+const FooterNote = ({ children }) => <p className="text-center text-[11px] leading-[1.45] text-qr-muted">{children}</p>;
 
 function Progress({ title, lines }) {
   const [i, setI] = useState(0);
@@ -448,12 +486,12 @@ function Progress({ title, lines }) {
   }, [lines.length]);
   return (
     <Card>
-      <div className="flex flex-col items-center gap-4 py-6 text-center">
-        <span className="grid h-14 w-14 place-items-center rounded-full bg-ion-green-soft text-ion-green"><Spinner className="w-7 h-7" /></span>
-        <p className="text-base font-bold text-ion-navy">{title}</p>
+      <div className="flex flex-col items-center gap-4 py-4 text-center">
+        <span className="grid h-14 w-14 place-items-center rounded-full bg-qr-green-soft text-qr-green"><Spinner className="w-7 h-7" /></span>
+        <p className="text-base font-semibold text-ion-ink">{title}</p>
         <ul className="w-full max-w-xs space-y-2 text-left text-sm">
           {lines.map((l, n) => (
-            <li key={l} className={cx('flex items-start gap-2.5', n < i ? 'text-ion-green-dark' : n === i ? 'text-ion-navy' : 'text-slate-400')}>
+            <li key={l} className={cx('flex items-start gap-2.5', n < i ? 'text-qr-green' : n === i ? 'text-ion-ink' : 'text-qr-faint')}>
               {n < i ? <CheckCircle2 className="mt-0.5 w-4 h-4 shrink-0" /> : <span className="mt-0.5 inline-block w-4 h-4 shrink-0 rounded-full border-2 border-current" />}
               <span className="min-w-0 leading-snug">{l}</span>
             </li>
@@ -468,24 +506,22 @@ function Progress({ title, lines }) {
 function Skeleton() {
   return (
     <div className="space-y-3" aria-busy="true">
-      <div className="h-6 w-48 animate-pulse rounded-full bg-white" />
-      {[0, 1].map(i => <div key={i} className="h-20 animate-pulse rounded-3xl bg-white" />)}
+      <div className="h-6 w-48 animate-pulse rounded-full bg-qr-pick" />
+      {[0, 1].map(i => <div key={i} className="h-20 animate-pulse rounded-2xl bg-qr-pick" />)}
     </div>
   );
 }
 
-// CenterMessage: an icon, a title and a line, for the dead ends.
+// CenterMessage: an icon, a light headline and a line, for the dead ends.
 function CenterMessage({ icon, tone = 'grey', title, body, children }) {
-  const tones = { grey: 'bg-ion-mist text-ion-grey', rose: 'bg-rose-50 text-rose-500', amber: 'bg-amber-50 text-amber-500', green: 'bg-ion-green-soft text-ion-green' };
+  const tones = { grey: 'bg-qr-pick text-qr-muted', rose: 'bg-rose-50 text-rose-600', amber: 'bg-[#FFF4E5] text-[#B45309]', green: 'bg-qr-green-soft text-qr-green' };
   return (
-    <Card>
-      <div className="flex flex-col items-center gap-3 py-6 text-center">
-        <span className={cx('grid h-14 w-14 place-items-center rounded-full', tones[tone])}>{icon}</span>
-        <p className="text-lg font-bold text-ion-navy">{title}</p>
-        {body && <p className="max-w-sm text-sm text-ion-grey">{body}</p>}
-        {children}
-      </div>
-    </Card>
+    <div className="flex flex-col items-center gap-3.5 py-6 text-center">
+      <span className={cx('grid h-14 w-14 place-items-center rounded-full', tones[tone])}>{icon}</span>
+      <h2 className="qr-display text-[28px] text-ion-ink">{title}</h2>
+      {body && <p className="max-w-sm text-sm leading-[1.45] text-qr-muted">{body}</p>}
+      {children}
+    </div>
   );
 }
 
@@ -493,11 +529,19 @@ function ErrorScreen({ error, onRetry }) {
   const { t } = useI18n();
   const inactive = error?.code === 'PACKET_NOT_ACTIVE';
   const notFound = error?.code === 'PACKET_NOT_FOUND';
+  if (inactive) {
+    return (
+      <CenterMessage icon={<Clock className="w-7 h-7" />} tone="amber" title={t('This packet is taking a break')}
+        body={t('The creator has paused it. Your QR still works, and nothing needs reprinting. Please check again later or ask at reception.')}>
+        <Button variant="secondary" onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>
+      </CenterMessage>
+    );
+  }
   return (
     <CenterMessage icon={<AlertCircle className="w-7 h-7" />} tone="rose"
-      title={inactive ? t('This QR code is paused') : notFound ? t('Unknown QR code') : t('Something went wrong')} body={error?.message}>
-      <div className="flex gap-2">
-        {!notFound && !inactive && <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Try again')}</Button>}
+      title={notFound ? t('Unknown QR code') : t('Something went wrong')} body={error?.message}>
+      <div className="flex flex-wrap justify-center gap-2">
+        {!notFound && <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Try again')}</Button>}
         <a href={basePath}><Button variant="secondary">{t('Browse the shop')}</Button></a>
       </div>
     </CenterMessage>
@@ -525,7 +569,7 @@ function NoMerchant({ resolved, merchantName, onRetry }) {
   return (
     <CenterMessage icon={<Store className="w-7 h-7" />} tone="amber" title={title} body={body}>
       {!merchantName && resolved?.missing_items?.length > 0 && (
-        <p className="text-sm text-ion-grey">{t('Not available:')} <b className="text-ion-navy">{resolved.missing_items.join(', ')}</b></p>
+        <p className="text-sm text-qr-muted">{t('Not available:')} <b className="text-ion-ink">{resolved.missing_items.join(', ')}</b></p>
       )}
       <div className="flex flex-wrap justify-center gap-2">
         <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>
@@ -535,28 +579,38 @@ function NoMerchant({ resolved, merchantName, onRetry }) {
   );
 }
 
-// StepTitle opens a step: its heading, a line, and a way back.
+// StepTitle opens a step: its light headline, a line, and a way back.
 function StepTitle({ title, sub, onBack, backLabel }) {
   return (
-    // The way back sits above the heading, so the heading keeps the full
-    // width of a narrow phone.
-    <div className="px-1">
+    <div>
       {onBack && (
-        <button type="button" onClick={onBack} className="-ml-1 mb-1 flex items-center gap-1 rounded-full px-1 py-0.5 text-xs font-bold text-ion-grey hover:text-ion-navy">
-          <ArrowLeft className="w-3.5 h-3.5" /> {backLabel}
+        <button type="button" onClick={onBack} className="-ml-2 mb-1 flex h-11 items-center gap-1 rounded-full px-2 text-[13px] font-semibold text-qr-muted hover:text-ion-navy">
+          <ArrowLeft className="w-4 h-4" /> {backLabel}
         </button>
       )}
-      <h2 className="text-xl font-bold text-ion-navy">{title}</h2>
-      {sub && <p className="mt-0.5 text-sm text-ion-grey">{sub}</p>}
+      <h1 className="qr-display text-[28px] text-ion-ink">{title}</h1>
+      {sub && <p className="mt-2 text-[13px] leading-[1.45] text-qr-muted">{sub}</p>}
     </div>
   );
 }
 
 // Thumb: a product picture, or a soft placeholder.
-function Thumb({ src, size = 'h-14 w-14' }) {
+function Thumb({ src, size = 'h-16 w-16' }) {
   return src
-    ? <img src={src} alt="" className={cx(size, 'shrink-0 rounded-2xl object-cover ring-1 ring-ion-line')} />
-    : <div className={cx(size, 'grid shrink-0 place-items-center rounded-2xl bg-ion-mist text-ion-grey')}><Gift className="w-5 h-5" /></div>;
+    ? <img src={src} alt="" referrerPolicy="no-referrer" className={cx(size, 'shrink-0 rounded-xl bg-qr-pick object-cover')} />
+    : <div className={cx(size, 'grid shrink-0 place-items-center rounded-xl bg-[#F1F5F9] text-qr-muted')}><Gift className="w-5 h-5" /></div>;
+}
+
+// Choice: a selectable card (delivery or pickup, a payment method): a 2px
+// navy edge on a soft fill when chosen.
+function Choice({ active, disabled, onClick, className, children }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick} aria-pressed={active}
+      className={cx('rounded-[14px] p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        active ? 'border-2 border-ion-navy bg-qr-pick' : 'border border-qr-edge bg-white hover:bg-qr-pick/60', className)}>
+      {children}
+    </button>
+  );
 }
 
 /* ─────────────────────────── merchant picker ─────────────────────────────── */
@@ -565,33 +619,36 @@ function PickMerchant({ resolved, notice, onPick }) {
   const { t } = useI18n();
   return (
     <div className="space-y-3">
-      <StepTitle title={t('Choose a merchant')} sub={t('{n} shops have these items. Most items first.', { n: resolved.candidates.length })} />
-      {resolved.missing_items?.length > 0 && <p className="px-1 text-xs text-amber-700">{t('No shop sells:')} {resolved.missing_items.join(', ')}</p>}
+      <div>
+        <h2 className="text-base font-bold text-ion-ink">{t('Choose a merchant')}</h2>
+        <p className="mt-1 text-[13px] text-qr-muted">{t('{n} shops have these items. Most items first.', { n: resolved.candidates.length })}</p>
+      </div>
+      {resolved.missing_items?.length > 0 && <p className="text-xs text-[#7C3A00]">{t('No shop sells:')} {resolved.missing_items.join(', ')}</p>}
       {notice && <Alert tone="warning">{notice}</Alert>}
       {resolved.candidates.map(c => (
         <button key={c.candidate_id} type="button" onClick={() => onPick(c)}
-          className="w-full rounded-3xl border border-ion-line bg-white p-4 text-left shadow-[0_10px_30px_rgba(26,43,76,0.05)] transition-colors hover:border-ion-green/50">
+          className="w-full rounded-2xl border border-qr-line bg-white p-[14px] text-left transition-colors hover:border-ion-navy">
           <div className="flex items-center gap-3">
-            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-ion-green-soft text-ion-green"><Store className="w-5 h-5" /></div>
+            <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-qr-green-soft text-qr-green"><Store className="w-5 h-5" /></div>
             <div className="min-w-0 flex-1">
-              <p className="line-clamp-2 font-bold leading-snug text-ion-navy">{c.provider_name}</p>
-              {c.address && <p className="truncate text-xs text-ion-grey">{c.address}</p>}
+              <p className="line-clamp-2 font-semibold leading-snug text-ion-ink">{c.provider_name}</p>
+              {c.address && <p className="truncate text-xs text-qr-muted">{c.address}</p>}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <p className="whitespace-nowrap font-bold text-ion-navy">{rupiah(c.estimated_subtotal)}</p>
-              <ChevronRight className="w-4 h-4 text-ion-grey" />
+              <p className="whitespace-nowrap font-semibold text-ion-ink">{rupiah(c.estimated_subtotal)}</p>
+              <ChevronRight className="w-4 h-4 text-qr-muted" />
             </div>
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {c.recommended && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-ion-green-soft px-2 py-0.5 text-[11px] font-bold text-ion-green-dark"><Star className="w-3 h-3" /> {t('Best match')}</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-qr-green-soft px-2 py-0.5 text-[11px] font-bold text-qr-green-dark"><Star className="w-3 h-3" /> {t('Best match')}</span>
             )}
             {c.items_covered >= c.items_total ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-ion-mist px-2 py-0.5 text-[11px] font-semibold text-ion-navy">
-                <CheckCircle2 className="w-3 h-3 text-ion-green" /> {c.items_total === 1 ? t('Has the item') : t('All {n} items', { n: c.items_total })}
+              <span className="inline-flex items-center gap-1 rounded-full bg-qr-pick px-2 py-0.5 text-[11px] font-semibold text-ion-navy">
+                <CheckCircle2 className="w-3 h-3 text-qr-green" /> {c.items_total === 1 ? t('Has the item') : t('All {n} items', { n: c.items_total })}
               </span>
             ) : (
-              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">{t('{c} of {n} items', { c: c.items_covered, n: c.items_total })}</span>
+              <span className="rounded-full bg-[#FFF4E5] px-2 py-0.5 text-[11px] font-semibold text-[#7C3A00]">{t('{c} of {n} items', { c: c.items_covered, n: c.items_total })}</span>
             )}
           </div>
         </button>
@@ -600,10 +657,11 @@ function PickMerchant({ resolved, notice, onPick }) {
   );
 }
 
-/* ─────────────────────────── step 1: hamper ──────────────────────────────── */
+/* ─────────────────────────── step 1: yours ───────────────────────────────── */
 
-// Hamper: the buyer picks which of the merchant's items go in and how many.
-// The subtotal must reach the packet's minimum basket before quoting.
+// Hamper: the packet's items, one of each to start; the buyer changes how
+// many or removes any (a removed item stays, faded, to add back). The
+// subtotal must reach the packet's minimum basket before quoting.
 function Hamper({ lines, missing, minBasket, chosen, setChosen, notice, onBack, onNext }) {
   const { t } = useI18n();
   const qtyOf = l => chosen[l.packet_item_id] || 0;
@@ -611,76 +669,64 @@ function Hamper({ lines, missing, minBasket, chosen, setChosen, notice, onBack, 
   const subtotal = lines.reduce((sum, l) => sum + l.unit_price * qtyOf(l), 0);
   const count = lines.reduce((sum, l) => sum + qtyOf(l), 0);
   const short = Math.max(0, minBasket - subtotal);
-  const progress = minBasket > 0 ? Math.min(100, Math.round((subtotal / minBasket) * 100)) : 100;
   return (
     <div className="space-y-3">
-      <StepTitle title={t('Build your hamper')} sub={t('Pick the items and how many of each.')}
-        onBack={onBack} backLabel={t('Change shop')} />
+      {onBack && (
+        <button type="button" onClick={onBack} className="-ml-2 flex h-11 items-center gap-1 rounded-full px-2 text-[13px] font-semibold text-qr-muted hover:text-ion-navy">
+          <ArrowLeft className="w-4 h-4" /> {t('Change shop')}
+        </button>
+      )}
+      <div className="flex items-baseline justify-between gap-3">
+        <h2 className="text-base font-bold text-ion-ink">{t('Your packet')}</h2>
+        <span className="text-xs text-qr-muted">{t('Change or remove anything')}</span>
+      </div>
 
-      <Card bodyClassName="p-2">
-        <ul className="divide-y divide-ion-line">
-          {lines.map(l => {
-            const n = qtyOf(l);
-            return (
-              <li key={l.packet_item_id} className="flex items-center gap-3 px-2 py-3">
-                <Thumb src={l.image} />
-                <div className="min-w-0 flex-1">
-                  <p className="line-clamp-2 text-sm font-semibold leading-snug text-ion-navy">{l.name}</p>
-                  <p className="mt-0.5 text-sm font-bold text-ion-green-dark">{rupiah(l.unit_price)}</p>
+      <ul>
+        {lines.map(l => {
+          const n = qtyOf(l);
+          return (
+            <li key={l.packet_item_id} className={cx('flex gap-3 border-t border-qr-line py-3 transition-opacity', n === 0 && 'opacity-55')}>
+              <Thumb src={l.image} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <p className="line-clamp-2 text-[15px] font-semibold leading-snug text-ion-ink">{l.name}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-ion-ink">{rupiah(l.unit_price)}</span>
+                  {n === 0 ? (
+                    <Button variant="secondary" size="sm" onClick={() => setQty(l, 1)}>{t('Add back')}</Button>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => setQty(l, n - 1)} aria-label={t('Decrease quantity')}
+                        className="grid h-11 w-11 place-items-center rounded-full border border-qr-edge bg-white text-xl text-ion-navy hover:bg-qr-pick">−</button>
+                      <span className="w-6 text-center font-semibold" aria-live="polite">{n}</span>
+                      <button type="button" onClick={() => setQty(l, n + 1)} disabled={n >= 999} aria-label={t('Increase quantity')}
+                        className="grid h-11 w-11 place-items-center rounded-full border border-qr-edge bg-white text-xl text-ion-navy hover:bg-qr-pick disabled:opacity-40">+</button>
+                    </div>
+                  )}
                 </div>
-                {n === 0 ? (
-                  <button type="button" onClick={() => setQty(l, 1)}
-                    className="flex h-9 shrink-0 items-center gap-1 rounded-full border border-ion-green px-3.5 text-xs font-bold text-ion-green-dark transition-colors hover:bg-ion-green-soft">
-                    <Plus className="w-3.5 h-3.5" /> {t('Add')}
-                  </button>
-                ) : (
-                  <div className="flex h-9 shrink-0 items-center rounded-full bg-ion-green text-white" aria-label={t('Quantity')}>
-                    <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-black/10" onClick={() => setQty(l, n - 1)} aria-label={t('Less')}><Minus className="w-3.5 h-3.5" /></button>
-                    <span className="w-6 text-center text-sm font-bold">{n}</span>
-                    <button type="button" className="grid h-9 w-9 place-items-center rounded-full hover:bg-black/10 disabled:opacity-40" disabled={n >= 999} onClick={() => setQty(l, n + 1)} aria-label={t('More')}><Plus className="w-3.5 h-3.5" /></button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {missing?.length > 0 && (
-          <p className="border-t border-ion-line px-2 pb-1 pt-2.5 text-xs text-ion-grey">{t('Not sold here:')} {missing.join(', ')}</p>
-        )}
-      </Card>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {missing?.length > 0 && <p className="text-xs text-qr-muted">{t('Not sold here:')} {missing.join(', ')}</p>}
+      <p className="text-xs leading-[1.45] text-qr-muted">{t('Prices are indicative until the seller confirms them at checkout. One seller fulfils the whole packet.')}</p>
 
       {notice && <Alert tone="warning">{notice}</Alert>}
 
-      {/* The total and Continue sit in a bar on the bottom edge of the screen,
-          always in reach while the buyer scrolls the items. */}
-      {/* One slim floating bar: what's in the hamper on the left, Continue on
-          the right. Grey and inert until the hamper can be ordered. */}
-      <div className="fixed inset-x-0 bottom-0 z-20 px-3 pb-3">
+      <Footer>
         {short > 0 && count > 0 && (
-          <p className="mx-auto mb-1.5 w-fit max-w-md rounded-full bg-amber-50 px-3 py-1 text-center text-[11px] font-semibold text-amber-800 shadow-sm ring-1 ring-amber-200">
-            {t('Add {more} more (min {min})', { more: rupiah(short), min: rupiah(minBasket) })}
-          </p>
+          <p className="text-center text-xs font-semibold text-[#7C3A00]">{t('Add {more} more (min {min})', { more: rupiah(short), min: rupiah(minBasket) })}</p>
         )}
-        <button type="button" onClick={onNext} disabled={count === 0 || short > 0}
-          className="relative mx-auto flex h-12 w-full max-w-md items-center gap-3 overflow-hidden rounded-2xl bg-ion-navy pl-4 pr-3 text-white shadow-[0_12px_28px_rgba(26,43,76,0.28)] transition-colors hover:bg-ion-ink disabled:cursor-not-allowed disabled:bg-slate-300 disabled:shadow-none">
-          {minBasket > 0 && short > 0 && count > 0 && (
-            <span className="absolute inset-y-0 left-0 bg-white/10" style={{ width: `${progress}%` }} />
-          )}
-          <span className="relative min-w-0 flex-1 truncate text-left text-[13px]">
-            {count === 0
-              ? <span className="font-semibold">{t('Add items to your hamper')}</span>
-              : <><span className="font-bold">{rupiah(subtotal)}</span><span className="text-white/70"> · {count === 1 ? t('1 item') : t('{n} items', { n: count })}</span></>}
-          </span>
-          <span className="relative flex shrink-0 items-center gap-1 text-sm font-bold">
-            {t('Continue')} <ChevronRight className="w-4 h-4" />
-          </span>
-        </button>
-      </div>
+        <Button size="lg" className="w-full" onClick={onNext} disabled={count === 0 || short > 0}>
+          {count === 0 ? t('Add items to your packet') : t('Continue · {total}', { total: rupiah(subtotal) })}
+        </Button>
+        <FooterNote>{t('No app. No account. Nothing to search.')}</FooterNote>
+      </Footer>
     </div>
   );
 }
 
-/* ─────────────────────────── step 2: fulfillment ─────────────────────────── */
+/* ─────────────────────────── step 2: receive ─────────────────────────────── */
 
 // fulfilKey identifies a set of step-2 answers, so going back and forth
 // without changes doesn't send checkout again.
@@ -700,8 +746,13 @@ function Fulfillment({ getQuote, deliveryOk, pickupPoints, initial, checkout, on
   });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState(null); // { err, hamper: the quote failed, so the hamper must change }
-  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const [failure, setFailure] = useState(null); // { err, hamper: the quote failed, so the packet must change }
+  // A changed answer drops its error; a changed mode drops the other
+  // mode's errors (address and postal code, or pickup point).
+  const set = (k, v) => {
+    setForm(f => ({ ...f, [k]: v }));
+    setErrors(e => (k === 'mode' ? { name: e.name, phone: e.phone } : { ...e, [k === 'pointId' ? 'point' : k]: undefined }));
+  };
   // The collection centres arrive with the page's settings: the first is
   // chosen until the buyer picks one.
   const pointId = form.pointId || pickupPoints[0]?.id || '';
@@ -721,7 +772,7 @@ function Fulfillment({ getQuote, deliveryOk, pickupPoints, initial, checkout, on
 
     setBusy(true);
     setFailure(null);
-    // The merchant's price for this hamper delivered here (or picked up there).
+    // The merchant's price for this packet delivered here (or picked up there).
     let q;
     try {
       q = await getQuote(answers.mode === DELIVERY
@@ -756,73 +807,61 @@ function Fulfillment({ getQuote, deliveryOk, pickupPoints, initial, checkout, on
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3" noValidate>
-      <StepTitle title={t('How do you want it?')} sub={t('Delivered to you, or ready at an airport collection center.')}
-        onBack={onBack} backLabel={t('Edit hamper')} />
+    <form onSubmit={submit} className="space-y-[14px]" noValidate>
+      <StepTitle title={t('Receive it your way')} />
 
       <div className="grid grid-cols-2 gap-2.5">
-        <ModeCard active={form.mode === DELIVERY} disabled={!deliveryOk} onClick={() => set('mode', DELIVERY)}
-          icon={<Truck className="w-5 h-5" />} title={t('Deliver')} detail={deliveryOk ? t('To an address') : t('Not offered')} />
-        <ModeCard active={form.mode === PICKUP} disabled={pickupPoints.length === 0} onClick={() => set('mode', PICKUP)}
-          icon={<Plane className="w-5 h-5" />} title={t('Pick up')} detail={t('At the airport')} />
+        <Choice active={form.mode === DELIVERY} disabled={!deliveryOk} onClick={() => set('mode', DELIVERY)} className="flex min-h-24 flex-col gap-1">
+          <Truck className="w-5 h-5 text-ion-navy" aria-hidden="true" />
+          <span className="text-[15px] font-bold text-ion-ink">{t('Delivery')}</span>
+          <span className="text-xs text-qr-muted">{deliveryOk ? t('To an address') : t('Not offered')}</span>
+        </Choice>
+        <Choice active={form.mode === PICKUP} disabled={pickupPoints.length === 0} onClick={() => set('mode', PICKUP)} className="flex min-h-24 flex-col gap-1">
+          <Plane className="w-5 h-5 text-ion-navy" aria-hidden="true" />
+          <span className="text-[15px] font-bold text-ion-ink">{t('Pickup')}</span>
+          <span className="text-xs text-qr-muted">{t('At the airport')} · {t('Free')}</span>
+        </Choice>
       </div>
 
       {form.mode === DELIVERY ? (
-        <Card>
-          <div className="space-y-3">
-            <Field label={t('Delivery address')} htmlFor="address" error={errors.address}
-              hint={t('Street, number, building or room, and the area or city.')}>
-              <textarea id="address" rows={3} autoComplete="street-address" className={cx(inputClass(errors.address), 'resize-none')} value={form.address} maxLength={190}
-                onChange={e => set('address', e.target.value)} placeholder="Jl. Margonda Raya No. 12, Kos Melati kamar 12, Depok" />
-            </Field>
-            <Field label={t('Postal code')} htmlFor="postal" error={errors.postal} className="max-w-[10rem]">
-              <input id="postal" inputMode="numeric" autoComplete="postal-code" maxLength={5} className={inputClass(errors.postal)} value={form.postal}
-                onChange={e => set('postal', e.target.value.replace(/\D/g, ''))} placeholder="16424" />
-            </Field>
-          </div>
-        </Card>
+        <div className="space-y-3">
+          <Field label={t('Deliver to')} htmlFor="address" error={errors.address}
+            hint={t('Street, number, building or room, and the area or city.')}>
+            <textarea id="address" rows={3} autoComplete="street-address" className={cx(inputClass(errors.address), 'resize-none')} value={form.address} maxLength={190}
+              onChange={e => set('address', e.target.value)} placeholder="Jl. Margonda Raya No. 12, Kos Melati kamar 12, Depok" />
+          </Field>
+          <Field label={t('Postal code')} htmlFor="postal" error={errors.postal} className="max-w-[10rem]">
+            <input id="postal" inputMode="numeric" autoComplete="postal-code" maxLength={5} className={inputClass(errors.postal)} value={form.postal}
+              onChange={e => set('postal', e.target.value.replace(/\D/g, ''))} placeholder="16424" />
+          </Field>
+        </div>
       ) : (
         <div className="space-y-2.5">
-          {pickupPoints.map(p => {
-            const active = pointId === p.id;
-            return (
-              <button key={p.id} type="button" onClick={() => set('pointId', p.id)} aria-pressed={active}
-                className={cx('flex w-full gap-3 rounded-3xl border bg-white p-4 text-left transition-all',
-                  active ? 'border-ion-green shadow-[inset_0_0_0_1px_#00A651,0_10px_30px_rgba(0,166,81,0.10)]' : 'border-ion-line hover:border-ion-green/50')}>
-                <span className={cx('grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors', active ? 'bg-ion-green text-white' : 'bg-ion-mist text-ion-navy')}>
-                  <Plane className="w-5 h-5" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-ion-navy">{p.name}</span>
-                  <span className="mt-0.5 block text-xs leading-relaxed text-ion-grey">{p.address}, {p.city} {p.postal_code}</span>
-                  <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-ion-mist px-2 py-0.5 text-[11px] font-semibold text-ion-navy"><Clock className="w-3 h-3" /> {p.hours}</span>
-                </span>
-                <span className={cx('mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border-2', active ? 'border-ion-green' : 'border-ion-line')}>
-                  {active && <span className="h-2.5 w-2.5 rounded-full bg-ion-green" />}
-                </span>
-              </button>
-            );
-          })}
-          {errors.point && <p className="px-1 text-xs font-semibold text-rose-600">{errors.point}</p>}
+          <p className="text-sm font-semibold text-ion-ink">{t('Pick up at')}</p>
+          {pickupPoints.map(p => (
+            <Choice key={p.id} active={pointId === p.id} onClick={() => set('pointId', p.id)} className="flex w-full flex-col gap-1 p-[14px]">
+              <span className="text-sm font-semibold text-ion-ink">{p.name}</span>
+              <span className="text-[13px] leading-[1.45] text-qr-muted">{p.address}, {p.city} {p.postal_code}</span>
+              <span className="inline-flex items-center gap-1 text-xs text-qr-muted"><Clock className="w-3.5 h-3.5" /> {p.hours}</span>
+            </Choice>
+          ))}
+          {errors.point && <p role="alert" className="text-[13px] text-[#9A3412]">{errors.point}</p>}
+          <p className="text-[13px] leading-[1.45] text-qr-muted">{t('Show your order reference when you collect it.')}</p>
         </div>
       )}
 
-      <Card title={t('Your details')}>
-        <div className="space-y-3">
-          <Field label={t('Your name')} htmlFor="name" error={errors.name}>
-            <input id="name" autoComplete="name" className={inputClass(errors.name)} value={form.name} maxLength={100} onChange={e => set('name', e.target.value)} />
-          </Field>
-          <Field label={t('WhatsApp / phone')} htmlFor="phone" error={errors.phone}>
-            <input id="phone" type="tel" autoComplete="tel" inputMode="tel" className={inputClass(errors.phone)} value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="0812 3456 7890" />
-          </Field>
-        </div>
-      </Card>
+      <Field label={t('Your name')} htmlFor="name" error={errors.name}>
+        <input id="name" autoComplete="name" className={inputClass(errors.name)} value={form.name} maxLength={100} onChange={e => set('name', e.target.value)} />
+      </Field>
+      <Field label={t('WhatsApp number')} htmlFor="phone" error={errors.phone} hint={t('Used only for your receipt and order updates.')}>
+        <input id="phone" type="tel" autoComplete="tel" inputMode="tel" className={inputClass(errors.phone)} value={form.phone} onChange={e => set('phone', e.target.value)} placeholder="0812 3456 7890" />
+      </Field>
 
       {failure && (
-        <Alert tone="error" title={failure.hamper ? t('The merchant couldn\'t take this hamper') : t('Checkout failed')}>
+        <Alert tone="error" title={failure.hamper ? t('The seller couldn\'t take this packet') : t('Checkout failed')}>
           <p>{failure.err.message}</p>
           <div className="flex flex-wrap gap-2 pt-1">
-            {failure.hamper && <Button size="sm" variant="secondary" onClick={onBack}>{t('Edit hamper')}</Button>}
+            {failure.hamper && <Button size="sm" variant="secondary" onClick={onBack}>{t('Change packet')}</Button>}
             {['INVALID_GUEST_TOKEN', 'ORDER_NOT_FOUND', 'INVALID_STATE', 'CANDIDATE_EXPIRED'].includes(failure.err.code) && (
               <Button size="sm" variant="secondary" onClick={onExpired}>{t('Start over')}</Button>
             )}
@@ -830,109 +869,92 @@ function Fulfillment({ getQuote, deliveryOk, pickupPoints, initial, checkout, on
         </Alert>
       )}
 
-      <Button type="submit" size="lg" className="w-full" busy={busy}>
-        {busy ? t('Confirming…') : <>{t('Continue to payment')} <ChevronRight className="w-4 h-4" /></>}
-      </Button>
+      <Footer>
+        <Button type="submit" size="lg" className="w-full" busy={busy}>
+          {busy ? t('Checking with the seller…') : t('Check price and pay')}
+        </Button>
+        <Button variant="ghost" className="w-full" onClick={onBack}>{t('Back')}</Button>
+      </Footer>
     </form>
   );
 }
 
-function ModeCard({ active, disabled, onClick, icon, title, detail }) {
-  return (
-    <button type="button" disabled={disabled} onClick={onClick} aria-pressed={active}
-      className={cx('flex flex-col items-start gap-2 rounded-3xl border bg-white p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-40',
-        active ? 'border-ion-green shadow-[inset_0_0_0_1px_#00A651,0_10px_30px_rgba(0,166,81,0.10)]' : 'border-ion-line hover:border-ion-green/50')}>
-      <span className={cx('grid h-10 w-10 place-items-center rounded-2xl transition-colors', active ? 'bg-ion-green text-white' : 'bg-ion-mist text-ion-navy')}>{icon}</span>
-      <span>
-        <span className="block text-sm font-bold text-ion-navy">{title}</span>
-        <span className="block text-xs text-ion-grey">{detail}</span>
-      </span>
-    </button>
-  );
-}
+/* ─────────────────────────── step 3: pay ─────────────────────────────────── */
 
-/* ─────────────────────────── step 3: pay now ─────────────────────────────── */
-
-function PriceRows({ pricing, pickup }) {
-  const { t } = useI18n();
-  return (
-    <dl className="space-y-1.5 text-sm">
-      <Row label={t('Items')} value={rupiah(pricing.items_subtotal)} />
-      {pricing.tax > 0 && <Row label={t('Tax')} value={rupiah(pricing.tax)} />}
-      {pickup ? <Row label={t('Pickup')} value={t('Free')} />
-        : pricing.delivery_fee > 0 && <Row label={t('Delivery fee')} value={rupiah(pricing.delivery_fee)} />}
-      <div className="flex items-baseline justify-between border-t border-dashed border-ion-line pt-2.5">
-        <dt className="font-bold text-ion-navy">{t('Total')}</dt><dd className="text-xl font-bold text-ion-navy">{rupiah(pricing.grand_total)}</dd>
-      </div>
-    </dl>
-  );
-}
-
-const Row = ({ label, value }) => (
-  <div className="flex justify-between text-ion-grey"><dt>{label}</dt><dd className="text-ion-navy">{value}</dd></div>
+// Line: one row of a bill.
+const Line = ({ label, value }) => (
+  <div className="flex justify-between gap-3 text-sm text-ion-ink"><span className="min-w-0">{label}</span><span className="shrink-0 whitespace-nowrap">{value}</span></div>
 );
 
-// PayNow: the whole order (hamper, how it gets to the buyer, the merchant's
-// total) and one button to pay and place it.
-function PayNow({ quote, checkout, fulfil, point, demo, onBack, onNext }) {
+// Bill: the order's lines, how it gets to the buyer, and the total.
+function Bill({ lines, pricing, pickup, children }) {
+  const { t } = useI18n();
+  return (
+    <Card bodyClassName="flex flex-col gap-2.5 p-[14px]">
+      {children}
+      {lines.map(l => <Line key={l.packet_item_id + l.name} label={`${l.quantity} × ${l.name}`} value={rupiah(l.subtotal)} />)}
+      {pricing.tax > 0 && <Line label={t('Tax')} value={rupiah(pricing.tax)} />}
+      {pickup ? <Line label={t('Pickup')} value={t('Free')} />
+        : <Line label={t('Delivery')} value={pricing.delivery_fee > 0 ? rupiah(pricing.delivery_fee) : t('Free')} />}
+      <div className="flex items-baseline justify-between border-t border-qr-line pt-2.5">
+        <span className="text-sm font-semibold text-ion-ink">{t('Total')}</span>
+        <span className="qr-heading text-2xl font-bold text-ion-ink">{rupiah(pricing.grand_total)}</span>
+      </div>
+    </Card>
+  );
+}
+
+// The ways to pay: id, title, the line under it.
+const PAY_METHODS = [
+  ['QRIS', 'QRIS', 'Indonesian banks and e-wallets'],
+  ['VA', 'Bank transfer', 'Virtual account'],
+];
+
+// PayNow: the seller's confirmed order (items, how it gets to the buyer,
+// the total), a way to pay, and one button to pay.
+function PayNow({ quote, checkout, fulfil, point, method, setMethod, demo, onBack, onNext }) {
   const { t } = useI18n();
   const total = checkout.pricing.grand_total;
   const pickup = fulfil.mode === PICKUP;
+  const seller = quote.merchant.provider_name;
 
   return (
-    <div className="space-y-3">
-      <StepTitle title={t('Review and pay')} sub={t('Check your order, then pay to place it.')} onBack={onBack} backLabel={t('Change')} />
+    <div className="space-y-[14px]">
+      <StepTitle title={t('Pay')} />
 
-      {checkout.previous != null && (
-        <Alert tone="warning" title={t('The merchant updated the total')}>
+      {checkout.previous != null ? (
+        <Alert tone="warning" title={t('The seller updated the total')}>
           <p>{t('Was {a}, now {b}.', { a: rupiah(checkout.previous), b: rupiah(total) })}</p>
         </Alert>
+      ) : (
+        <p className="rounded-[10px] bg-qr-green-soft px-3 py-2.5 text-[13px] font-semibold text-qr-green-dark">{t('The seller has confirmed stock and price.')}</p>
       )}
 
-      <Card>
-        <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-ion-grey"><Gift className="w-3.5 h-3.5" /> {t('Your hamper from {m}', { m: quote.merchant.provider_name })}</p>
-        <ul className="mt-3 space-y-2.5">
-          {quote.lines.map(l => (
-            <li key={l.packet_item_id + l.name} className="flex items-center gap-3 text-sm">
-              <Thumb src={l.image} size="h-11 w-11" />
-              <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 font-semibold leading-snug text-ion-navy">{l.name}</p>
-                <p className="text-xs text-ion-grey">{rupiah(l.unit_price)} × {l.quantity}</p>
-              </div>
-              <p className="shrink-0 font-semibold text-ion-navy">{rupiah(l.subtotal)}</p>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-4"><PriceRows pricing={checkout.pricing} pickup={pickup} /></div>
-      </Card>
+      <Bill lines={quote.lines} pricing={checkout.pricing} pickup={pickup} />
 
-      <Card>
-        <div className="space-y-3 text-sm">
-          <div className="flex items-start gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ion-green-soft text-ion-green">{pickup ? <Plane className="w-4 h-4" /> : <Truck className="w-4 h-4" />}</span>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-ion-grey">{pickup ? t('Pick up at') : t('Deliver to')}</p>
-              <p className="font-semibold text-ion-navy">{pickup ? point?.name : fulfil.address}</p>
-              {pickup && point && <p className="text-xs text-ion-grey">{point.address}, {point.city} · {point.hours}</p>}
-            </div>
-          </div>
-          <div className="flex items-start gap-3">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ion-mist text-ion-navy"><User className="w-4 h-4" /></span>
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-ion-grey">{t('Contact')}</p>
-              <p className="font-semibold text-ion-navy">{fulfil.name} · {fulfil.phone}</p>
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      <Button variant="pay" size="lg" className="w-full" onClick={onNext}>
-        {t('Pay now · {total}', { total: rupiah(total) })}
-      </Button>
-      <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-ion-grey">
-        <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-ion-green" />
-        {demo ? t('Demo: nothing is sent to the merchant and no money is taken') : t('Pay with QRIS or a bank virtual account')}
+      <p className="text-[13px] leading-[1.45] text-qr-muted">
+        {pickup
+          ? t('Pickup: {p}. Ready for {name} · {phone}.', { p: [point?.name, point?.hours].filter(Boolean).join(', '), name: fulfil.name, phone: fulfil.phone })
+          : t('Delivery: {a}. For {name} · {phone}.', { a: fulfil.address, name: fulfil.name, phone: fulfil.phone })}
       </p>
+
+      <h2 className="text-base font-bold text-ion-ink">{t('Pay with')}</h2>
+      <div className="flex flex-col gap-2">
+        {PAY_METHODS.map(([id, label, note]) => (
+          <Choice key={id} active={method === id} onClick={() => setMethod(id)} className="flex min-h-14 flex-col justify-center gap-0.5 rounded-xl px-[14px] py-2">
+            <span className="text-sm font-bold text-ion-ink">{t(label)}</span>
+            <span className="text-xs text-qr-muted">{t(note)}</span>
+          </Choice>
+        ))}
+      </div>
+
+      <p className="text-xs leading-[1.45] text-qr-muted">{t('Sold by: {m}. Checkout by: ION Buyer App.', { m: seller })}</p>
+
+      <Footer>
+        <Button size="lg" className="w-full" onClick={onNext}>{t('Pay {total}', { total: rupiah(total) })}</Button>
+        <Button variant="ghost" className="w-full" onClick={onBack}>{t('Back')}</Button>
+        {demo && <FooterNote>{t('Demo: nothing is sent to the merchant and no money is taken')}</FooterNote>}
+      </Footer>
     </div>
   );
 }
@@ -997,10 +1019,11 @@ function DemoQris({ seed }) {
 // Payment: the buyer pays here, on this page (no payment gateway): a QRIS
 // code or a bank virtual account for the order total, valid for 15 minutes.
 // "Simulate payment" stands in for the buyer paying: it places the order
-// (Beckn confirm) with the chosen method, then shows the order.
-function Payment({ amount, merchantName, transactionId, demo, onBack, onCancel, onPay, onDone }) {
+// (Beckn confirm) with the chosen method, then shows the order. A resumed
+// order (no way back to the method list) picks its method here.
+function Payment({ amount, merchantName, transactionId, initialMethod, demo, onBack, onCancel, onPay, onDone }) {
   const { t } = useI18n();
-  const [method, setMethod] = useState('QRIS'); // QRIS | VA
+  const [method, setMethod] = useState(initialMethod || 'QRIS'); // QRIS | VA
   const [bank, setBank] = useState(VA_BANKS[0].id);
   const [left, setLeft] = useState(PAY_WINDOW);
   const [busy, setBusy] = useState(false);
@@ -1045,75 +1068,68 @@ function Payment({ amount, merchantName, transactionId, demo, onBack, onCancel, 
     return (
       <CenterMessage tone="green" icon={<CheckCircle2 className="w-7 h-7" />} title={t('Payment received')}
         body={t('{amount} via {method}. Sending your order to {m}…', { amount: rupiah(amount), method: methodLabel, m: merchantName })}>
-        <Spinner className="w-5 h-5 text-ion-green" />
+        <Spinner className="w-5 h-5 text-qr-green" />
       </CenterMessage>
     );
   }
 
   return (
-    <div className="space-y-3">
-      <StepTitle title={t('Payment')} sub={t('Pay with QRIS or a bank virtual account.')} onBack={onBack} backLabel={t('Back')} />
+    <div className="space-y-[14px]">
+      <StepTitle title={t('Waiting for your payment')} sub={t('Your order is not confirmed yet. Do not pay twice.')} />
 
-      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-ion-line/60 p-1">
-        {[['QRIS', <QrCode key="q" className="w-4 h-4" />, 'QRIS'], ['VA', <Landmark key="v" className="w-4 h-4" />, t('Virtual account')]].map(([id, icon, label]) => (
-          <button key={id} type="button" onClick={() => setMethod(id)} aria-pressed={method === id}
-            className={cx('flex h-10 items-center justify-center gap-1.5 rounded-xl text-sm font-bold transition-all',
-              method === id ? 'bg-white text-ion-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-ion-grey hover:text-ion-navy')}>
-            {icon} {label}
-          </button>
-        ))}
-      </div>
+      {!onBack && (
+        <div className="grid grid-cols-2 gap-2">
+          {PAY_METHODS.map(([id, label]) => (
+            <Choice key={id} active={method === id} onClick={() => setMethod(id)} className="flex h-11 items-center justify-center rounded-full py-0 text-sm font-semibold text-ion-navy">
+              {t(label)}
+            </Choice>
+          ))}
+        </div>
+      )}
 
-      <Card>
+      <Card bodyClassName="flex flex-col gap-2.5 p-[14px]">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-bold text-ion-grey">{t('Total to pay')}</p>
-            <p className="text-2xl font-bold text-ion-navy">{rupiah(amount)}</p>
+            <p className="text-[13px] text-qr-muted">{t('Total to pay')}</p>
+            <p className="qr-heading text-2xl font-bold text-ion-ink">{rupiah(amount)}</p>
           </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-bold tabular-nums text-amber-700">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FFF4E5] px-2.5 py-1 text-xs font-bold tabular-nums text-[#7C3A00]">
             <Clock className="w-3.5 h-3.5" /> {mmss}
           </span>
         </div>
 
         {method === 'QRIS' ? (
-          <div className="mt-4 flex flex-col items-center text-center">
-            <p className="text-sm font-bold text-ion-navy">{merchantName}</p>
-            <p className="text-[11px] text-ion-grey">NMID {nmid}</p>
-            <div className="mt-3 aspect-square w-52 rounded-2xl border border-ion-line p-2">
+          <div className="flex flex-col items-center border-t border-qr-line pt-3 text-center">
+            <p className="text-sm font-semibold text-ion-ink">{merchantName}</p>
+            <p className="text-[11px] text-qr-muted">NMID {nmid}</p>
+            <div className="mt-3 aspect-square w-52 rounded-xl border border-qr-line p-2">
               <DemoQris seed={transactionId} />
             </div>
-            <p className="mt-3 text-xs text-ion-grey">{t('Scan with any banking or e-wallet app.')}</p>
+            <p className="mt-3 text-[13px] leading-[1.45] text-qr-muted">{t('Scan with any banking or e-wallet app.')}</p>
           </div>
         ) : (
-          <div className="mt-4 space-y-3">
+          <div className="space-y-3 border-t border-qr-line pt-3">
             <div className="grid grid-cols-4 gap-2">
               {VA_BANKS.map(b => (
-                <button key={b.id} type="button" onClick={() => setBank(b.id)} aria-pressed={bank === b.id}
-                  className={cx('h-10 rounded-xl border text-sm font-bold transition-all',
-                    bank === b.id ? 'border-ion-green bg-ion-green-soft text-ion-green-dark' : 'border-ion-line bg-white text-ion-navy hover:border-ion-green/50')}>
+                <Choice key={b.id} active={bank === b.id} onClick={() => setBank(b.id)} className="flex h-11 items-center justify-center rounded-xl p-0 text-sm font-bold text-ion-navy">
                   {b.name}
-                </button>
+                </Choice>
               ))}
             </div>
-            <div className="rounded-2xl bg-ion-mist p-3">
-              <p className="text-xs font-bold text-ion-grey">{t('{bank} virtual account number', { bank: chosenBank.name })}</p>
+            <div className="rounded-xl bg-qr-pick p-3">
+              <p className="text-xs font-semibold text-qr-muted">{t('{bank} virtual account number', { bank: chosenBank.name })}</p>
               <div className="mt-1 flex items-center justify-between gap-2">
-                <p className="font-mono text-lg font-bold tracking-wider text-ion-navy">{vaNumber.replace(/(\d{4})(?=\d)/g, '$1 ')}</p>
+                <p className="font-mono text-lg font-bold tracking-wider text-ion-ink">{vaNumber.replace(/(\d{4})(?=\d)/g, '$1 ')}</p>
                 <button type="button" onClick={copy} title={t('Copy')} aria-label={t('Copy')}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-ion-grey transition-colors hover:bg-white hover:text-ion-navy">
-                  {copied ? <Check className="w-4 h-4 text-ion-green" /> : <Copy className="w-4 h-4" />}
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-qr-muted transition-colors hover:bg-white hover:text-ion-navy">
+                  {copied ? <Check className="w-4 h-4 text-qr-green" /> : <Copy className="w-4 h-4" />}
                 </button>
               </div>
-              <p className="mt-1 text-xs text-ion-grey">{t('Account name: {m}', { m: merchantName })}</p>
+              <p className="mt-1 text-xs text-qr-muted">{t('Account name: {m}', { m: merchantName })}</p>
             </div>
-            <p className="text-xs text-ion-grey">{t('Pay from {bank} mobile banking, internet banking or an ATM.', { bank: chosenBank.name })}</p>
+            <p className="text-[13px] leading-[1.45] text-qr-muted">{t('Pay from {bank} mobile banking, internet banking or an ATM.', { bank: chosenBank.name })}</p>
           </div>
         )}
-
-        <p className="mt-4 flex items-center justify-center gap-2 border-t border-dashed border-ion-line pt-3 text-xs font-semibold text-ion-grey">
-          <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-amber-400 opacity-75" /><span className="relative inline-flex h-2 w-2 rounded-full bg-amber-500" /></span>
-          {t('Waiting for payment…')}
-        </p>
       </Card>
 
       {error && (
@@ -1125,25 +1141,51 @@ function Payment({ amount, merchantName, transactionId, demo, onBack, onCancel, 
         </Alert>
       )}
 
-      <Button variant="pay" size="lg" className="w-full" busy={busy} onClick={simulate}>
-        {busy ? t('Confirming…') : <><CheckCircle2 className="w-4 h-4" /> {t('Simulate payment')}</>}
-      </Button>
-      <p className="text-center text-[11px] text-ion-grey">
-        {demo ? t('Demo: nothing is sent to the merchant and no money is taken') : t('Demo payment: no money is taken')}
-      </p>
-      {!onBack && <Button variant="ghost" className="w-full" onClick={onCancel}>{t('Cancel and start over')}</Button>}
+      <Footer>
+        <Button size="lg" className="w-full" busy={busy} onClick={simulate}>
+          {busy ? t('Confirming…') : t('Demo: payment received')}
+        </Button>
+        {onBack
+          ? <Button variant="secondary" className="w-full" onClick={onBack}>{t('Choose another method')}</Button>
+          : <Button variant="ghost" className="w-full" onClick={onCancel}>{t('Cancel and start over')}</Button>}
+        <FooterNote>{demo ? t('Demo: nothing is sent to the merchant and no money is taken') : t('Demo payment: no money is taken')}</FooterNote>
+      </Footer>
     </div>
   );
 }
 
-/* ─────────────────────────── order tracking ──────────────────────────────── */
+/* ─────────────────────────── step 4: enjoy ───────────────────────────────── */
 
 const FULFILMENT_LABELS = {
   PENDING: 'Waiting for the merchant', PACKED: 'Packed', DISPATCHED: 'On the way', SHIPPED: 'On the way',
   OUT_FOR_DELIVERY: 'Out for delivery', IN_TRANSIT: 'On the way', DELIVERED: 'Delivered', COMPLETED: 'Delivered',
 };
 
-function OrderTracking({ transactionId, guestToken, onNew }) {
+// Timeline: the order's stages, a dot each joined by a line, done ones green.
+function Timeline({ steps }) {
+  return (
+    <ol className="flex flex-col">
+      {steps.map((s, i) => {
+        const last = i === steps.length - 1;
+        const nextDone = !last && steps[i + 1].done;
+        return (
+          <li key={i} className="flex min-h-[58px] gap-3.5">
+            <div className="flex flex-col items-center">
+              <span className={cx('h-4 w-4 shrink-0 rounded-full border-[3px]', s.done ? 'border-qr-green bg-qr-green' : 'border-qr-edge bg-white')} />
+              {!last && <span className={cx('w-0.5 flex-1', nextDone ? 'bg-qr-green' : 'bg-qr-edge')} />}
+            </div>
+            <div className="flex flex-col gap-0.5 pb-3">
+              <span className={cx('text-sm font-bold', s.done ? 'text-ion-ink' : 'text-qr-muted')}>{s.label}</span>
+              {s.sub && <span className="text-xs text-qr-muted">{s.sub}</span>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function OrderTracking({ transactionId, guestToken, city, packetId, onNew }) {
   const { t } = useI18n();
   const [order, setOrder] = useState(null);
   const [error, setError] = useState(null);
@@ -1158,64 +1200,113 @@ function OrderTracking({ transactionId, guestToken, onNew }) {
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', onVisible); };
   }, [load]);
 
-  if (!order) return error ? <Alert tone="error">{error.message}</Alert> : <Card><div className="flex justify-center py-8 text-ion-green"><Spinner /></div></Card>;
+  if (!order) return error ? <Alert tone="error">{error.message}</Alert> : <div className="flex justify-center py-10 text-qr-green"><Spinner /></div>;
 
   const pickup = order.fulfillment_mode === PICKUP;
   const confirmed = order.state === 'CONFIRMED' || ['CONFIRMED', 'COMPLETE', 'STATUS_SENT', 'UPDATE_SENT', 'CANCEL_SENT', 'RATE_SENT', 'SUPPORT_SENT'].includes(order.transaction_status);
   const cancelled = order.transaction_status === 'CANCELLED';
   const delivered = ['DELIVERED', 'COMPLETED'].includes(order.fulfillment_status) || order.transaction_status === 'COMPLETE';
   const failed = order.state === 'FAILED';
+  const moving = confirmed && !!order.fulfillment_status && order.fulfillment_status !== 'PENDING';
   const steps = [
     { label: t('Order placed'), done: true },
     { label: t('Confirmed by {m}', { m: order.provider_name }), done: confirmed },
-    { label: order.fulfillment_status && !['PENDING'].includes(order.fulfillment_status) ? t(FULFILMENT_LABELS[order.fulfillment_status] || order.fulfillment_status) : t('Being prepared'), done: confirmed && !!order.fulfillment_status && order.fulfillment_status !== 'PENDING' },
+    { label: moving ? t(FULFILMENT_LABELS[order.fulfillment_status] || order.fulfillment_status) : t('Being prepared'), done: moving },
     { label: pickup ? t('Ready for pickup') : t('Delivered'), done: delivered },
   ];
+  const where = pickup
+    ? t('Pick up at {p}', { p: order.unit_label || order.provider_name })
+    : [order.unit_label, order.node?.location_label].filter(Boolean).join(', ');
+  // The order reference the buyer reads out: the transaction id's head.
+  const reference = order.transaction_id.split('-')[0].toUpperCase();
+  // What the total adds to the items: the delivery fee (taxes included).
+  const extra = Math.max(0, (order.total ?? 0) - order.lines.reduce((sum, l) => sum + l.subtotal, 0));
+
+  let title, body;
+  if (failed) { title = t('We couldn\'t place your order'); body = t('The merchant didn\'t accept it. Please try again.'); }
+  else if (cancelled) { title = t('Order cancelled'); body = null; }
+  else if (confirmed) {
+    title = city ? t('Your {city} is on its way', { city }) : t('Your order is on its way');
+    body = t('Payment received and {m} accepted your order.', { m: order.provider_name });
+  } else { title = t('Order placed'); body = t('Sending your order to {m}…', { m: order.provider_name }); }
 
   return (
-    <div className="space-y-4">
-      <CenterMessage tone={failed ? 'rose' : cancelled ? 'amber' : 'green'}
-        icon={failed || cancelled ? <AlertCircle className="w-7 h-7" /> : <PackageCheck className="w-7 h-7" />}
-        title={failed ? t('We couldn\'t place your order') : cancelled ? t('Order cancelled') : confirmed ? t('Order confirmed!') : t('Order placed')}
-        body={failed ? t('The merchant didn\'t accept it. Please try again.') : confirmed ? t('{m} is preparing your hamper.', { m: order.provider_name }) : t('Sending your order to {m}…', { m: order.provider_name })}>
-        {!failed && !cancelled && (
-          <ol className="mt-2 w-full space-y-3 text-left">
-            {steps.map((s, i) => (
-              <li key={i} className="flex items-center gap-3 text-sm">
-                <span className={cx('grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-bold', s.done ? 'bg-ion-green text-white' : 'bg-ion-mist text-ion-grey')}>
-                  {s.done ? <CheckCircle2 className="w-4 h-4" /> : i + 1}
-                </span>
-                <span className={s.done ? 'font-semibold text-ion-navy' : 'text-ion-grey'}>{s.label}</span>
-              </li>
-            ))}
-          </ol>
+    <div className="space-y-[14px]">
+      {failed || cancelled
+        ? <span className="grid h-14 w-14 place-items-center rounded-full bg-[#FFF4E5] text-[#B45309]"><AlertCircle className="w-7 h-7" /></span>
+        : (
+          <svg aria-hidden="true" viewBox="0 0 48 48" className="h-14 w-14">
+            <circle cx="24" cy="24" r="24" fill={confirmed ? '#006E36' : '#C7D0DF'} />
+            <path d="M14 25 l7 7 l13 -15" fill="none" stroke="#FFFFFF" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         )}
-        {order.last_error && <p className="w-full rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{order.last_error}</p>}
-      </CenterMessage>
+      <h1 className="qr-display text-[30px] text-ion-ink">{title}</h1>
+      {body && <p className="text-[13px] leading-[1.45] text-qr-muted">{body}</p>}
+      {order.last_error && <Alert tone="error">{order.last_error}</Alert>}
 
-      <Card title={t('Order details')}>
-        <ul className="space-y-1.5 text-sm">
-          {order.lines.map(l => (
-            <li key={l.packet_item_id + l.name} className="flex items-start justify-between gap-3 text-ion-grey"><span className="min-w-0">{l.name} ×{l.quantity}</span><span className="shrink-0 whitespace-nowrap text-ion-navy">{rupiah(l.subtotal)}</span></li>
-          ))}
-        </ul>
-        <div className="mt-3 flex justify-between border-t border-dashed border-ion-line pt-2.5 font-bold text-ion-navy"><span>{t('Total')}</span><span>{rupiah(order.total)}</span></div>
-        <dl className="mt-4 space-y-1.5 text-xs text-ion-grey">
-          <div className="flex items-start gap-2">{pickup ? <Plane className="mt-px w-3.5 h-3.5 shrink-0" /> : <MapPin className="mt-px w-3.5 h-3.5 shrink-0" />}
-            <span className="min-w-0">{pickup ? t('Pick up at {p}', { p: order.unit_label || order.provider_name }) : [order.unit_label, order.node.location_label].filter(Boolean).join(', ')}</span></div>
-          <div className="flex items-start gap-2"><Receipt className="mt-px w-3.5 h-3.5 shrink-0" /><span className="min-w-0 break-all font-mono">{order.transaction_id}</span></div>
-        </dl>
+      <Card bodyClassName="flex flex-col gap-2.5 p-[14px]">
+        <div className="flex justify-between text-[13px] text-qr-muted">
+          <span>{t('Order reference')}</span><span className="font-bold text-ion-ink" title={order.transaction_id}>{reference}</span>
+        </div>
+        {order.lines.map(l => <Line key={l.packet_item_id + l.name} label={`${l.quantity} × ${l.name}`} value={rupiah(l.subtotal)} />)}
+        {pickup ? <Line label={t('Pickup')} value={extra > 0 ? rupiah(extra) : t('Free')} />
+          : extra > 0 && <Line label={t('Delivery')} value={rupiah(extra)} />}
+        <div className="flex items-baseline justify-between border-t border-qr-line pt-2.5">
+          <span className="text-sm font-semibold text-ion-ink">{t('Total')}</span>
+          <span className="qr-heading text-2xl font-bold text-ion-ink">{rupiah(order.total)}</span>
+        </div>
       </Card>
+
+      {where && (
+        <Card>
+          <p className="text-sm font-semibold text-ion-ink">{pickup ? t('Pickup') : t('Delivery')}</p>
+          <p className="mt-1 text-[13px] leading-[1.45] text-qr-muted">{where}</p>
+        </Card>
+      )}
+
+      {!failed && !cancelled && (
+        <>
+          <h2 className="pt-1 text-base font-bold text-ion-ink">{t('Order status')}</h2>
+          <Timeline steps={steps} />
+        </>
+      )}
 
       {['CONFIRMED', 'CONFIRM_SENT'].includes(order.state) && (
         <OrderActions order={order} transactionId={transactionId} guestToken={guestToken} onUpdate={setOrder} delivered={delivered} cancelled={cancelled} />
       )}
 
-      <div className="flex flex-col gap-2">
-        {getToken() && <a href={basePath}><Button variant="secondary" className="w-full">{t('See it in my orders')}</Button></a>}
-        <Button variant="ghost" className="w-full" onClick={onNew}>{t('Order this hamper again')}</Button>
-      </div>
+      <SharePacket packetId={packetId} />
+
+      <Footer>
+        <Button size="lg" className="w-full" onClick={onNew}>{t('Order this packet again')}</Button>
+        {getToken() && <a href={basePath} className="block"><Button variant="secondary" className="w-full">{t('See it in my orders')}</Button></a>}
+      </Footer>
     </div>
+  );
+}
+
+// SharePacket: the packet's own link (not this order's), for a friend to
+// order the same packet; the phone's share sheet where there is one.
+function SharePacket({ packetId }) {
+  const { t } = useI18n();
+  const [done, setDone] = useState(false);
+  const url = new URL(`${basePath}?packet_id=${encodeURIComponent(packetId)}`, window.location.origin).href;
+  const share = async () => {
+    try {
+      if (navigator.share) { await navigator.share({ url }); return; }
+      await navigator.clipboard?.writeText(url);
+      setDone(true);
+      setTimeout(() => setDone(false), 1800);
+    } catch { /* share sheet closed or clipboard blocked */ }
+  };
+  return (
+    <Card bodyClassName="flex flex-col gap-2.5 p-[14px]">
+      <p className="text-sm font-semibold text-ion-ink">{t('Share this packet')}</p>
+      <p className="break-all text-[13px] text-qr-muted">{url.replace(/^https?:\/\//, '')}</p>
+      <Button variant="secondary" onClick={share}>
+        {done ? <><Check className="w-4 h-4 text-qr-green" /> {t('Link copied')}</> : <><Share2 className="w-4 h-4" /> {t('Share link')}</>}
+      </Button>
+    </Card>
   );
 }
 
@@ -1232,6 +1323,18 @@ const CANCEL_REASONS = [
   ['FOUND_BETTER_PRICE', 'Found a better price'],
   ['SELLER_UNRESPONSIVE', 'Seller unresponsive'],
 ];
+
+// Chip: a pill that opens one of the order's actions.
+function Chip({ active, busy, onClick, children }) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active} disabled={busy}
+      className={cx('inline-flex min-h-11 items-center gap-1.5 rounded-full px-[14px] text-[13px] font-semibold text-ion-navy transition-colors disabled:opacity-50',
+        active ? 'border-2 border-ion-navy bg-qr-pick' : 'border border-qr-edge bg-white hover:bg-qr-pick')}>
+      {busy ? <Spinner className="w-3.5 h-3.5" /> : null}
+      {children}
+    </button>
+  );
+}
 
 // The BAP sends each of these to the merchant as a Beckn message (status,
 // cancel, rate, support) through its ONIX adapter; the merchant's on_* answer
@@ -1264,31 +1367,34 @@ function OrderActions({ order, transactionId, guestToken, onUpdate, delivered, c
       if (mounted.current) setBusy(null);
     }
   };
+  const toggle = p => setPanel(panel === p ? null : p);
 
   const sent = demo ? t('Done (demo order: nothing is sent to a merchant).') : null;
   const pending = { CANCEL_SENT: t('Cancellation requested; waiting for the merchant.'), RATE_SENT: t('Rating sent to the merchant.'), SUPPORT_SENT: t('Support request sent to the merchant.'), STATUS_SENT: t('Asked the merchant for the latest status.') }[order.transaction_status];
 
   if (cancelled) return null;
   return (
-    <Card title={t('Your order with {m}', { m: order.provider_name })}>
+    <Card bodyClassName="flex flex-col gap-2.5 p-[14px]">
+      <p className="text-sm font-semibold text-ion-ink">{t('Something wrong?')}</p>
+      <p className="text-[13px] leading-[1.45] text-qr-muted">{t('Raise it here. {m} gets it straight away.', { m: order.provider_name })}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="secondary" busy={busy === 'status'}
+        <Chip busy={busy === 'status'}
           onClick={() => run('status', () => qrApi.refreshStatus(transactionId, guestToken), sent || t('Asked the merchant for the latest status.'))}>
           <RefreshCw className="w-3.5 h-3.5" /> {t('Check status')}
-        </Button>
-        {!delivered && <Button size="sm" variant="secondary" onClick={() => setPanel(panel === 'cancel' ? null : 'cancel')}><XCircle className="w-3.5 h-3.5" /> {t('Cancel order')}</Button>}
-        {delivered && <Button size="sm" variant="secondary" onClick={() => setPanel(panel === 'rate' ? null : 'rate')}><Star className="w-3.5 h-3.5" /> {t('Rate')}</Button>}
-        <Button size="sm" variant="secondary" onClick={() => setPanel(panel === 'support' ? null : 'support')}><LifeBuoy className="w-3.5 h-3.5" /> {t('Get help')}</Button>
+        </Chip>
+        <Chip active={panel === 'support'} onClick={() => toggle('support')}><LifeBuoy className="w-3.5 h-3.5" /> {t('Get help')}</Chip>
+        {!delivered && <Chip active={panel === 'cancel'} onClick={() => toggle('cancel')}><XCircle className="w-3.5 h-3.5" /> {t('Cancel order')}</Chip>}
+        {delivered && <Chip active={panel === 'rate'} onClick={() => toggle('rate')}><Star className="w-3.5 h-3.5" /> {t('Rate')}</Chip>}
       </div>
 
       {panel === 'cancel' && (
-        <div className="mt-4 space-y-3 rounded-2xl bg-ion-mist p-3">
+        <div className="space-y-3 rounded-xl bg-qr-pick p-3">
           <Field label={t('Why are you cancelling?')} htmlFor="cancel-reason">
             <select id="cancel-reason" className={inputClass(false)} value={reason} onChange={e => setReason(e.target.value)}>
               {CANCEL_REASONS.map(([code, label]) => <option key={code} value={code}>{t(label)}</option>)}
             </select>
           </Field>
-          <p className="text-xs text-ion-grey">{t('The merchant\'s cancellation policy decides; a refund follows if it accepts.')}</p>
+          <p className="text-xs text-qr-muted">{t('The merchant\'s cancellation policy decides; a refund follows if it accepts.')}</p>
           <Button size="sm" variant="danger" busy={busy === 'cancel'}
             onClick={() => run('cancel', () => qrApi.cancel(transactionId, reason, guestToken), sent || t('Cancellation sent to the merchant.'))}>
             {t('Cancel order')}
@@ -1297,11 +1403,11 @@ function OrderActions({ order, transactionId, guestToken, onUpdate, delivered, c
       )}
 
       {panel === 'rate' && (
-        <div className="mt-4 space-y-3 rounded-2xl bg-ion-mist p-3">
+        <div className="space-y-3 rounded-xl bg-qr-pick p-3">
           <div className="flex gap-1" role="radiogroup" aria-label={t('Rating')}>
             {[1, 2, 3, 4, 5].map(n => (
-              <button key={n} type="button" role="radio" aria-checked={stars === n} onClick={() => setStars(n)} className="p-1" aria-label={`${n}`}>
-                <Star className={cx('w-6 h-6', n <= stars ? 'fill-amber-400 text-amber-400' : 'text-slate-300')} />
+              <button key={n} type="button" role="radio" aria-checked={stars === n} onClick={() => setStars(n)} className="grid h-11 w-11 place-items-center" aria-label={`${n}`}>
+                <Star className={cx('w-6 h-6', n <= stars ? 'fill-amber-400 text-amber-400' : 'text-qr-edge')} />
               </button>
             ))}
           </div>
@@ -1314,8 +1420,8 @@ function OrderActions({ order, transactionId, guestToken, onUpdate, delivered, c
       )}
 
       {panel === 'support' && (
-        <div className="mt-4 space-y-3 rounded-2xl bg-ion-mist p-3">
-          <textarea rows={3} className={inputClass(false)} value={support} maxLength={500} onChange={e => setSupport(e.target.value)} placeholder={t('What went wrong?')} />
+        <div className="space-y-3 rounded-xl bg-qr-pick p-3">
+          <textarea rows={3} className={inputClass(false)} value={support} maxLength={500} onChange={e => setSupport(e.target.value)} placeholder={t('What went wrong?')} aria-label={t('What went wrong?')} />
           <Button size="sm" disabled={!support.trim()} busy={busy === 'support'}
             onClick={() => run('support', () => qrApi.support(transactionId, support.trim(), guestToken), sent || t('Sent. The merchant will get back to you.'))}>
             {t('Send to the merchant')}
@@ -1323,8 +1429,8 @@ function OrderActions({ order, transactionId, guestToken, onUpdate, delivered, c
         </div>
       )}
 
-      {note && <div className="mt-3"><Alert tone={note.tone}>{note.text}</Alert></div>}
-      {!note && pending && !demo && <p className="mt-3 text-xs text-ion-grey">{pending}</p>}
+      {note && <Alert tone={note.tone}>{note.text}</Alert>}
+      {!note && pending && !demo && <p className="text-xs text-qr-muted">{pending}</p>}
     </Card>
   );
 }
