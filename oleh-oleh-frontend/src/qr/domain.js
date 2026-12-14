@@ -15,6 +15,11 @@ export const FORMAT_TYPES = [
 
 export const STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED', 'RETIRED'];
 
+// A status as the Studio names it: an ACTIVE packet is Published (its QR
+// takes orders), a RETIRED one Archived.
+export const STATUS_LABELS = { DRAFT: 'Draft', ACTIVE: 'Published', PAUSED: 'Paused', RETIRED: 'Archived' };
+export const statusLabel = s => STATUS_LABELS[s] || s;
+
 export const formatLabel = v => FORMAT_TYPES.find(f => f.value === v)?.label || v;
 
 // Sample buyer locations for the scan simulator (Depok / South Jakarta).

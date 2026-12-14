@@ -34,21 +34,19 @@ export default function KeyPrompt() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center px-6">
-      <div aria-hidden className="dot-grid" />
-      <form onSubmit={submit}
-        className="relative w-full max-w-sm rounded-[20px] border border-line bg-white p-8 shadow-[0_14px_40px_rgba(26,43,76,0.06)]">
-        <div className="mb-6 flex items-center gap-3.5">
-          <span className="font-display text-2xl font-extrabold tracking-[-0.04em] text-navy">ION</span>
-          <span className="border-l border-line pl-3.5 text-xs font-bold uppercase tracking-[0.1em] text-accent">Oleh-oleh</span>
+    <div className="flex min-h-screen items-center justify-center bg-mist px-6">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-line bg-white p-8">
+        <div className="mb-6 flex flex-col gap-1">
+          <span className="font-display text-[26px] font-extrabold leading-none tracking-[-0.04em] text-navy">ION</span>
+          <span className="font-display text-[13px] font-bold text-brand">ION QR Studio</span>
         </div>
-        <label htmlFor="console-key" className="mb-2 block text-sm font-semibold text-navy">Access key</label>
+        <label htmlFor="console-key" className="mb-1.5 block text-[13px] font-semibold text-ink">Access key</label>
         <input id="console-key" type="password" autoComplete="current-password" autoFocus
           value={key} onChange={e => setKey(e.target.value)}
-          className="mb-3 w-full rounded-xl border border-line px-4 py-2.5 text-sm text-navy outline-none focus:border-navy" />
-        {error && <p role="alert" className="mb-3 text-sm text-rose-600">{error}</p>}
+          className="mb-3 block min-h-[44px] w-full rounded-[10px] border border-edge px-3 text-sm text-ink outline-none focus:border-navy" />
+        {error && <p role="alert" className="mb-3 text-[13px] text-rose-700">{error}</p>}
         <Button type="submit" busy={busy} disabled={!key.trim()} className="w-full">
-          <KeyRound className="h-4 w-4" /> Open console
+          <KeyRound className="h-4 w-4" /> Open the Studio
         </Button>
       </form>
     </div>

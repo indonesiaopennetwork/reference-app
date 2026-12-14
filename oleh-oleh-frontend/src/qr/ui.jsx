@@ -1,15 +1,16 @@
-// Small presentational pieces for the console, in the ION light style.
+// Small presentational pieces for the console, in the ION QR Studio style:
+// navy pill buttons, quiet bordered cards, light headlines.
 import { Loader2, X } from 'lucide-react';
 
 import { cx } from './styles.js';
 
 const BUTTON = {
-  primary: 'bg-navy text-white hover:bg-navy-dark hover:-translate-y-px',
-  secondary: 'bg-white text-navy shadow-[inset_0_0_0_1px_rgba(26,43,76,0.28)] hover:shadow-[inset_0_0_0_1px_#1A2B4C]',
+  primary: 'bg-navy text-white hover:bg-navy-dark',
+  secondary: 'border border-edge bg-white text-navy hover:bg-pick',
   success: 'bg-brand text-white hover:bg-brand-dark',
-  warning: 'bg-amber-400 text-slate-950 hover:bg-amber-300',
-  danger: 'bg-rose-600 text-white hover:bg-rose-700',
-  ghost: 'text-slate-600 hover:bg-slate-100',
+  warning: 'border border-edge bg-white text-warn-ink hover:bg-warn-soft',
+  danger: 'bg-rose-700 text-white hover:bg-rose-800',
+  ghost: 'text-navy hover:bg-pick',
 };
 
 export function Button({ variant = 'primary', size = 'md', busy, className, children, ...props }) {
@@ -19,8 +20,8 @@ export function Button({ variant = 'primary', size = 'md', busy, className, chil
       {...props}
       disabled={props.disabled || busy}
       className={cx(
-        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-bold transition-all disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0',
-        size === 'sm' ? 'min-h-[32px] px-3 text-xs' : size === 'lg' ? 'min-h-[50px] px-6 text-base' : 'min-h-[42px] px-5 text-sm',
+        'inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        size === 'sm' ? 'min-h-[36px] px-3.5 text-[13px]' : size === 'lg' ? 'min-h-[52px] px-6 text-base' : 'min-h-[44px] px-[22px] text-sm',
         BUTTON[variant], className,
       )}
     >
@@ -32,28 +33,28 @@ export function Button({ variant = 'primary', size = 'md', busy, className, chil
 
 export function Card({ title, actions, className, bodyClassName, children }) {
   return (
-    <section className={cx('rounded-[20px] border border-line bg-white shadow-[0_14px_40px_rgba(26,43,76,0.06)]', className)}>
+    <section className={cx('rounded-2xl border border-line bg-white', className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3.5">
-          <h2 className="font-sans text-xs font-bold uppercase tracking-[0.08em] text-accent">{title}</h2>
+        <header className="flex flex-wrap items-center justify-between gap-2 px-[18px] pt-[18px]">
+          <h2 className="font-display text-[15px] font-bold text-ink">{title}</h2>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={bodyClassName ?? 'p-5'}>{children}</div>
+      <div className={bodyClassName ?? 'p-[18px]'}>{children}</div>
     </section>
   );
 }
 
 const ALERT = {
-  error: 'bg-rose-50 text-rose-800 border-rose-200',
-  warning: 'bg-amber-50 text-amber-900 border-amber-200',
-  success: 'bg-emerald-50 text-emerald-900 border-emerald-200',
-  info: 'bg-sky-50 text-sky-900 border-sky-200',
+  error: 'bg-rose-50 text-rose-800',
+  warning: 'bg-warn-soft text-warn-ink',
+  success: 'bg-brand-soft text-brand-dark',
+  info: 'bg-pick text-navy',
 };
 
 export function Alert({ tone = 'info', title, children, onClose }) {
   return (
-    <div role={tone === 'error' ? 'alert' : 'status'} className={cx('flex gap-3 rounded-xl border px-3.5 py-3 text-sm', ALERT[tone])}>
+    <div role={tone === 'error' ? 'alert' : 'status'} className={cx('flex gap-3 rounded-[10px] px-3.5 py-3 text-[13px]', ALERT[tone])}>
       <div className="min-w-0 flex-1">
         {title && <p className="font-bold">{title}</p>}
         {children && <div className={cx(title && 'mt-1', 'space-y-1')}>{children}</div>}
@@ -67,41 +68,39 @@ export function Alert({ tone = 'info', title, children, onClose }) {
   );
 }
 
+// A packet's status as the Studio names it: an ACTIVE packet is Published,
+// a RETIRED one Archived.
 const STATUS = {
-  DRAFT: 'bg-slate-100 text-slate-600 border-slate-200',
-  ACTIVE: 'bg-brand-soft text-brand-dark border-emerald-200',
-  PAUSED: 'bg-amber-50 text-amber-700 border-amber-200',
-  RETIRED: 'bg-rose-50 text-rose-700 border-rose-200',
+  DRAFT: ['Draft', 'bg-pick text-navy'],
+  ACTIVE: ['Published', 'bg-brand-soft text-brand-dark'],
+  PAUSED: ['Paused', 'bg-warn-soft text-warn-ink'],
+  RETIRED: ['Archived', 'bg-mist text-grey'],
 };
 
 export function StatusBadge({ status }) {
-  return (
-    <span className={cx('inline-flex min-w-[84px] items-center justify-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold', STATUS[status] || STATUS.DRAFT)}>
-      <span className={cx('w-1.5 h-1.5 rounded-full', status === 'ACTIVE' ? 'bg-brand' : 'bg-current opacity-60')} />
-      {status}
-    </span>
-  );
+  const [label, tone] = STATUS[status] || [status, STATUS.DRAFT[1]];
+  return <span className={cx('inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold', tone)}>{label}</span>;
 }
 
 export function Tag({ children, className }) {
   return (
-    <span className={cx('inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600', className)}>
+    <span className={cx('inline-flex items-center rounded-md bg-mist px-1.5 py-0.5 font-mono text-[11px] font-semibold text-grey', className)}>
       {children}
     </span>
   );
 }
 
-// PageHeader opens every console page, as demo.ion.id opens its sections:
-// a green-ruled kicker, a large title, a line of context, and the page's
-// actions on the right.
+// PageHeader opens every console page, as the Studio does: a small green
+// label, a light headline, a line of context, and the page's actions on the
+// right.
 export function PageHeader({ back, kicker, title, children, actions }) {
   return (
     <header className="flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
       <div className="min-w-0 max-w-3xl">
         {back && <div className="mb-4">{back}</div>}
-        {kicker && <p className="kicker">{kicker}</p>}
-        <h1 className="mt-3 break-words text-[clamp(30px,3.8vw,46px)] leading-[1.05] tracking-[-0.04em]">{title}</h1>
-        {children && <div className="mt-3 text-[15.5px] leading-relaxed text-grey">{children}</div>}
+        {kicker && <p className="kicker mb-2">{kicker}</p>}
+        <h1 className="break-words text-[32px] text-ink">{title}</h1>
+        {children && <div className="mt-2 text-sm leading-[1.45] text-grey">{children}</div>}
       </div>
       {actions && <div className="flex flex-wrap gap-2.5">{actions}</div>}
     </header>
@@ -111,9 +110,9 @@ export function PageHeader({ back, kicker, title, children, actions }) {
 export function Field({ label, error, hint, htmlFor, className, children }) {
   return (
     <div className={className}>
-      <label htmlFor={htmlFor} className="mb-1 block text-xs font-semibold text-slate-600">{label}</label>
+      <label htmlFor={htmlFor} className="mb-1.5 block text-[13px] font-semibold text-ink">{label}</label>
       {children}
-      {error ? <p className="mt-1 text-xs font-semibold text-rose-600">{error}</p> : hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      {error ? <p className="mt-1 text-xs font-semibold text-rose-700">{error}</p> : hint && <p className="mt-1 text-xs text-grey">{hint}</p>}
     </div>
   );
 }
