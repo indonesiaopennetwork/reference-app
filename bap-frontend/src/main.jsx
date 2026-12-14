@@ -4,7 +4,7 @@ import './index.css'
 import App from './App.jsx'
 import Reconciliation from './Reconciliation.jsx'
 import QrBuyer from './qr/QrBuyer.jsx'
-import { I18nProvider, LanguagePicker } from './i18n.jsx'
+import { I18nProvider } from './i18n.jsx'
 import { basePath } from './auth.js'
 
 // /reconciliation is the settlement reconciliation view, kept apart from the
@@ -28,7 +28,6 @@ createRoot(document.getElementById('root')).render(
   <StrictMode>
     <I18nProvider>
       <Root />
-      <LanguagePicker />
     </I18nProvider>
   </StrictMode>,
 )
