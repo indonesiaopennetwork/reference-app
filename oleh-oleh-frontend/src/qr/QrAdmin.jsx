@@ -9,6 +9,7 @@ import {
 } from './domain.js';
 import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge, Tag } from './ui.jsx';
 import Shell from '../Shell.jsx';
+import { brandedQrPng, brandedQrSvg, svgDataUrl } from './brandedQr.js';
 import { cx, inputClass } from './styles.js';
 
 // The Oleh-oleh app: two separate sections.
@@ -751,12 +752,16 @@ function RadiusControl({ value, error, onChange }) {
 
 /* ─────────────────────────── detail ──────────────────────────────────────── */
 
+// useBlobUrl loads an image blob as an object URL; load may return null
+// (nothing to load).
 function useBlobUrl(load, deps) {
   const [s, setS] = useState({ url: null, blob: null, error: null });
   useEffect(() => {
     const ctrl = new AbortController();
     let url;
-    load(ctrl.signal).then(blob => { url = URL.createObjectURL(blob); setS({ url, blob, error: null }); })
+    const run = load(ctrl.signal);
+    if (!run) return undefined;
+    run.then(blob => { url = URL.createObjectURL(blob); setS({ url, blob, error: null }); })
       .catch(error => error.name !== 'AbortError' && setS({ url: null, blob: null, error }));
     return () => { ctrl.abort(); if (url) URL.revokeObjectURL(url); };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
@@ -770,18 +775,41 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// The two looks a packet's QR comes in: the branded bag (drawn here) or
+// qr-service's plain code. Both open the packet's deep link.
+const QR_STYLES = [['branded', 'Branded'], ['plain', 'Plain']];
+
 function QrStudio({ packet, navigate }) {
-  const [size, setSize] = useState(512);
+  const [size, setSize] = useState(1024);
+  const [style, setStyle] = useState('branded');
   const [copied, setCopied] = useState(false);
-  const png = useBlobUrl(signal => adminApi.qrPng(packet.id, size, signal), [packet.id, size]);
+  const [busy, setBusy] = useState(false);
+  const branded = style === 'branded';
+  const svg = branded ? brandedQrSvg(packet.deep_link_url) : null;
+  const png = useBlobUrl(signal => (branded ? null : adminApi.qrPng(packet.id, size, signal)), [packet.id, size, branded]);
+  const downloadPng = async () => {
+    if (!branded) { download(png.blob, `packet-${packet.id}-${size}.png`); return; }
+    setBusy(true);
+    try { download(await brandedQrPng(svg, size), `packet-${packet.id}-branded-${size}.png`); } finally { setBusy(false); }
+  };
+  const downloadSvg = async () => download(branded ? new Blob([svg], { type: 'image/svg+xml' }) : await adminApi.qrSvg(packet.id), `packet-${packet.id}${branded ? '-branded' : ''}.svg`);
   const copy = async () => { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   return (
     <Card title="QR code" className="min-w-0 lg:sticky lg:top-24">
       <div className="space-y-4">
         {/* The code on a soft panel, as demo.ion.id frames its app previews. */}
+        <div className="grid grid-cols-2 gap-1 rounded-full bg-mist p-1">
+          {QR_STYLES.map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setStyle(id)} aria-pressed={style === id}
+              className={cx('h-8 rounded-full text-xs font-bold transition-all', style === id ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey hover:text-navy')}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="grid place-items-center rounded-2xl bg-gradient-to-br from-mist to-[#E9EEF5] p-6">
-          <div className="grid aspect-square w-full max-w-[220px] place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]">
-            {png.url ? <img src={png.url} alt={`QR code for ${packet.title}`} className="h-full w-full object-contain" />
+          <div className={cx('grid w-full place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', branded ? 'max-w-[230px]' : 'aspect-square max-w-[220px]')}>
+            {branded ? <img src={svgDataUrl(svg)} alt={`QR code for ${packet.title}`} className="w-full" />
+              : png.url ? <img src={png.url} alt={`QR code for ${packet.title}`} className="h-full w-full object-contain" />
               : png.error ? <p className="p-4 text-center text-sm text-rose-600">{png.error.message}</p>
                 : <Spinner className="w-6 h-6 text-slate-400" />}
           </div>
@@ -800,8 +828,8 @@ function QrStudio({ packet, navigate }) {
             className="min-h-[32px] cursor-pointer rounded-full bg-white px-3 text-xs font-bold text-navy shadow-[inset_0_0_0_1px_rgba(26,43,76,0.28)] outline-none">
             {[256, 512, 1024, 2048].map(s => <option key={s} value={s}>{s}px</option>)}
           </select>
-          <Button size="sm" variant="secondary" disabled={!png.blob} onClick={() => download(png.blob, `packet-${packet.id}-${size}.png`)}><Download className="w-3.5 h-3.5" /> PNG</Button>
-          <Button size="sm" variant="secondary" onClick={async () => download(await adminApi.qrSvg(packet.id), `packet-${packet.id}.svg`)}><Download className="w-3.5 h-3.5" /> SVG</Button>
+          <Button size="sm" variant="secondary" disabled={!branded && !png.blob} busy={busy} onClick={downloadPng}><Download className="w-3.5 h-3.5" /> PNG</Button>
+          <Button size="sm" variant="secondary" onClick={downloadSvg}><Download className="w-3.5 h-3.5" /> SVG</Button>
         </div>
         <Button className="w-full" onClick={() => navigate(`/packets/${packet.id}/poster`)}><Printer className="w-4 h-4" /> Print poster</Button>
       </div>
@@ -1307,7 +1335,6 @@ function Simulator({ id, navigate }) {
 
 function Poster({ id, navigate }) {
   const { data: packet, error } = useLoad(signal => adminApi.get(id, signal), [id]);
-  const qr = useBlobUrl(signal => adminApi.qrPng(id, 1024, signal), [id]);
   if (error) return <ErrorNote error={error} title="Could not load packet" />;
   if (!packet) return <div className="flex justify-center py-16"><Spinner className="w-6 h-6" /></div>;
   return (
@@ -1316,7 +1343,7 @@ function Poster({ id, navigate }) {
         <Link to={`/packets/${id}`} navigate={navigate} className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-grey no-underline hover:text-brand-dark"><ArrowLeft className="w-3.5 h-3.5" /> Back to packet</Link>
         <div className="flex items-center gap-3">
           {packet.status !== 'ACTIVE' && <span className="text-xs font-semibold text-amber-700">Packet is {packet.status}: scans won't reach checkout until it's active.</span>}
-          <Button onClick={() => window.print()} disabled={!qr.url}><Printer className="w-4 h-4" /> Print</Button>
+          <Button onClick={() => window.print()}><Printer className="w-4 h-4" /> Print</Button>
         </div>
       </div>
       <article className="mx-auto flex aspect-[210/297] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl bg-white text-slate-900 shadow-xl print:max-w-none print:rounded-none print:shadow-none">
@@ -1326,11 +1353,7 @@ function Poster({ id, navigate }) {
           {packet.format_type !== 'GENERAL' && <p className="mt-1 text-sm text-slate-300">{formatLabel(packet.format_type)}</p>}
         </header>
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 py-6">
-          <div className="w-[62%] rounded-2xl bg-white p-3 ring-4 ring-navy">
-            {qr.url ? <img src={qr.url} alt="QR code" className="w-full" /> : <div className="grid aspect-square place-items-center"><Spinner className="w-8 h-8 text-slate-400" /></div>}
-          </div>
-          <p className="text-center text-base font-extrabold">Pindai dengan kamera ponsel untuk memesan paket ini</p>
-          <p className="-mt-3 text-center text-sm text-slate-600">Scan with your phone camera to order this bundle</p>
+          <img src={svgDataUrl(brandedQrSvg(packet.deep_link_url))} alt="QR code" className="w-[50%]" />
         </div>
         <section className="border-t-2 border-dashed border-slate-300 px-8 py-5">
           <h2 className="text-xs font-bold tracking-widest text-slate-500 uppercase" style={{ fontFamily: 'inherit' }}>Isi paket · In this bundle</h2>
