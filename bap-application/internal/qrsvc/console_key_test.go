@@ -74,3 +74,52 @@ func TestAdminConsoleKey(t *testing.T) {
 		})
 	}
 }
+
+// TestConsoleKeyOnOtherConsoleRoutes: product search and an order's Beckn
+// log are console routes too, so the access key opens them like admin/*.
+// Past the auth check each handler rejects its input before any network or
+// database call (QUERY_TOO_SHORT, INVALID_TRANSACTION), which shows the key
+// got through.
+func TestConsoleKeyOnOtherConsoleRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	routes := []struct {
+		name     string
+		url      string
+		params   gin.Params
+		call     func(*Handler, *gin.Context)
+		passCode string
+	}{
+		{"products", "/api/v1/qr/products?q=x", nil, (*Handler).HandleProducts, "QUERY_TOO_SHORT"},
+		{"beckn", "/api/v1/qr/orders/not-a-uuid/beckn", gin.Params{{Key: "id", Value: "not-a-uuid"}}, (*Handler).HandleBecknMessages, "INVALID_TRANSACTION"},
+	}
+	for _, r := range routes {
+		for _, tc := range []struct {
+			sent     string
+			wantCode string
+		}{
+			{"console-key", r.passCode},
+			{"nope", "INVALID_CONSOLE_KEY"},
+			{"", "LOGIN_REQUIRED"},
+		} {
+			t.Run(r.name+"/"+tc.wantCode, func(t *testing.T) {
+				cfg := &config.Config{QRConsoleKey: "console-key", QRAdminToken: "admin-token"}
+				h := &Handler{svc: &Service{cfg: cfg, qr: newQRClient("", "")}}
+				w := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(w)
+				c.Request = httptest.NewRequest(http.MethodGet, r.url, nil)
+				if tc.sent != "" {
+					c.Request.Header.Set(ConsoleKeyHeader, tc.sent)
+				}
+				c.Params = r.params
+				r.call(h, c)
+				var resp ErrorResponse
+				if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("%d %s: %v", w.Code, w.Body.String(), err)
+				}
+				if resp.Code != tc.wantCode {
+					t.Errorf("code = %q, want %q (status %d)", resp.Code, tc.wantCode, w.Code)
+				}
+			})
+		}
+	}
+}

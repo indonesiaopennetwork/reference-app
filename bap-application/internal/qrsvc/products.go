@@ -243,14 +243,14 @@ func findGTIN(raw []byte) string {
 //	@Param			radius_meters	query		int		false	"Packet radius"
 //	@Param			bpp_id			query		string	false	"Only this merchant's BPP"
 //	@Param			provider_id		query		string	false	"Only this merchant (provider)"
+//	@Param			X-QR-Console-Key	header	string	false	"Shared access key (QR_CONSOLE_KEY), in place of a login"
 //	@Success		200				{object}	ProductSearchResponse
 //	@Failure		401				{object}	ErrorResponse
 //	@Failure		502				{object}	ErrorResponse	"DISCOVERY_FAILED"
 //	@Security		BearerAuth
 //	@Router			/api/v1/qr/products [get]
 func (h *Handler) HandleProducts(c *gin.Context) {
-	if subject(c) == nil {
-		fail(c, h.svc, newErr(401, "LOGIN_REQUIRED", "Log in to search products"))
+	if h.authorizeConsole(c, "Log in to search products") == consoleDenied {
 		return
 	}
 	var lat, lon *float64
