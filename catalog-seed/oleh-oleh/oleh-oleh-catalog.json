@@ -1,0 +1,2472 @@
+{
+  "catalogs": [
+    {
+      "id": "cat-oleh-oleh-nusantara-v2",
+      "descriptor": {
+        "name": "Oleh-Oleh Nusantara",
+        "shortDesc": "Oleh-oleh khas Jogja, Bandung, Bali, Palembang, Medan dan Lampung"
+      },
+      "provider": {
+        "id": "provider-oleh-oleh",
+        "descriptor": {
+          "name": "OLEH-OLEH"
+        }
+      },
+      "resources": [
+        {
+          "id": "gudeg-jogja-yu-djum",
+          "descriptor": {
+            "name": "Gudeg Jogja Yu Djum",
+            "shortDesc": "Gudeg khas Jogja Yu Djum dengan telur dan krecek",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/10irG_hHR04wzeyaG8Pbl7tM7k5DbJ5m4",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Jogja"
+              },
+              {
+                "name": "Province",
+                "value": "DI Yogyakarta"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "hamzah-batik-shirt",
+          "descriptor": {
+            "name": "Hamzah Batik",
+            "shortDesc": "Batik khas Jogja dari Hamzah Batik",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1Qiy8gGAgob_Ode5YX1muacy5x-a3DPS7",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Jogja"
+              },
+              {
+                "name": "Province",
+                "value": "DI Yogyakarta"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "pie-susu-legong",
+          "descriptor": {
+            "name": "Pie Susu Legong",
+            "shortDesc": "Pie susu oleh-oleh khas Bali",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1IEphReT4Vc5kqtcXEJDK8yWXq0fRoQBw",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "falala-chocolate",
+          "descriptor": {
+            "name": "Falala Chocolate",
+            "shortDesc": "Cokelat Bali Falala",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/13-DrMAhb0QcUlJ_3k-TuYqLWhBemk6Ns",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "joger-tshirt-bali-jogerbalinesia",
+          "descriptor": {
+            "name": "Joger Bali T-Shirt - Bali Jogerbalinesia",
+            "shortDesc": "Kaos Joger Bali hitam motif Bali Jogerbalinesia",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1qfpxkyHn_dWR2CUnLfaPR6_CQkcOwsWD",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "joger-tshirt-jelek-bali-bagus",
+          "descriptor": {
+            "name": "Joger Bali T-Shirt - Joger Jelek Bali Bagus",
+            "shortDesc": "Kaos Joger Bali hitam tulisan Joger Jelek Bali Bagus",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1UBuCRTdJDy-pzHgPXSHude_QdtM1F7kJ",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "bolen-kartika-sari",
+          "descriptor": {
+            "name": "Bolen Kartika Sari",
+            "shortDesc": "Bolen pisang khas Bandung Kartika Sari",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1owudrpg03NsTlsIYun3fNFseFupemyh8",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bandung"
+              },
+              {
+                "name": "Province",
+                "value": "Jawa Barat"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "kintamani-arabica-coffee",
+          "descriptor": {
+            "name": "Kintamani Arabica Coffee",
+            "shortDesc": "Kopi arabika Kintamani Bali",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1VN2nUua-4lcT-oPNblcw9T7AVaDnYmHv",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "krisna-barong-shirt",
+          "descriptor": {
+            "name": "Kaos Barong Bali - Krisna",
+            "shortDesc": "Kaos tie-dye motif Barong dari Krisna Oleh-oleh Bali",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1zmnoDwoZbhm0e6OJdRjOEotu0WbieXKK",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "pia-eiji-bali",
+          "descriptor": {
+            "name": "Pia Eiji Bali",
+            "shortDesc": "Pia khas Bali Eiji",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1qStXrYmC8eewalaPuj_dkzNSOi_h1SRS",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "harum-bali-lapis",
+          "descriptor": {
+            "name": "Harum Bali",
+            "shortDesc": "Kue lapis khas Bali dari Harum Bali",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1vVcx4wF3i1uhSF99zEFcaw1wSKBdQIh5",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "bali-brownies",
+          "descriptor": {
+            "name": "Bali Brownies",
+            "shortDesc": "Brownies panggang oleh-oleh khas Bali",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1C301B1YjRZdga-En2F3eC6V8drkeQI2Z",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Bali"
+              },
+              {
+                "name": "Province",
+                "value": "Bali"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "pempek-candy",
+          "descriptor": {
+            "name": "Pempek Candy",
+            "shortDesc": "Pempek khas Palembang Candy paket campur",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/19bPc0SfufigQ5wbldmZdW4QPzhv-PWky",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Palembang"
+              },
+              {
+                "name": "Province",
+                "value": "Sumatera Selatan"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "pempek-kapal-selam-telur-asin",
+          "descriptor": {
+            "name": "Pempek Kapal Selam Telur Asin 650g",
+            "shortDesc": "Pempek kapal selam isi telur asin beku 650 gram",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1CNlFuZYdPsdV7B7rZt68f4C2n_oKagan",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Palembang"
+              },
+              {
+                "name": "Province",
+                "value": "Sumatera Selatan"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "ulos-batak-red",
+          "descriptor": {
+            "name": "Medan Ulos Batak - Merah",
+            "shortDesc": "Kain ulos tenun khas Batak warna merah",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1DpRcaEUXdB2B0e8hXbnQ8Y2tXed3W3eM",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Medan"
+              },
+              {
+                "name": "Province",
+                "value": "Sumatera Utara"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "ulos-batak-set",
+          "descriptor": {
+            "name": "Medan Ulos Batak - Motif Tradisional",
+            "shortDesc": "Kain ulos tenun khas Batak motif tradisional",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/15i6yQLjcEbNh1KU5Bb4JhsFVYES0Ksbq",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-fashion",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Medan"
+              },
+              {
+                "name": "Province",
+                "value": "Sumatera Utara"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "keripik-pisang-coklat",
+          "descriptor": {
+            "name": "Keripik Pisang Coklat Lampung",
+            "shortDesc": "Keripik pisang rasa coklat khas Lampung",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1f6LeFRwGCs9bxWPI2CQy2aJxIpQDN9JK",
+                "mimeType": "image/png"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Lampung"
+              },
+              {
+                "name": "Province",
+                "value": "Lampung"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "bakpia-pathok-25-coklat-15",
+          "descriptor": {
+            "name": "Bakpia Pathok 25 Original Isi 15 Coklat",
+            "shortDesc": "Bakpia Pathok 25 rasa coklat isi 15",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1XyI5SfdqjmPX6AbvbfHu_G5D8q4mlcav",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Jogja"
+              },
+              {
+                "name": "Province",
+                "value": "DI Yogyakarta"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        },
+        {
+          "id": "bolu-meranti",
+          "descriptor": {
+            "name": "Medan Bolu Meranti 600g",
+            "shortDesc": "Bolu gulung khas Medan Meranti 600 gram",
+            "mediaFile": [
+              {
+                "uri": "https://lh3.googleusercontent.com/d/1nXU-JV0S408343vGCItyriujkSIqz6YO",
+                "mimeType": "image/jpeg"
+              }
+            ]
+          },
+          "resourceAttributes": {
+            "crc": "TRC-food-bev",
+            "@type": "ion:IONTradeResource",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "identity": {
+              "originCountry": "IDN"
+            },
+            "availability": {
+              "status": "IN_STOCK"
+            },
+            "additionalAttributes": [
+              {
+                "name": "City",
+                "value": "Medan"
+              },
+              {
+                "name": "Province",
+                "value": "Sumatera Utara"
+              }
+            ]
+          },
+          "provider": {
+            "id": "provider-oleh-oleh",
+            "descriptor": {
+              "name": "OLEH-OLEH"
+            }
+          }
+        }
+      ],
+      "offers": [
+        {
+          "id": "offer-gudeg-jogja-yu-djum",
+          "descriptor": {
+            "name": "Gudeg Jogja Yu Djum",
+            "shortDesc": "Gudeg khas Jogja Yu Djum dengan telur dan krecek"
+          },
+          "resourceIds": [
+            "gudeg-jogja-yu-djum"
+          ],
+          "considerations": [
+            {
+              "id": "offer-gudeg-jogja-yu-djum-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Gudeg Jogja Yu Djum",
+                    "amount": 45000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 4950,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 41250.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 49950.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-bakpia-pathok-25-coklat-15",
+          "descriptor": {
+            "name": "Bakpia Pathok 25 Original Isi 15 Coklat",
+            "shortDesc": "Bakpia Pathok 25 rasa coklat isi 15"
+          },
+          "resourceIds": [
+            "bakpia-pathok-25-coklat-15"
+          ],
+          "considerations": [
+            {
+              "id": "offer-bakpia-pathok-25-coklat-15-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Bakpia Pathok 25 Original Isi 15 Coklat",
+                    "amount": 40000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 4400,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 36666.67
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 44400.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-hamzah-batik-shirt",
+          "descriptor": {
+            "name": "Hamzah Batik",
+            "shortDesc": "Batik khas Jogja dari Hamzah Batik"
+          },
+          "resourceIds": [
+            "hamzah-batik-shirt"
+          ],
+          "considerations": [
+            {
+              "id": "offer-hamzah-batik-shirt-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Hamzah Batik",
+                    "amount": 150000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 16500,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 137500.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 166500.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-bolen-kartika-sari",
+          "descriptor": {
+            "name": "Bolen Kartika Sari",
+            "shortDesc": "Bolen pisang khas Bandung Kartika Sari"
+          },
+          "resourceIds": [
+            "bolen-kartika-sari"
+          ],
+          "considerations": [
+            {
+              "id": "offer-bolen-kartika-sari-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Bolen Kartika Sari",
+                    "amount": 55000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 6050,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 50416.67
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 61050.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-pie-susu-legong",
+          "descriptor": {
+            "name": "Pie Susu Legong",
+            "shortDesc": "Pie susu oleh-oleh khas Bali"
+          },
+          "resourceIds": [
+            "pie-susu-legong"
+          ],
+          "considerations": [
+            {
+              "id": "offer-pie-susu-legong-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Pie Susu Legong",
+                    "amount": 35000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 3850,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 32083.33
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 38850.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-falala-chocolate",
+          "descriptor": {
+            "name": "Falala Chocolate",
+            "shortDesc": "Cokelat Bali Falala"
+          },
+          "resourceIds": [
+            "falala-chocolate"
+          ],
+          "considerations": [
+            {
+              "id": "offer-falala-chocolate-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Falala Chocolate",
+                    "amount": 85000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 9350,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 77916.67
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 94350.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-joger-tshirt-bali-jogerbalinesia",
+          "descriptor": {
+            "name": "Joger Bali T-Shirt - Bali Jogerbalinesia",
+            "shortDesc": "Kaos Joger Bali hitam motif Bali Jogerbalinesia"
+          },
+          "resourceIds": [
+            "joger-tshirt-bali-jogerbalinesia"
+          ],
+          "considerations": [
+            {
+              "id": "offer-joger-tshirt-bali-jogerbalinesia-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Joger Bali T-Shirt - Bali Jogerbalinesia",
+                    "amount": 120000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 13200,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 110000.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 133200.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-joger-tshirt-jelek-bali-bagus",
+          "descriptor": {
+            "name": "Joger Bali T-Shirt - Joger Jelek Bali Bagus",
+            "shortDesc": "Kaos Joger Bali hitam tulisan Joger Jelek Bali Bagus"
+          },
+          "resourceIds": [
+            "joger-tshirt-jelek-bali-bagus"
+          ],
+          "considerations": [
+            {
+              "id": "offer-joger-tshirt-jelek-bali-bagus-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Joger Bali T-Shirt - Joger Jelek Bali Bagus",
+                    "amount": 120000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 13200,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 110000.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 133200.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-kintamani-arabica-coffee",
+          "descriptor": {
+            "name": "Kintamani Arabica Coffee",
+            "shortDesc": "Kopi arabika Kintamani Bali"
+          },
+          "resourceIds": [
+            "kintamani-arabica-coffee"
+          ],
+          "considerations": [
+            {
+              "id": "offer-kintamani-arabica-coffee-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Kintamani Arabica Coffee",
+                    "amount": 90000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 9900,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 82500.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 99900.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-krisna-barong-shirt",
+          "descriptor": {
+            "name": "Kaos Barong Bali - Krisna",
+            "shortDesc": "Kaos tie-dye motif Barong dari Krisna Oleh-oleh Bali"
+          },
+          "resourceIds": [
+            "krisna-barong-shirt"
+          ],
+          "considerations": [
+            {
+              "id": "offer-krisna-barong-shirt-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Kaos Barong Bali - Krisna",
+                    "amount": 75000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 8250,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 68750.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 83250.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-pia-eiji-bali",
+          "descriptor": {
+            "name": "Pia Eiji Bali",
+            "shortDesc": "Pia khas Bali Eiji"
+          },
+          "resourceIds": [
+            "pia-eiji-bali"
+          ],
+          "considerations": [
+            {
+              "id": "offer-pia-eiji-bali-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Pia Eiji Bali",
+                    "amount": 50000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 5500,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 45833.33
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 55500.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-harum-bali-lapis",
+          "descriptor": {
+            "name": "Harum Bali",
+            "shortDesc": "Kue lapis khas Bali dari Harum Bali"
+          },
+          "resourceIds": [
+            "harum-bali-lapis"
+          ],
+          "considerations": [
+            {
+              "id": "offer-harum-bali-lapis-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Harum Bali",
+                    "amount": 95000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 10450,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 87083.33
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 105450.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-bali-brownies",
+          "descriptor": {
+            "name": "Bali Brownies",
+            "shortDesc": "Brownies panggang oleh-oleh khas Bali"
+          },
+          "resourceIds": [
+            "bali-brownies"
+          ],
+          "considerations": [
+            {
+              "id": "offer-bali-brownies-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Bali Brownies",
+                    "amount": 90000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 9900,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 82500.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 99900.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-pempek-candy",
+          "descriptor": {
+            "name": "Pempek Candy",
+            "shortDesc": "Pempek khas Palembang Candy paket campur"
+          },
+          "resourceIds": [
+            "pempek-candy"
+          ],
+          "considerations": [
+            {
+              "id": "offer-pempek-candy-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Pempek Candy",
+                    "amount": 150000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 16500,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 137500.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 166500.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-pempek-kapal-selam-telur-asin",
+          "descriptor": {
+            "name": "Pempek Kapal Selam Telur Asin 650g",
+            "shortDesc": "Pempek kapal selam isi telur asin beku 650 gram"
+          },
+          "resourceIds": [
+            "pempek-kapal-selam-telur-asin"
+          ],
+          "considerations": [
+            {
+              "id": "offer-pempek-kapal-selam-telur-asin-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Pempek Kapal Selam Telur Asin 650g",
+                    "amount": 85000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 9350,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 77916.67
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 94350.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-bolu-meranti",
+          "descriptor": {
+            "name": "Bolu Meranti 600g",
+            "shortDesc": "Bolu gulung khas Medan Meranti 600 gram"
+          },
+          "resourceIds": [
+            "bolu-meranti"
+          ],
+          "considerations": [
+            {
+              "id": "offer-bolu-meranti-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Bolu Meranti 600g",
+                    "amount": 120000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 13200,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 110000.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 133200.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-ulos-batak-red",
+          "descriptor": {
+            "name": "Ulos Batak - Merah",
+            "shortDesc": "Kain ulos tenun khas Batak warna merah"
+          },
+          "resourceIds": [
+            "ulos-batak-red"
+          ],
+          "considerations": [
+            {
+              "id": "offer-ulos-batak-red-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Ulos Batak - Merah",
+                    "amount": 350000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 38500,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 320833.33
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 388500.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-ulos-batak-set",
+          "descriptor": {
+            "name": "Ulos Batak - Motif Tradisional",
+            "shortDesc": "Kain ulos tenun khas Batak motif tradisional"
+          },
+          "resourceIds": [
+            "ulos-batak-set"
+          ],
+          "considerations": [
+            {
+              "id": "offer-ulos-batak-set-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Ulos Batak - Motif Tradisional",
+                    "amount": 400000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 44000,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 366666.67
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 444000.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        },
+        {
+          "id": "offer-keripik-pisang-coklat",
+          "descriptor": {
+            "name": "Keripik Pisang Coklat Lampung",
+            "shortDesc": "Keripik pisang rasa coklat khas Lampung"
+          },
+          "resourceIds": [
+            "keripik-pisang-coklat"
+          ],
+          "considerations": [
+            {
+              "id": "offer-keripik-pisang-coklat-price",
+              "status": {
+                "name": "ACTIVE",
+                "code": "ACTIVE"
+              },
+              "considerationAttributes": {
+                "@type": "ion:IONTradeConsideration",
+                "breakup": [
+                  {
+                    "type": "BASE_PRICE",
+                    "title": "Keripik Pisang Coklat Lampung",
+                    "amount": 30000.0
+                  },
+                  {
+                    "type": "TAX",
+                    "title": "PPN 12%",
+                    "amount": 3300,
+                    "taxDetail": {
+                      "rate": 0.12,
+                      "included": false,
+                      "taxRegime": "PPN",
+                      "taxCategory": "BKP",
+                      "taxableBase": 27500.0
+                    }
+                  }
+                ],
+                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "currency": "IDR",
+                "totalAmount": 33300.0,
+                "buyerFinderFee": {
+                  "feeType": "PERCENT",
+                  "feeValue": 3,
+                  "appliesTo": "ITEM_TOTAL"
+                },
+                "paymentMethods": [
+                  "PREPAID",
+                  "COD",
+                  "DIGITAL_WALLET"
+                ]
+              }
+            }
+          ],
+          "offerAttributes": {
+            "@type": "ion:IONTradeOffer",
+            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "policies": {
+              "returns": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true
+              },
+              "settlement": {
+                "settlementBasis": "AFTER_DELIVERY",
+                "settlementWindow": "P1D"
+              },
+              "replacement": {
+                "method": "SELLER_PICKUP",
+                "window": "P7D",
+                "allowed": true,
+                "subjectToAvailability": true
+              },
+              "cancellation": {
+                "window": "PT2H",
+                "allowed": true,
+                "cutoffEvent": "BEFORE_PACKING"
+              }
+            },
+            "serviceability": {
+              "distanceConstraint": {
+                "unit": "KM",
+                "maxDistance": 15
+              }
+            },
+            "paymentConstraints": {
+              "codAvailable": true
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

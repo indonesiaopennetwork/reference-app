@@ -154,8 +154,12 @@ export const adminApi = {
   qrSvg: (id, signal) => adminBlob(`packets/${encodeURIComponent(id)}/qr.svg`, signal),
   // Product search for a packet's basket (a Beckn discover run by the BAP).
   // bpp_id + provider_id: only that merchant's products (a packet holds one merchant's).
-  products: async ({ q, lat, lon, radius_meters, bpp_id, provider_id }, signal) => {
-    const qs = new URLSearchParams({ q });
+  // provider_name without q: everything that merchant sells (browse mode),
+  // each product with its catalog City tag as city when set.
+  products: async ({ q, lat, lon, radius_meters, bpp_id, provider_id, provider_name }, signal) => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (provider_name) qs.set('provider_name', provider_name);
     if (bpp_id && provider_id) { qs.set('bpp_id', bpp_id); qs.set('provider_id', provider_id); }
     if (lat != null && lon != null) { qs.set('lat', String(lat)); qs.set('lon', String(lon)); qs.set('radius_meters', String(radius_meters || 3000)); }
     const res = await fetch(`${BASE}/products?${qs}`, { headers: adminHeaders(), signal });

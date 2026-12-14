@@ -265,7 +265,11 @@ func chosenLines(lines []candidateLine, items []QuoteItem, minBasket float64) ([
 // discover runs one Beckn discover: through onix-bap (on_discover comes back
 // on the webhook), unless QR_DISCOVER_METHOD=GET picks the direct shortcut.
 func (s *Service) discover(ctx context.Context, textSearch string, spatial []map[string]any, buyerSubject *string) (discoverResponse, error) {
-	dreq := &clientsvc.ClientDiscoverRequest{TextSearch: textSearch, Spatial: spatial, BuyerSubject: buyerSubject}
+	return s.discoverReq(ctx, &clientsvc.ClientDiscoverRequest{TextSearch: textSearch, Spatial: spatial, BuyerSubject: buyerSubject})
+}
+
+// discoverReq runs one discover for dreq.
+func (s *Service) discoverReq(ctx context.Context, dreq *clientsvc.ClientDiscoverRequest) (discoverResponse, error) {
 	var raw json.RawMessage
 	var err error
 	if s.cfg.QRDiscoverMethod == config.DiscoverMethodPost {

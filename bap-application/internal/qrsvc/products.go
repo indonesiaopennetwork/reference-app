@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/ion/winroom/bap/internal/clientsvc"
 )
 
 // Product search for the packet console's basket: instead of typing a match
@@ -18,6 +20,11 @@ import (
 // merchant-specific: each result's suggested match names that merchant's own
 // product (a merchant-specific ION_SKU), and once one product is picked the
 // console searches only that merchant (bpp_id + provider_id).
+//
+// Browse mode: with provider_name and no search words, it lists everything
+// that merchant sells (the console's city grid for a merchant such as
+// OLEH-OLEH). Each result carries the product's City tag when its catalog
+// sets one.
 
 const maxProductResults = 60
 
@@ -33,6 +40,9 @@ type ProductResult struct {
 	BppID        string  `json:"bpp_id"`
 	Price        float64 `json:"price"`
 	Currency     string  `json:"currency"`
+	// The product's city, from its seller-defined City (or Kota) attribute
+	// (resourceAttributes.additionalAttributes); empty when it has none.
+	City string `json:"city,omitempty" example:"Bali"`
 	// -1 when the merchant's catalog states no location, or no location was given.
 	DistanceMeters int `json:"distance_meters"`
 	// The packet item this product becomes when picked: ION_SKU with the
@@ -53,13 +63,18 @@ type ProductSearchResponse struct {
 }
 
 // MerchantFilter limits a product search to one merchant; zero = all.
-type MerchantFilter struct{ BppID, ProviderID string }
+// ProviderName (the merchant's name) is sent to discover, and with no
+// search words lists everything that merchant sells.
+type MerchantFilter struct{ BppID, ProviderID, ProviderName string }
 
 // SearchProducts runs a Beckn discover for q, around (lat, lon) when given,
-// keeping only only's products when it names a merchant.
+// keeping only only's products when it names a merchant. With no q and a
+// merchant name, it lists that merchant's products (browse mode).
 func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float64, radius int, only MerchantFilter) (*ProductSearchResponse, error) {
 	q = strings.TrimSpace(q)
-	if len(q) < 2 {
+	only.ProviderName = strings.TrimSpace(only.ProviderName)
+	browse := q == "" && only.ProviderName != ""
+	if !browse && len(q) < 2 {
 		return nil, newErr(400, "QUERY_TOO_SHORT", "Type at least 2 characters to search")
 	}
 	if s.cfg.QRDiscoverMethod == "GET" && s.cfg.CDSDiscoverURL == "" {
@@ -70,13 +85,21 @@ func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float6
 	if near {
 		spatial = spatialWithin(*lat, *lon, radius)
 	}
-	resp, err := s.discover(ctx, q, spatial, nil)
+	resp, err := s.discoverReq(ctx, &clientsvc.ClientDiscoverRequest{TextSearch: q, ProviderName: only.ProviderName, Spatial: spatial})
 	if err != nil {
 		s.log().Warn().Error(err).Log("product search discover failed")
 		return nil, newErr(502, "DISCOVERY_FAILED", "Couldn't search the network, try again shortly")
 	}
 
-	out := &ProductSearchResponse{Products: []ProductResult{}, NearLocation: near}
+	return &ProductSearchResponse{Products: collectProducts(resp, q, browse, only, lat, lon, near, radius), NearLocation: near}, nil
+}
+
+// collectProducts turns a discover response into search results: products
+// matching every word of q, from only's merchant when it names one (in
+// browse mode, a merchant with only's name), within radius when near;
+// nearest first, then by name, at most maxProductResults.
+func collectProducts(resp discoverResponse, q string, browse bool, only MerchantFilter, lat, lon *float64, near bool, radius int) []ProductResult {
+	products := []ProductResult{}
 	seen := map[string]bool{}
 	terms := strings.Fields(strings.ToLower(q))
 	for _, cat := range resp.Message.Catalogs {
@@ -91,15 +114,20 @@ func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float6
 			if !ok || (only.ProviderID != "" && pr.ProviderID != only.ProviderID) {
 				continue
 			}
+			// Browse mode: discover matched the name anywhere; keep that
+			// merchant's own products.
+			if browse && only.ProviderID == "" && !strings.EqualFold(strings.TrimSpace(pr.ProviderName), only.ProviderName) {
+				continue
+			}
 			if near && pr.DistanceMeters > radius {
 				continue
 			}
 			seen[cat.BppID+"|"+res.ID] = true
-			out.Products = append(out.Products, pr)
+			products = append(products, pr)
 		}
 	}
-	sort.SliceStable(out.Products, func(a, b int) bool {
-		pa, pb := out.Products[a], out.Products[b]
+	sort.SliceStable(products, func(a, b int) bool {
+		pa, pb := products[a], products[b]
 		if (pa.DistanceMeters < 0) != (pb.DistanceMeters < 0) {
 			return pa.DistanceMeters >= 0
 		}
@@ -108,10 +136,10 @@ func (s *Service) SearchProducts(ctx context.Context, q string, lat, lon *float6
 		}
 		return pa.Name < pb.Name
 	})
-	if len(out.Products) > maxProductResults {
-		out.Products = out.Products[:maxProductResults]
+	if len(products) > maxProductResults {
+		products = products[:maxProductResults]
 	}
-	return out, nil
+	return products
 }
 
 // hasAllTerms: every search word is in the product's own name/descriptions
@@ -170,8 +198,31 @@ func productResult(cat catalog, res resource, lat, lon *float64) (ProductResult,
 	}
 	pr.DisplayName = strings.TrimSpace(res.Descriptor.Name)
 	pr.GTIN = findGTIN(res.ResourceAttributes)
+	pr.City = cityTag(res.ResourceAttributes)
 	pr.SuggestedMatch.MatchType, pr.SuggestedMatch.MatchValue = "ION_SKU", res.ID
 	return pr, true
+}
+
+// cityTag returns the value of the seller-defined City (or Kota) attribute
+// in resourceAttributes.additionalAttributes, or "".
+func cityTag(raw []byte) string {
+	var attrs struct {
+		Additional []struct {
+			Name  string `json:"name"`
+			Value any    `json:"value"`
+		} `json:"additionalAttributes"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &attrs) != nil {
+		return ""
+	}
+	for _, a := range attrs.Additional {
+		if n := strings.TrimSpace(a.Name); strings.EqualFold(n, "City") || strings.EqualFold(n, "Kota") {
+			if v, ok := a.Value.(string); ok {
+				return strings.TrimSpace(v)
+			}
+		}
+	}
+	return ""
 }
 
 var (
@@ -234,10 +285,11 @@ func findGTIN(raw []byte) string {
 //
 //	@Summary		Search products for a packet's basket (Beckn discover)
 //	@ID				qrProducts
-//	@Description	Runs a Beckn discover for q (through onix-bap unless QR_DISCOVER_METHOD=GET), around lat/lon within radius_meters when given, and returns the matching products with the merchant-specific packet item each becomes. bpp_id + provider_id limit results to one merchant (a packet holds one merchant's products). Login required.
+//	@Description	Runs a Beckn discover for q (through onix-bap unless QR_DISCOVER_METHOD=GET), around lat/lon within radius_meters when given, and returns the matching products with the merchant-specific packet item each becomes. bpp_id + provider_id limit results to one merchant (a packet holds one merchant's products). With provider_name and no q it lists everything that merchant sells (browse mode). Each product carries its City tag (city) when its catalog sets one. Login, or the console access key, required.
 //	@Tags			qr
 //	@Produce		json
-//	@Param			q				query		string	true	"Search words"
+//	@Param			q				query		string	false	"Search words, 2+ characters (optional with provider_name)"
+//	@Param			provider_name	query		string	false	"Merchant name; alone (no q), lists everything it sells"
 //	@Param			lat				query		number	false	"Packet latitude"
 //	@Param			lon				query		number	false	"Packet longitude"
 //	@Param			radius_meters	query		int		false	"Packet radius"
@@ -261,7 +313,7 @@ func (h *Handler) HandleProducts(c *gin.Context) {
 		lon = &v
 	}
 	radius, _ := strconv.Atoi(c.Query("radius_meters"))
-	only := MerchantFilter{BppID: strings.TrimSpace(c.Query("bpp_id")), ProviderID: strings.TrimSpace(c.Query("provider_id"))}
+	only := MerchantFilter{BppID: strings.TrimSpace(c.Query("bpp_id")), ProviderID: strings.TrimSpace(c.Query("provider_id")), ProviderName: c.Query("provider_name")}
 	resp, err := h.svc.SearchProducts(c.Request.Context(), c.Query("q"), lat, lon, radius, only)
 	if err != nil {
 		fail(c, h.svc, err)
