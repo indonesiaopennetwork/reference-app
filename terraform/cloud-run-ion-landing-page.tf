@@ -77,6 +77,12 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
         name  = "BPP_FRONTEND_URL"
         value = local.bpp_frontend_url
       }
+      env {
+        # The QR console (oleh-oleh/): the buyer app's QR page trusts the
+        # scan simulator's frame from here (QR_CONSOLE_URL there).
+        name  = "QR_FRONTEND_URL"
+        value = "${local.qr_frontend_url}/"
+      }
 
       # nginx.conf.template proxy_pass's to this bucket's public URL
       # (https://storage.googleapis.com/<bucket>/...) instead of reading it

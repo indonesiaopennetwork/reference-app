@@ -9,6 +9,8 @@ const env = typeof window !== 'undefined' ? window.__env__ || {} : {}
 export const config = {
   bapUrl: env.BAP_URL || 'http://localhost:3000',
   bppUrl: env.BPP_URL || 'http://localhost:3001',
+  // Oleh-oleh: the QR packet console (oleh-oleh-frontend).
+  qrUrl: env.QR_URL || 'http://localhost:3004',
   bppApiUrl: env.BPP_API_URL || 'http://localhost:8080',
   zitadelIssuer: env.ZITADEL_ISSUER || 'http://localhost:8090',
   zitadelClientId: env.ZITADEL_CLIENT_ID || '',

@@ -2,6 +2,7 @@
 # bap-frontend / bpp-frontend Cloud Run services:
 #   cn/  bap-frontend's `npm run build` output (buyer app)
 #   pn/  bpp-frontend's `npm run build` output (seller app)
+#   oleh-oleh/  oleh-oleh-frontend's `npm run build` output (QR packet console)
 # Served at <ion_landing_page_domain>/tsp/remiges/cn/ and /pn/ by the
 # ion-landing-page nginx, which proxies to this bucket's public URL
 # (https://storage.googleapis.com/<bucket>/cn/...) and also forwards each

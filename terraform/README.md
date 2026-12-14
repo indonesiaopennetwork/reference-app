@@ -622,8 +622,9 @@ terraform output zitadel_domain_dns_records
   `qr-service-api-keys`, `qr-coverage-key` and `qr-admin-token`. `seed-secrets.sh` does not change.
 
 `bap` gets `QR_SERVICE_URL`, `QR_SERVICE_KEY` and `QR_COVERAGE_KEY` (plus
-`QR_ADMIN_TOKEN` in staging), which turn on its `/api/v1/qr` routes and the
-`/qr-admin` console. Flow and APIs:
+`QR_ADMIN_TOKEN` in staging), which turn on its `/api/v1/qr` routes, used by
+the buyer app's QR page and by the Oleh-oleh console (oleh-oleh-frontend,
+served at `/tsp/remiges/oleh-oleh/`). Flow and APIs:
 [docs/qr-checkout.md](../docs/qr-checkout.md), [ion-qr-code/README.md](../ion-qr-code/README.md).
 
 | File | What |
@@ -646,7 +647,7 @@ exists. Switch before printing QRs for real use.
 
 | | `staging` (default) | `production` |
 |---|---|---|
-| Who can manage packets in `/qr-admin` | any user who can log in to the buyer app | only Zitadel users with the `ion_admin` role |
+| Who can manage packets in Oleh-oleh | any user who can log in to the buyer app | only Zitadel users with the `ion_admin` role |
 | How | bap sends the shared `qr-admin-token` (`QR_ADMIN_TOKEN`), which qr-service accepts as `ADMIN_DEV_TOKEN` | bap forwards the user's own token; qr-service checks the role and `qr_zitadel_project_id` |
 | Zitadel setup needed | none | role, grants, "Assert Roles on Authentication", project ID |
 
@@ -732,7 +733,7 @@ curl -s $QR/health; echo; curl -s $QR/ready; echo                    # both OK
 curl -s -o /dev/null -w '%{http_code}\n' $QR/api/v1/packets           # 401 = admin API is protected
 gcloud run jobs executions list --job=migrate-qr --project=<project> --region=<region>
 ```
-1. Open `https://<ion_landing_page_domain>/tsp/remiges/cn/qr-admin`. Log in as
+1. Open `https://<ion_landing_page_domain>/tsp/remiges/oleh-oleh/`. Log in as
    **any** user, create a packet and activate it. Activation runs the
    qr-service → bap coverage check.
 2. Download its QR PNG. It should encode
@@ -745,7 +746,7 @@ If something fails:
 - Logs: `gcloud run services logs read qr-service --project=<project> --region=<region>`
 - The revision never becomes ready and the logs say `failed to register tenant`
   → step 4 didn't run or failed.
-- 401 on `/qr-admin` actions → bap has no `QR_ADMIN_TOKEN` (step 5 not applied).
+- 401 on Oleh-oleh actions → bap has no `QR_ADMIN_TOKEN` (step 5 not applied).
 - Coverage `NOT_CONFIGURED` → bap is missing `QR_COVERAGE_KEY` (step 5 not applied).
 
 ### Later operations

@@ -129,7 +129,7 @@ type Config struct {
 	QRServiceKey string
 	// QRAdminToken, when set, is the bearer token this BAP sends to
 	// qr-service's admin APIs on behalf of the packet console
-	// (/qr-admin). Blank forwards the caller's own bearer token instead,
+	// (oleh-oleh-frontend). Blank forwards the caller's own bearer token instead,
 	// which then needs qr-service's ion_admin role. Env: QR_ADMIN_TOKEN.
 	QRAdminToken string
 	// QRAllowUnlocatedMerchants lets merchants whose catalog states no

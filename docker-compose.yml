@@ -587,7 +587,7 @@ services:
       ZITADEL_ISSUER: http://localhost:8090
       ZITADEL_INTERNAL_URL: http://zitadel:8080
 
-      # QR packet checkout (internal/qrsvc) and the /qr-admin packet console.
+      # QR packet checkout (internal/qrsvc) and the Oleh-oleh packet console.
       # qr-service runs from the ion-qr-code repo (its own compose, port
       # 8088 on the host); the defaults match that compose's dev keys.
       # Leave QR_SERVICE_URL empty to switch the QR routes off.
@@ -651,6 +651,9 @@ services:
       # Read by the BROWSER (see src/auth.js) to redirect back to login on
       # missing/expired sessions -- must be host-published, not internal.
       LANDING_PAGE_URL: http://localhost:3002
+      # The Oleh-oleh console (oleh-oleh-frontend below). Its scan simulator
+      # frames this app's QR page, which honours ?sim= (New scan) only inside that frame.
+      QR_CONSOLE_URL: http://localhost:3004/
     ports:
       - "3000:80"
     networks:
@@ -676,6 +679,28 @@ services:
     networks:
       - beckn
 
+  # ─── Oleh-oleh (QR packet console) ──────────────────────────────────────
+  # Its own app, outside the buyer app: create and print QR packets and run
+  # the scan simulator. Its API is the BAP's /api/v1/qr/* (nginx forwards
+  # /api/ to bap); a scanned QR still opens the buyer app's QR page.
+  oleh-oleh-frontend:
+    build:
+      context: ./oleh-oleh-frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - bap
+    environment:
+      BAP_URL: http://bap:8083
+      NGINX_RESOLVER: "127.0.0.11"
+      # Both read by the BROWSER -- host-published addresses.
+      BUYER_APP_URL: http://localhost:3000
+      LANDING_PAGE_URL: http://localhost:3002
+    ports:
+      - "3004:80"
+    networks:
+      - beckn
+
   # ─── Landing Page (buyer/seller entry point) ────────────────────────────
   landing-page:
     build:
@@ -685,6 +710,7 @@ services:
     environment:
       BAP_URL: http://localhost:3000
       BPP_URL: http://localhost:3001
+      QR_URL: http://localhost:3004
       # All three below are read by the BROWSER (landing-page is a client-side
       # SPA), so these must be host-published, browser-reachable addresses,
       # not internal docker-network hostnames.

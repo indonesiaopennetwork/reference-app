@@ -6,9 +6,10 @@
 # changes on purpose -- see terraform/README.md "Code change in any service").
 #   - A change under <app>/db/migrations runs that app's migration job first.
 #   - A change to ion-landing-page/index.html uploads it to its GCS bucket.
-#   - A change under bap-frontend/ or bpp-frontend/ builds that app and
-#     uploads it to the frontends GCS bucket (cn/ or pn/) -- they have no
-#     Cloud Run service of their own; ion-landing-page serves them.
+#   - A change under bap-frontend/, bpp-frontend/ or oleh-oleh-frontend/
+#     builds that app and uploads it to the frontends GCS bucket (cn/, pn/
+#     or oleh-oleh/) -- they have no Cloud Run service of their own;
+#     ion-landing-page serves them.
 # Run it by hand from the Actions tab to redeploy everything.
 #
 # One-time setup -- repository variables (Settings -> Secrets and variables
@@ -153,9 +154,9 @@ jobs:
           landing_files=false
           touched '^ion-landing-page/index\.html$' && landing_files=true
 
-          # The two SPAs: source dir -> folder in the frontends bucket.
+          # The SPAs: source dir -> folder in the frontends bucket.
           frontends="[]"
-          for app in bap-frontend:cn bpp-frontend:pn; do
+          for app in bap-frontend:cn bpp-frontend:pn oleh-oleh-frontend:oleh-oleh; do
             dir="${app%%:*}"; prefix="${app##*:}"
             if touched "^${dir}/"; then
               frontends="$(jq -c --arg dir "$dir" --arg prefix "$prefix" '. + [{dir: $dir, prefix: $prefix}]' <<<"$frontends")"

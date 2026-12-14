@@ -77,15 +77,17 @@ tasks:
 
   deploy-frontend-files:
     desc: >-
-      Build bap-frontend and bpp-frontend and upload them to the frontends
-      GCS bucket (cn/ and pn/), where ion-landing-page serves them at
-      /tsp/remiges/cn/ and /tsp/remiges/pn/. Same steps as the deploy
+      Build bap-frontend, bpp-frontend and oleh-oleh-frontend and upload
+      them to the frontends GCS bucket (cn/, pn/, oleh-oleh/), where
+      ion-landing-page serves them at /tsp/remiges/<prefix>/. Same steps as the deploy
       workflow's frontend-files job.
     cmds:
       - task: _upload-frontend
         vars: {DIR: bap-frontend, PREFIX: cn}
       - task: _upload-frontend
         vars: {DIR: bpp-frontend, PREFIX: pn}
+      - task: _upload-frontend
+        vars: {DIR: oleh-oleh-frontend, PREFIX: oleh-oleh}
 
   # assets/ first with a long cache (vite content-hashes every file name),
   # then index.html and the other root files uncached -- see the comment on
@@ -679,6 +681,12 @@ tasks:
     cmds:
       - task: _upload-frontend
         vars: {DIR: bpp-frontend, PREFIX: pn}
+
+  redeploy:oleh-oleh-frontend:
+    desc: Rebuild oleh-oleh-frontend (QR packet console) and upload it to the frontends bucket (oleh-oleh/).
+    cmds:
+      - task: _upload-frontend
+        vars: {DIR: oleh-oleh-frontend, PREFIX: oleh-oleh}
 
   redeploy:onix-bap:
     desc: Rebuild, push, and redeploy ONLY onix-bap (Cloud Run service name is beckn-onix-bap).
