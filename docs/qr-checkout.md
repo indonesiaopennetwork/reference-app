@@ -25,7 +25,7 @@ Every exchange between network participants goes over Beckn through the ONIX ada
 | Place order | `PAYMENT_MODE=doku`: DOKU Checkout, then `confirm` → `on_confirm` from DOKU's notification. `direct`: `confirm` at once with a mock payment (same as the shop) |
 | Order page: check status, cancel, rate, get help | `status`, `cancel`, `rate`, `support` and their `on_*` answers |
 
-qr-service has no Beckn identity: it asks the BAP (`POST /api/v1/qr/coverage`), which runs the discover. Calls inside the BAP (browser → BAP, BAP → its qr-service) are not Beckn exchanges. Demo scenarios send no Beckn messages (the BAP plays the merchant). The console's simulator shows each order's Beckn messages (**Beckn messages** on a Live activity row).
+qr-service has no Beckn identity: it asks the BAP (`POST /api/v1/qr/coverage`), which runs the discover. Calls inside the BAP (browser → BAP, BAP → its qr-service) are not Beckn exchanges. The demo sends no Beckn messages (the BAP plays the merchant). The console's simulator shows each order's Beckn messages (**Beckn messages** on a Live activity row).
 
 ## Flow
 
@@ -53,7 +53,7 @@ bap-application /api/v1/qr ─ resolve ─► qr-service GET /api/v1/packets/{id
 | Track | `GET /api/v1/qr/orders/:transaction_id` | State and the seller's fulfilment status |
 | After the order | `POST /api/v1/qr/orders/:id/status`, `/cancel` (`reason_code`), `/rate` (`rating` 1–5, `feedback`), `/support` (`description`) | Beckn `status` / `cancel` / `rate` / `support`. Cancel follows the seller's cancellation policy (`409 CANCEL_NOT_ALLOWED`) |
 | Beckn trail | `GET /api/v1/qr/orders/:id/beckn` | The order's logged Beckn messages (login required) |
-| Basket product search (console) | `GET /api/v1/qr/products?q=` | Beckn discover across the network (the console sends no location: the radius only matters when a buyer scans; optional `lat`/`lon`/`radius_meters` narrow it); each result carries the item it becomes: barcode (GTIN) when the catalog states one, else the main words of its name (TEXT_QUERY). Login required |
+| Basket product search (console) | `GET /api/v1/qr/products?q=` | Beckn discover across the network (the console sends no location: the radius only matters when a buyer scans; optional `lat`/`lon`/`radius_meters` narrow it); each result carries the item it becomes: that merchant's own product (`ION_SKU`, match_value = the resource id, display_name = the full product name). `bpp_id` + `provider_id` limit results to one merchant: once the first product is picked, the console searches only that merchant. Login required |
 | Coverage for qr-service | `POST /api/v1/qr/coverage` | `X-Service-Key: QR_COVERAGE_KEY`; body: `items`. Beckn discover with no area + the same item matching as resolve: some merchant on the network must stock every item |
 | Console | `/api/v1/qr/admin/packets/*`, `GET /api/v1/qr/packet-orders/:packet_id` | Login required; forwarded to qr-service's admin API |
 
@@ -80,9 +80,12 @@ The swag annotations on `internal/qrsvc/handler.go` hold the full contract
 
 ## Matching rules
 
+- Packets are merchant-specific. qr-service stores the merchant on the packet (`merchant`: `bpp_id`, `provider_id`, `name`; migration 005) and each item as that merchant's product: `ION_SKU` with the resource id, the full name, `image_url` and the `price` when picked. qr-service refuses other match types in a merchant packet. A scan runs one discover per item (by its name without a bracketed translation) and accepts only the packet merchant's resource with that id, so the buyer sees only that merchant (when it is within the radius). Coverage sends the merchant too, so activation checks that merchant stocks every item.
+- A merchant packet's scan searches the whole network (no `S_DWITHIN`) and measures the merchant's distance itself. When nothing can be ordered, `reason` says why: `OUT_OF_RANGE` (the merchant is farther than `radius_meters`; `merchant_distance_meters` says how far, and the buyer page offers **Change location**) or `MERCHANT_UNAVAILABLE` (it doesn't have the items now). Older packets keep `NO_ELIGIBLE_MERCHANT`. A merchant whose catalog states no location counts as in range while `QR_ALLOW_UNLOCATED_MERCHANTS` is on (the default).
+- The rules below apply to packets saved before that change; the console no longer creates them.
 - `TEXT_QUERY`: every word of one of its names appears in the product's name or descriptions. Alternative names are separated by `|` (`indomie goreng|mie sedaap goreng`): any one matching is enough, and each name runs its own discover. Discover also matches provider names, but a packet item has to name the product itself.
 - `GTIN`: the resource id or descriptor code is the barcode, or any string value in `resourceAttributes` equals it.
-- `ION_SKU`: the resource id, descriptor code or offer id.
+- `ION_SKU` without a merchant: the resource id, descriptor code or offer id.
 - Each merchant uses its cheapest priced offer per item. Merchants must sit within the packet's radius of the buyer and sell at least one item; shops with more of the items rank first, and each shows the items it lacks. (Activation is stricter: some merchant on the network must stock every item.) The minimum basket applies to what the buyer chooses, at quote.
 - Ranking: merchants with a location come first, then nearest, then cheapest.
 - Prices are in IDR; offers in another currency are ignored.
@@ -97,7 +100,7 @@ The swag annotations on `internal/qrsvc/handler.go` hold the full contract
 | `QR_ALLOW_UNLOCATED_MERCHANTS` | `true` | Lets merchants with no `availableAt` location serve, ranked last |
 | `QR_DISCOVER_METHOD` | `POST` | `POST`: Beckn discover through onix-bap. `GET`: the direct, adapter-less shortcut (local testing only) |
 | `QR_COVERAGE_KEY` | `dev-service-key-qr-service-0001` (compose) | qr-service's key for `/api/v1/qr/coverage` (its `COVERAGE_BAP_KEY`); empty turns the endpoint off |
-| `QR_DEMO_ENABLED` | `true` (compose); off by default | Scan-simulator demo scenarios (`SINGLE` fast checkout, `MULTI` merchant picker, `QUOTE_CHANGED` total changes at checkout): the BAP plays the merchants itself, with no Beckn calls. Order states and live activity stay real; demo orders are tagged DEMO and never reach a seller. Keep it off in production |
+| `QR_DEMO_ENABLED` | `true` (compose); off by default | Scan-simulator demo (`demo_scenario: SINGLE`, the only one): the BAP plays the packet's merchant itself ("<name> (demo)", at the prices stored on the packet's items), with no Beckn calls. Order states and live activity stay real; demo orders are tagged DEMO and never reach a seller. Keep it off in production |
 
 ## Run it locally
 
