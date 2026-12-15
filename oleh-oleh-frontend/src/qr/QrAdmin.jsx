@@ -4,6 +4,7 @@ import { Store, Plus, RefreshCw, AlertTriangle, XCircle, Info, Truck, Wallet, Re
 import { basePath } from '../auth.js';
 import { config } from '../config.js';
 import { adminApi, AdminError, qrApi } from './api.js';
+import { taglineFor } from './cities.js';
 import {
   FORMAT_TYPES, PACKET_PRESETS, STATUSES, formatDistance,
   formatLabel, rupiah, serverFieldErrors, shortTime, statusLabel, validatePacketForm,
@@ -713,11 +714,12 @@ function PacketForm({ id, navigate }) {
     const items = f.items.filter(it => !(it.match_type === pr.suggested_match.match_type && it.match_value === pr.suggested_match.match_value));
     return { ...f, items, merchant: items.length ? f.merchant : null };
   });
-  // A city chip suggests a title ("A Little Piece of Bali") while the title
+  // A city chip suggests a title (its tagline, e.g. "Bali, Wrapped to Take
+  // Home"; see cities.js) while the title
   // is empty or still the last suggestion.
   const suggestTitle = city => {
     if (!city || (form.title.trim() && form.title !== suggestedTitle.current)) return;
-    suggestedTitle.current = `A Little Piece of ${city}`;
+    suggestedTitle.current = taglineFor(city);
     set('title', suggestedTitle.current);
   };
 
@@ -813,7 +815,7 @@ function PacketForm({ id, navigate }) {
         <Card title="Packet details" actions={<PrefillMenu label="Packet presets" options={PACKET_PRESETS} onPick={prefillPacket} />}>
           <div className="space-y-4">
             <Field label="Name" htmlFor="title" error={err('title')} hint="Travellers see it on the packet's page, and it is printed on its QR.">
-              <input id="title" className={inputClass(err('title'))} value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} placeholder="e.g. A Little Piece of Bali" autoFocus={!editing} />
+              <input id="title" className={inputClass(err('title'))} value={form.title} maxLength={120} onChange={e => set('title', e.target.value)} placeholder="e.g. Bali, Wrapped to Take Home" autoFocus={!editing} />
             </Field>
             <div>
               <p className="mb-1.5 text-[13px] font-semibold text-ink">City</p>

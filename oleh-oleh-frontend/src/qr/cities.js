@@ -29,3 +29,33 @@ const guess = text => CITY_WORDS.find(([, re]) => re.test(text || ''))?.[0];
 export function cityOf(pr) {
   return (pr.city || '').trim() || guess(pr.name) || guess(pr.short_desc) || 'Other';
 }
+
+// A packet name for each city, suggested when a city is picked on the
+// wizard's first step (and used for the packets made per city). Each has its
+// own line, picked for what the city is known for; a city not listed gets
+// "A Taste of <city>".
+export const CITY_TAGLINES = {
+  Bali: 'Bali, Wrapped to Take Home',
+  Jogja: 'Sweet Memories of Jogja',
+  Bandung: 'Bandung Bakery Favourites',
+  Palembang: 'Palembang Pride, Packed for You',
+  Medan: 'The Bold Flavours of Medan',
+  Lampung: 'Lampung Crunch to Go',
+  Jakarta: 'Jakarta Favourites to Go',
+  Surabaya: 'Surabaya Signature Treats',
+  Malang: 'Fresh Picks from Malang',
+  Solo: 'Royal Flavours of Solo',
+  Semarang: 'Semarang Treats to Share',
+  Makassar: 'Treasures of Makassar',
+  Padang: 'The Spice of Padang',
+  Lombok: 'Lombok Island Treasures',
+  Manado: 'Manado Flavours to Take Home',
+};
+
+// The name for a packet with every city's products.
+export const ALL_CITIES_TAGLINE = 'Indonesia in One Bag';
+
+// taglineFor returns the suggested packet name for city.
+export function taglineFor(city) {
+  return CITY_TAGLINES[city] || `A Taste of ${city}`;
+}
