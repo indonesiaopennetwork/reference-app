@@ -635,13 +635,43 @@ served at `/tsp/remiges/oleh-oleh/`). Flow and APIs:
 | `secrets.tf` | `random_password.qr_*` + secret versions |
 | `cloud-run-bap.tf` | bap's `QR_*` env vars |
 | `iam-invoker.tf` | public invoker (scans are unauthenticated) |
-| `domain-mapping.tf` | optional mapping, only when `qr_domain` is set |
+| `domain-mapping.tf` | optional mapping of `qr_domain` to ion-landing-page, only when it is set |
 
-**QR URL.** Every QR image encodes `PUBLIC_BASE_URL/p/<id>`. With `qr_domain`
-unset that is `https://qr-service-<project number>.<region>.run.app` (see
-`terraform output qr_public_base_url`). You can add a domain later. QRs printed
-before the switch keep the run.app URL, and it keeps working while the service
-exists. Switch before printing QRs for real use.
+**QR URL.** Every QR image encodes `PUBLIC_BASE_URL/p/<id>`. Without a QR
+domain that is `https://qr-service-<project number>.<region>.run.app` (see
+`terraform output qr_public_base_url`). QRs printed before a switch keep the
+run.app URL, and it keeps working while the service exists. Switch before
+printing QRs for real use.
+
+**QR domain (`qr_domain`, e.g. `qr.ion.id`).** One host for the Oleh-oleh
+console and the scan links. It maps to ion-landing-page, whose nginx
+(`ion-landing-page/qr-domain.conf.template`, added at start-up by
+`qr-domain.sh` only when `QR_DOMAIN` is set) serves:
+
+| Path | Goes to |
+|---|---|
+| `/p/<id>`, `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`, `/api/v1/scans` | qr-service |
+| `/api/` | bap (the console's API) |
+| everything else | the console, at the root, in access-key mode (as `/qr-console/`) |
+
+The switch takes two applies, so nothing points at the domain before it works:
+
+1. **Ownership.** The domain must be verified in Search Console
+   (search.google.com/search-console) by an owner, with the account that runs
+   Terraform added as an owner too. Otherwise the mapping fails to create.
+2. **Map it.** Set `qr_domain = "qr.ion.id"` (`qr_domain_live` stays false),
+   then `terraform apply -target=google_cloud_run_domain_mapping.qr -target=google_cloud_run_v2_service.ion_landing_page`.
+   Nothing visible changes yet.
+3. **DNS.** `terraform output qr_domain_dns_records` gives the record to
+   create, normally `qr CNAME ghs.googlehosted.com.`, replacing any record the
+   name has. Google then issues the certificate, usually within minutes to a
+   few hours. Wait until `https://qr.ion.id/` shows the console.
+4. **Go live.** Set `qr_domain_live = true`, then
+   `terraform apply -target=google_cloud_run_v2_service.qr_service -target=google_cloud_run_v2_service.ion_landing_page`.
+   New QR images now encode `https://qr.ion.id/p/<id>`, and
+   `/qr-console/` on the landing-page domain redirects there (its `/api/` keeps
+   working for tabs opened before). Re-download any QR printed for real use
+   before the switch, or keep the run.app one: both open the same packet.
 
 **Admin mode (`qr_app_env`).**
 
@@ -771,7 +801,7 @@ If something fails:
 | Rotate the shared admin token | `cd terraform && terraform apply -replace=random_password.qr_admin_token`, then `task redeploy:qr-service` **and** `task redeploy:bap`. Both must restart to read the new `latest` version. |
 | Rotate the console access key | `cd terraform && terraform apply -replace=random_password.qr_console_key -target=google_secret_manager_secret_version.qr_console_key`, then `task redeploy:bap`. Open consoles ask for the new key on their next call. |
 | A frontend's runtime URL changed in Terraform (e.g. landing-page's `QR_URL`, the Oleh-oleh card's link, or ion-landing-page's `QR_FRONTEND_URL`) | `cd terraform && terraform apply -target=google_cloud_run_v2_service.landing_page -target=google_cloud_run_v2_service.ion_landing_page`. The deploy workflow only rolls out images, so env changes need this apply. Until then the landing page works out Oleh-oleh's link from its own address (`<its path>/oleh-oleh`, see landing-page/src/config.js) instead of using `http://localhost:3004`. |
-| Custom QR domain (before printing real QRs) | Verify the domain in Search Console. Set `qr_domain = "qr.<domain>"` in tfvars, run `terraform plan` → `task deploy:full-apply`, then create the records from `terraform output qr_domain_dns_records` |
+| Custom QR domain (before printing real QRs) | See "QR domain" above: map it with `qr_domain`, add the DNS record from `terraform output qr_domain_dns_records`, then set `qr_domain_live = true` once it answers |
 
 ### Switching qr-service to production
 

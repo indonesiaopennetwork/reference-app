@@ -146,8 +146,8 @@ output "qr_public_base_url" {
 }
 
 output "qr_console_url" {
-  value       = "https://${var.ion_landing_page_domain}/qr-console/"
-  description = "Oleh-oleh QR console without the Zitadel login: asks for the access key (gcloud secrets versions access latest --secret=qr-console-key)."
+  value       = local.qr_domain_live ? "https://${var.qr_domain}/" : "https://${var.ion_landing_page_domain}/qr-console/"
+  description = "Oleh-oleh QR console without the Zitadel login: asks for the access key (gcloud secrets versions access latest --secret=qr-console-key). The QR domain once var.qr_domain_live is set."
 }
 
 output "qr_app_env" {
@@ -156,7 +156,7 @@ output "qr_app_env" {
 }
 
 output "qr_domain_dns_records" {
-  value       = var.qr_domain != "" ? google_cloud_run_domain_mapping.qr_service[0].status[0].resource_records : null
+  value       = var.qr_domain != "" ? google_cloud_run_domain_mapping.qr[0].status[0].resource_records : null
   description = "DNS records to create at your registrar for var.qr_domain (null while qr_domain is unset)."
 }
 

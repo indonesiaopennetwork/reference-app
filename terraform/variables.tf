@@ -323,14 +323,29 @@ variable "zitadel_client_id" {
 # --- qr-service (ion-qr-code/, see cloud-run-qr-service.tf) ---
 # PUBLIC_BASE_URL is what every QR image encodes ({base}/p/{id}), so QRs
 # printed under one base URL keep it forever. Empty qr_domain = the
-# service's own *.run.app URL. Setting it later adds a domain mapping
-# (domain-mapping.tf); QRs printed before the switch keep working on the
-# run.app URL as long as the qr-service Cloud Run service exists.
+# service's own *.run.app URL.
+#
+# qr_domain (e.g. qr.ion.id) is one host for the Oleh-oleh console (at its
+# root, access-key mode) and the scan links (/p/{id}). Switching to it takes
+# two applies (terraform/README.md "QR domain"):
+#   1. qr_domain set, qr_domain_live false: the domain mapping is created
+#      (needs the domain verified in Search Console) and its DNS records are
+#      output; nothing visible changes yet.
+#   2. once DNS is in and https://<qr_domain> answers, qr_domain_live true:
+#      new QR images encode it, and /qr-console/ redirects to it.
+# QRs printed before the switch keep working on the run.app URL as long as
+# the qr-service Cloud Run service exists.
 
 variable "qr_domain" {
-  description = "Optional custom domain for qr-service (e.g. qr.your-domain.example). Empty = use its *.run.app URL. Same Search Console verification requirement as the other domains."
+  description = "Optional custom domain for the Oleh-oleh console and the QR scan links (e.g. qr.ion.id), mapped to ion-landing-page. Empty = none. Same Search Console verification requirement as the other domains."
   type        = string
   default     = ""
+}
+
+variable "qr_domain_live" {
+  description = "Switch to qr_domain once it answers over HTTPS: QR images encode https://<qr_domain>/p/<id> and /qr-console/ redirects there. Leave false until then, or new QR codes point at a domain that doesn't work yet."
+  type        = bool
+  default     = false
 }
 
 # Admin access mode. staging: qr-service accepts one Terraform-generated

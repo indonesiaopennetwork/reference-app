@@ -8,6 +8,10 @@
 # (/tsp/remiges/pn/) apps: their files come from the frontends bucket
 # (gcs-frontends.tf), their /api/ calls are forwarded straight to bap / bpp,
 # and their env-config.js is generated here at startup (env.sh).
+#
+# And, once var.qr_domain is set, the QR domain's server (e.g. qr.ion.id):
+# the Oleh-oleh console at its root and the QR codes' scan links (/p/<id>,
+# sent on to qr-service) -- see ion-landing-page/qr-domain.conf.template.
 
 resource "google_cloud_run_v2_service" "ion_landing_page" {
   name                = "ion-landing-page"
@@ -90,6 +94,29 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
       env {
         name  = "ION_LANDING_PAGE_BUCKET"
         value = google_storage_bucket.ion_landing_page_static.name
+      }
+
+      # --- The QR domain (var.qr_domain; ion-landing-page/qr-domain.sh) ---
+      # Empty QR_DOMAIN: no QR domain server, as before.
+      env {
+        name  = "QR_DOMAIN"
+        value = var.qr_domain
+      }
+      env {
+        # Where its /p/<id> scan links go: qr-service's own host.
+        name  = "QR_UPSTREAM"
+        value = trimprefix(google_cloud_run_v2_service.qr_service.uri, "https://")
+      }
+      env {
+        # "1" once var.qr_domain_live: /qr-console/ redirects to the domain.
+        name  = "QR_DOMAIN_LIVE"
+        value = local.qr_domain_live ? "1" : ""
+      }
+      env {
+        # The access-key console's address, for the buyer app's env-config.js
+        # (which console may run it in the scan simulator's frame).
+        name  = "QR_KEY_CONSOLE_URL"
+        value = local.qr_domain_live ? "https://${var.qr_domain}/" : "/qr-console/"
       }
 
       ports {

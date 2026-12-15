@@ -6,9 +6,10 @@
       // The build uses relative URLs (vite base './') so it also works behind
       // ion-landing-page's path prefix. On a deep link such as
       // <app>/simulator/<id> those would resolve under that path, so point
-      // <base> at the app's root (the part before /packets or /simulator).
+      // <base> at the app's root (the part before the first page segment:
+      // the sections of QrAdmin.jsx's router, and logout).
       (function () {
-        var m = /^(.*?\/)(?:packets|simulator|logout)(?:\/.*)?$/.exec(location.pathname);
+        var m = /^(.*?\/)(?:packets|publisher|insights|simulator|logout)(?:\/.*)?$/.exec(location.pathname);
         if (m) {
           var b = document.createElement('base');
           b.href = m[1];

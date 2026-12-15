@@ -5,8 +5,12 @@
 FROM nginx:alpine
 
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+# The QR domain's server: copied into templates/ at start-up by
+# 18-qr-domain.sh, only when terraform has set QR_DOMAIN (see that script).
+COPY qr-domain.conf.template /etc/nginx/qr-templates/qr-domain.conf.template
+COPY qr-domain.sh /docker-entrypoint.d/18-qr-domain.sh
 COPY env.sh /docker-entrypoint.d/40-env.sh
-RUN chmod +x /docker-entrypoint.d/40-env.sh
+RUN chmod +x /docker-entrypoint.d/18-qr-domain.sh /docker-entrypoint.d/40-env.sh
 
 EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]

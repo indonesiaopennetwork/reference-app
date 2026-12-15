@@ -117,10 +117,14 @@ region     = "asia-southeast1"
 # scripts/setup-zitadel-cloud.sh created) -- see README.md "qr-service".
 # qr_app_env            = "staging"
 # qr_zitadel_project_id = "123456789012345678"
-# qr_domain: empty = QR codes encode qr-service's *.run.app URL. Set it (a
-# verified domain, like the ones above) BEFORE printing QRs for real use --
-# printed QRs keep whichever base URL was live when they were downloaded.
+# qr_domain: one host for the Oleh-oleh console and the QR scan links (a
+# verified domain, like the ones above). Empty = QR codes encode qr-service's
+# *.run.app URL. Set qr_domain first; set qr_domain_live = true only once
+# https://<qr_domain> answers -- see README.md "QR domain". Do it BEFORE
+# printing QRs for real use: printed QRs keep whichever base URL was live
+# when they were downloaded.
 # qr_domain           = "qr.your-domain.example"
+# qr_domain_live      = false
 # qr_require_coverage = true   # false = packets may activate without bap's merchant coverage check
 # qr_apple_app_ids                    = ["TEAMID.com.example.app"]
 # qr_android_package_name             = "com.example.app"

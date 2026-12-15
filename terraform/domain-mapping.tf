@@ -106,9 +106,13 @@ resource "google_cloud_run_domain_mapping" "zitadel" {
   }
 }
 
-# Optional: only created once var.qr_domain is set (see variables.tf). Until
-# then qr-service is reached -- and QR images point -- at its *.run.app URL.
-resource "google_cloud_run_domain_mapping" "qr_service" {
+# Optional: only created once var.qr_domain is set (see variables.tf). The
+# QR domain is one host for the Oleh-oleh console and the QR codes' scan
+# links, so it maps to ion-landing-page, whose nginx sends /p/<id> on to
+# qr-service (ion-landing-page/qr-domain.conf.template). QR images point at
+# it only once var.qr_domain_live is set; until then, at qr-service's
+# *.run.app URL, which keeps working for codes printed before the switch.
+resource "google_cloud_run_domain_mapping" "qr" {
   count    = var.qr_domain != "" ? 1 : 0
   name     = var.qr_domain
   location = var.region
@@ -119,6 +123,6 @@ resource "google_cloud_run_domain_mapping" "qr_service" {
   }
 
   spec {
-    route_name = google_cloud_run_v2_service.qr_service.name
+    route_name = google_cloud_run_v2_service.ion_landing_page.name
   }
 }
