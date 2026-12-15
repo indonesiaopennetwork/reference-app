@@ -1,5 +1,6 @@
 server {
-    listen 80;
+    # The default server: every host but the QR domain (qr-domain.conf.template).
+    listen 80 default_server;
 
     # Unchanged from the local/mount-based setup -- local to this
     # container, never fetched from the bucket. See env.sh.
@@ -217,7 +218,10 @@ server {
         add_header Cache-Control "no-cache";
     }
 
+    # Once the QR domain is live (QR_DOMAIN_LIVE=1), the include holds a
+    # redirect to it; otherwise it's empty. Written by 18-qr-domain.sh.
     location = /qr-console/ {
+        include /etc/nginx/qr-console-redirect.conf;
         set $args "";
         proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/index.html;
         proxy_ssl_server_name on;
@@ -225,6 +229,7 @@ server {
     }
 
     location /qr-console/ {
+        include /etc/nginx/qr-console-redirect.conf;
         set $args "";
         proxy_pass https://storage.googleapis.com/${FRONTENDS_BUCKET}/oleh-oleh/;
         proxy_ssl_server_name on;

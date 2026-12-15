@@ -26,8 +26,11 @@ locals {
   qr_staging         = var.qr_app_env == "staging"
   qr_service_name    = "qr-service"
   qr_service_run_url = "https://${local.qr_service_name}-${data.google_project.this.number}.${var.region}.run.app"
+  # The QR domain serves the console and the scan links only once it works
+  # (var.qr_domain_live); until then QR images keep the run.app URL.
+  qr_domain_live = var.qr_domain != "" && var.qr_domain_live
   # What QR images encode -- see the comment on var.qr_domain.
-  qr_public_base_url = var.qr_domain != "" ? "https://${var.qr_domain}" : local.qr_service_run_url
+  qr_public_base_url = local.qr_domain_live ? "https://${var.qr_domain}" : local.qr_service_run_url
 }
 
 resource "google_cloud_run_v2_service" "qr_service" {
