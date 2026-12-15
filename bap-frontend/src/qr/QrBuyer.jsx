@@ -8,6 +8,7 @@ import { qrApi, QrError } from './api.js';
 import { formatDistance, packetCity, rupiah } from './domain.js';
 import { Alert, Button, Card, Field, Spinner } from './ui.jsx';
 import { cx, inputClass } from './styles.js';
+import wonderfulIndonesia from '../assets/wonderful-indonesia.png';
 
 // The page a buyer lands on after scanning a packet QR: qr-service redirects
 // {bap-frontend}/?packet_id=…&scan_id=… here. No login needed. It follows
@@ -18,7 +19,7 @@ import { cx, inputClass } from './styles.js';
 //                (min basket) → quote (Beckn select).
 //   2. Receive - delivery to an address the buyer types, or pickup at a
 //                collection centre (the BAP's pickup_points), plus name
-//                and WhatsApp → checkout (Beckn init).
+//                and WhatsApp → checkout (Beckn init). Pickup is chosen first.
 //   3. Pay     - the order at the merchant's total and a method (QRIS or a
 //                bank virtual account), then this page's own payment screen
 //                (no DOKU, nothing leaves the page). "Simulate payment"
@@ -123,6 +124,12 @@ const WITH_FOOTER = new Set(['choose', 'fulfil', 'pay', 'payment', 'place', 'ord
 
 export default function QrBuyer() {
   const { t } = useI18n();
+  // The scanned page is the Wonderful Indonesia app: its name in the tab.
+  useEffect(() => {
+    const before = document.title;
+    document.title = 'Wonderful Indonesia';
+    return () => { document.title = before; };
+  }, []);
   const [packetId] = useState(packetIdFromUrl);
   const [scanId] = useState(() => new URLSearchParams(window.location.search).get("scan_id") || "");
   // Scan simulator demo (SINGLE): the BAP plays the packet's merchant itself.
@@ -294,7 +301,9 @@ export default function QrBuyer() {
     <div className={cx('qr-scope qr-light min-h-screen bg-white text-ion-ink', WITH_FOOTER.has(stage) ? 'pb-44' : 'pb-6')}>
       <header className="sticky top-0 z-20 border-b border-qr-line bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-[62px] max-w-md items-center gap-2 px-5">
-          <a href={basePath} className="qr-heading text-[22px] font-bold tracking-[-0.04em] text-ion-navy no-underline">ION</a>
+          <a href={basePath} className="shrink-0 no-underline" aria-label="Wonderful Indonesia">
+            <img src={wonderfulIndonesia} alt="Wonderful Indonesia" width="138" height="56" className="h-11 w-auto" />
+          </a>
           {demo && (
             <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-violet-700" title={t('Demo: no real order is placed')}>
               DEMO
@@ -739,8 +748,9 @@ function Fulfillment({ getQuote, deliveryOk, pickupPoints, initial, checkout, on
   const [form, setForm] = useState(() => {
     if (initial) return initial;
     const saved = readJSON(localStorage, BUYER_KEY) || {};
+    // Pickup is the default; delivery only when there is nowhere to pick up.
     return {
-      mode: deliveryOk ? DELIVERY : PICKUP, address: saved.address || '', postal: saved.postal || '', pointId: '',
+      mode: pickupPoints.length === 0 && deliveryOk ? DELIVERY : PICKUP, address: saved.address || '', postal: saved.postal || '', pointId: '',
       name: saved.name || '', phone: saved.phone || '',
     };
   });

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { setConsoleKey } from './auth.js';
 import { checkConsoleKey } from './qr/api.js';
 import { Button } from './qr/ui.jsx';
+import jadestaLogo from './assets/jadesta.jpg';
 
 // KeyPrompt opens the console in access-key mode (the /qr-console/ URL,
 // config.accessMode 'key'): instead of a Zitadel login, the user types the
@@ -36,8 +37,8 @@ export default function KeyPrompt() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-mist px-6">
       <form onSubmit={submit} className="w-full max-w-sm rounded-2xl border border-line bg-white p-8">
-        <div className="mb-6 flex flex-col gap-1">
-          <span className="font-display text-[26px] font-extrabold leading-none tracking-[-0.04em] text-navy">ION</span>
+        <div className="mb-6 flex flex-col gap-2">
+          <img src={jadestaLogo} alt="Jadesta" width="56" height="56" className="h-14 w-14 rounded-xl" />
           <span className="font-display text-[13px] font-bold text-brand">ION QR Studio</span>
         </div>
         <label htmlFor="console-key" className="mb-1.5 block text-[13px] font-semibold text-ink">Access key</label>
