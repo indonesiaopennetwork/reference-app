@@ -19,8 +19,9 @@ export const FLOWS = {
     s(sf('on_status_DELIVERED'), 'BPP', 'The parcel has arrived.', 'DELIVERED. Contract COMPLETE; commitments CLOSED.', 'state'),
     s(sf('rate'), 'BAP', 'The buyer rates the order.', 'Rating recorded.', 'buyer'),
     s(sf('on_rate'), 'BPP', 'The seller acknowledges the rating.', 'No state change.', 'buyer'),
-    s(sf('reconcile'), 'BPP', 'The seller sends settlement figures when they fall due.', 'Settlement under reconciliation.', 'support'),
-    s(sf('on_reconcile'), 'BAP', 'The buyer side agrees or disputes each settlement.', 'Agreed settlements go to SEAM and payout.', 'support')] },
+    s(sf('on_reconcile'), 'BPP', 'The seller proposes the settlement figures when they fall due.', 'Settlement under reconciliation.', 'support'),
+    s(sf('reconcile'), 'BAP', 'The buyer side agrees or disputes each settlement.', 'Pending until the figures are reaffirmed.', 'support'),
+    s(sf('on_reconcile_final'), 'BPP', 'The seller reaffirms the agreed figures.', 'Agreed settlements go to SEAM and payout.', 'support')] },
   'cancel-preview': { title: 'Cancellation preview', steps: [
     s(cx('cancel_preview'), 'BAP', 'The buyer asks what cancelling would cost. context.try is true.', 'Nothing changes.', 'changes'),
     s(cx('on_cancel_preview'), 'BPP', 'The seller shows the contract as it would be.', 'Nothing is saved.', 'changes')] },
@@ -48,8 +49,9 @@ export const FLOWS = {
     s(sf('on_support_ACTION_COMPLETED'), 'BPP', 'The seller reports the actions carried out.', 'Actions executed.', 'support'),
     s(sf('on_support_RESOLVED'), 'BPP', 'The seller marks the case resolved.', 'RESOLVED, subject to the objection period.', 'support')] },
   reconciliation: { title: 'Reconciliation', steps: [
-    s(sf('reconcile'), 'BPP', 'Settlement figures for a delivered order.', 'Awaiting agreement.', 'support'),
-    s(sf('on_reconcile'), 'BAP', 'Agreement or dispute, per settlement.', 'Agreed settlements proceed to payout.', 'support')] }
+    s(sf('on_reconcile'), 'BPP', 'The seller proposes figures for a delivered order.', 'Awaiting agreement.', 'support'),
+    s(sf('reconcile'), 'BAP', 'Agreement or dispute, per settlement.', 'Pending until the figures are reaffirmed.', 'support'),
+    s(sf('on_reconcile_final'), 'BPP', 'The seller reaffirms the accepted figures.', 'Agreed settlements proceed to payout.', 'support')] }
 };
 
 // Failure injection. Each scenario: what is injected, what happens, the response choices and the right one.

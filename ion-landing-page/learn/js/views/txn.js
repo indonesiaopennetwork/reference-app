@@ -29,7 +29,7 @@ export function render(ctx, flowId = 'order', n = 0) {
     return `<li><button type="button" data-step="${i}" ${i === n ? 'aria-current="step"' : ''} class="${i > n ? 'other' : ''}">${esc(a)}<small>${dir}</small></button></li>`;
   }).join('')}</ol><section data-detail></section></div>
   <h2>Check yourself</h2>${TXN_TASKS.filter(t => !t.flow || t.flow === flowId).map(t => `<form data-task="${t.id}">${store.passed('txn:' + t.id) ? '<p class="ok">✔ Passed</p>' : ''}${quizHtml(t, t.id)}<button class="btn ghost">Submit</button></form>`).join('')}
-  <p class="caption">Release 2 has no reviewed substitution flow, so none is simulated.</p></div>`;
+  <p class="caption">Release 2 has return and substitution examples. They are not simulated here yet.</p></div>`;
 }
 
 export function mount(root, ctx, flowId = 'order', n = 0) {

@@ -1,6 +1,6 @@
 # Learn ION: review notes
 
-17 December 2026. Built against ion-specs `release2` (draft) at commit d5fc2ba and beckn-onix v1.9.0.
+17 December 2026. Built against ion-specs `release2` (draft) at commit 959cd79 and beckn-onix v1.9.0.
 
 ## Decide before publishing
 1. **Release.** The lessons teach Release 2, which is a draft. Release 1 is the current published release. The reference app's ONIX configuration still loads Release 1 schemas.
@@ -22,6 +22,19 @@ The demo's green Join ION button (white on #00A651) is below WCAG AA contrast. I
 ## Reading times
 Words on the page divided by 200 a minute, rounded up (`learn/content/reading.js`). Totals are rounded to the nearest five. They have not been checked against real readers and exclude exercises.
 
+## Update to 959cd79 (from d5fc2ba)
+Changed:
+- Examples moved to `examples/release2/` (ion-specs 8262f7e, af3372c). Paths, data and links follow.
+- The Storefront examples are now a ceramic mug, not a pizza. The seller coding lab uses the new resource id.
+- Reconciliation is propose, respond, final; the seller side starts with `on_reconcile` (`schema/core/README.md`, "Settlement reconciliation"). The lab and lesson follow the seller-initiated sequence.
+- Delivery attempt states added to `states.yaml`; the contract completes only when all performances and commitments are final. One sentence each in the state lesson.
+- The known issue about returns was removed: `storefront/v1/return/README.md` describes "an alternative normal return after successful delivery".
+
+Not reflected (needs a decision):
+- New pattern files for online food delivery and quick commerce.
+- Simulations or lessons for return, substitution and buyer-initiated reconciliation.
+- Pickup and return inspection states, new error codes ION-A3008 to A3012, grievance categories, handover attempts, delay events, performance purpose, cost-plus commercial model.
+
 ## Where the sources disagree
 | # | Issue | What the lessons do |
 |---|---|---|
@@ -36,20 +49,19 @@ Words on the page divided by 200 a minute, rounded up (`learn/content/reading.js
 | 9 | Grievance examples reuse one messageId although the flow says unsolicited events take a new one | Noted in the transaction lab |
 | 10 | pattern.yaml expands BPP as “Buyer Price Provider” | Fix in ion-specs; lessons say Beckn Provider Platform |
 | 11 | pattern.yaml still has a catalogue service pushing `on_discover` | Teach publish and crawl |
-| 12 | demo.ion.id gives a return as an example of `/update`; Release 2 has no reviewed returns flow | Flagged in Troubleshooting and the skill; the demo page is not changed |
 
 ## Repository examples that fail the partial validator
-8 of 57: two `catalog_publish_*` examples miss many flow-required fields; six self-pickup, bundle, coupon and delivery-speed examples lack `offer.provider.descriptor`. Some others have non-UUID IDs, reported as warnings.
+4 of 58: two `catalog_publish_*` examples miss many flow-required fields, and the bundle and coupon `on_select` examples miss two. Some others have non-UUID IDs, reported as warnings.
 
 ## What differs from the brief
 - The buyer and seller apps behind the login are unchanged. "Learn this" links sit on the demo page's full-flow steps. Message inspection happens in the transaction lab, on repository examples, not on live orders from the apps.
 - Learn ION is a section at `/learn/` with its own routes, because the demo page is one static file.
 - Lessons are in English only. The demo page's new labels are translated.
 - Only the ION specifications and ONIX source were used. No Beckn core repository. `ion-specs-main.zip` was not attached, so the GitHub repository was used.
-- Release 2 has no reviewed substitution, returns or RTO flow, so none is simulated.
+- Return and substitution examples exist but are not simulated. There are no return-to-origin examples.
 
 ## Limits
-- The payload validator is partial (no policy rules, formats only warn). It agrees with Python jsonschema on the 57 examples; that says nothing about conformance.
+- The payload validator is partial (no policy rules, formats only warn). It agrees with Python jsonschema on the 58 examples; that says nothing about conformance.
 - Acknowledgements, routing and signatures in the labs are simulated.
 - Progress is per browser and can be cleared by the user. It is not evidence of competence.
 - The coding-lab worker blocks ordinary network calls but is not a security sandbox. It runs only the learner's own code.

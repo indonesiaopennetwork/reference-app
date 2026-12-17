@@ -84,7 +84,7 @@ export const REPO_WANT = [
   ['Know which release is current', 'releases/channels.yaml'],
   ['See the request and callback shapes', `${R}/schema/core/api/v2.0.0/ion-beckn.yaml`],
   ['Follow a normal order', `${R}/flows/trade/patterns/storefront/v1/pattern.yaml`],
-  ['Copy an example request', `${R}/flows/trade/patterns/storefront/v1/examples/confirm.json`],
+  ['Copy an example request', 'examples/release2/flows/trade/patterns/storefront/v1/confirm.json'],
   ['Understand the payment fields', `${R}/schema/common/Payment/v1/attributes.yaml`],
   ['Look up an error code', `${R}/errors/registry.json`],
   ['Read the signing rules', 'docs/ION_Transport_and_Signing.md'],

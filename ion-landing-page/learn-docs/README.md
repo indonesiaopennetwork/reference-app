@@ -26,16 +26,11 @@ Open http://localhost:8000/learn/. Opening the file directly does not work: brow
 ## The downloadable skill
 Built in the browser when someone clicks Download, from the same content the pages show, so there is nothing to regenerate. Its version number changes when the guides change. To inspect it: `node learn-tools/build_skill.mjs <folder>`.
 
-## Move to a new specification release
-    pip install pyyaml
-    python3 learn-tools/build_spec_data.py --specs <ion-specs checkout> --release release3
-Then:
-1. Search `learn/content/` for `release2` and update the paths.
-2. Re-read the flow: actions, required fields, states and error codes may have changed.
-3. Check the hand-picked examples in `content/txn.js`, `content/tasks.js` and `js/widgets.js` still exist.
-4. Run all tests and update REVIEW_NOTES.md.
+## Move to a new specification release or commit
+Give the prompt in [`UPDATE_SPEC_RELEASE.md`](UPDATE_SPEC_RELEASE.md) to your coding agent, with the target release and ref. It limits changes to what the specification change affects. The data holds one release at a time.
 
-The data holds one release at a time.
+## AI tool import steps
+`learn/content/import-guide.js` holds the steps shown on the Developer Skill page and in the download. Vendors change their menus, so recheck the linked pages now and then and update the date.
 
 ## Tests
     node --test learn-tests/codelabs.test.mjs       # solutions pass, starters fail

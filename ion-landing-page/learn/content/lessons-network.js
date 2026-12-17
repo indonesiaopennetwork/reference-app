@@ -94,7 +94,7 @@ export default [
   developer: ['Buyer app: receive every /on_ action you can trigger, plus unsolicited on_status, on_update and on_support.', 'Seller app: receive every request, send every callback, and push state changes.'],
   infrastructure: ['ONIX exposes separate paths for your outbound calls (caller) and for the other side’s calls (receiver).'],
   mistakes: ['Building only request sending and leaving callbacks for later.', 'Rejecting an unsolicited on_status because no /status was sent.'],
-  advanced: `<p>{ION} The BAP may start reconciliation too. <code>bapId</code> and <code>bppId</code> stay those of the order, and <code>context.senderId</code> says who sent it.</p>`,
+  advanced: `<p>{ION} Either side may start reconciliation: the buyer side with <code>/reconcile</code>, the seller side with <code>/on_reconcile</code>. <code>bapId</code> and <code>bppId</code> stay those of the order, and <code>context.senderId</code> says who sent it.</p>`,
   exercise: { type: 'match', prompt: 'Who sends each message?', options: ['Buyer side', 'Seller side'], items: [['/init', 0, 'The buyer supplies delivery and payment choices.'], ['/on_init', 1, 'The seller returns terms and payment instructions.'], ['Unsolicited on_status: DISPATCHED', 1, 'Only the seller knows the parcel left.'], ['/rate', 0, 'The buyer rates the completed order.'], ['/catalog/publish', 1, 'Sellers publish; buyer apps crawl.']] },
   check: [
     { q: 'Which of these is not an ION action?', o: ['/discover', '/search', '/reconcile'], a: 1, why: 'ION has no /search. Buyer apps crawl published catalogues.' },
@@ -115,7 +115,8 @@ export default [
 <p>{ION} Performance states for standard delivery (<code>states.yaml</code>):</p>
 <pre><code>PLANNED → PACKED → DISPATCHED → OUT_FOR_DELIVERY → DELIVERED
    └────────┴──────────┴──→ CANCELLED</code></pre>
-<p>Contract, commitment, consideration, performance and settlement each have their own status. “Delivered” is a performance state; the contract then becomes <code>COMPLETE</code>.</p>
+<p>{ION} An attempt can also fail: <code>DELIVERY_ATTEMPT_FAILED</code> may be followed by another try, and <code>DELIVERY_FAILED</code> is final.</p>
+<p>Contract, commitment, consideration, performance and settlement each have their own status. “Delivered” is a performance state; the contract becomes <code>COMPLETE</code> only when every performance and commitment has reached a final outcome.</p>
 <p><b>Important.</b> The four Storefront <code>on_status</code> examples (packed, dispatched, out for delivery, delivered) share <b>one</b> <code>messageId</code>: they are all updates correlated to one <code>/status</code> request. So <code>messageId</code> alone cannot detect duplicates.</p>
 <p><b>Idempotency</b> means handling the same message again changes nothing. {REC} Build the duplicate key from <code>messageId</code>, <code>action</code> and a digest of the business content, or the state and timestamp.</p>`,
   example: { ex: 'storefront/on_status_DISPATCHED', pick: 'context', caption: 'Same messageId as the PACKED, OUT_FOR_DELIVERY and DELIVERED updates.' },
@@ -129,7 +130,7 @@ export default [
     { q: 'A second identical /confirm arrives. What should the seller do?', o: ['Create a second order', 'Acknowledge it and not create another order', 'Ignore it without replying'], a: 1, why: 'The sender may not have received the first ACK.' },
     { q: 'Why is messageId alone unsafe for on_status?', o: ['It is not a UUID', 'Several real updates share it', 'It changes on every retry'], a: 1, why: 'The examples show four states under one messageId.' }],
   lab: 'code:duplicates',
-  sources: ['releases/release2/schema/extension/trade/TradePerformanceStates/v1/states.yaml', `${SF}/examples/on_status_DISPATCHED.json`, API]
+  sources: ['releases/release2/schema/extension/trade/TradePerformanceStates/v1/states.yaml', 'examples/release2/flows/trade/patterns/storefront/v1/on_status_DISPATCHED.json', API]
 },
 {
   id: 'catalog', title: 'Catalogue publication and crawling', minutes: 10,
@@ -149,7 +150,7 @@ export default [
     { q: 'How does a buyer app learn what a seller sells?', o: ['/search', 'By crawling published catalogues', 'From the Registry record itself'], a: 1, why: 'The Registry points to where catalogues are; it does not hold them.' },
     { q: 'Is /discover required?', o: ['Yes', 'No, it is optional'], a: 1, why: 'Crawling is the basis.' },
     { q: 'What holds the price?', o: ['Resource', 'Offer', 'Provider'], a: 1, why: 'Offers carry commercial terms.' }],
-  sources: [`${SF}/examples/catalog_publish.json`, `${SF}/pattern.yaml`, HB, API]
+  sources: ['examples/release2/flows/trade/patterns/storefront/v1/catalog_publish.json', `${SF}/pattern.yaml`, HB, API]
 },
 
 {

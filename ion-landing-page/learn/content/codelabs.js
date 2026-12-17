@@ -203,7 +203,7 @@ export default [
     consideration: [{ id: 'CONSID-001', considerationAttributes: { currency: 'IDR', breakup, totalAmount: base + tax } }] } } };
 }`,
   tests(api, ex, t) {
-    const s = ex['storefront/select'].data, id = 'PIZZA-PEPPERONI-LARGE';
+    const s = ex['storefront/select'].data, id = 'MUG-CERAMIC-300ML';
     const ids = { timestamp: '2026-09-19T10:00:05.000+07:00' };
     const run = (stock, qty = 1) => { const p = structuredClone(s); p.message.contract.commitments[0].resources[0].quantity.unitQuantity = qty; return api.onSelect(p, stock, ids); };
     const stock = { [id]: { price: 89000, available: 3 } };

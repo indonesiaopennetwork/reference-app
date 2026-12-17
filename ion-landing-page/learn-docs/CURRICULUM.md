@@ -70,7 +70,7 @@ Learn: Understand ION tech, Find a topic, Explore the ION repository. Build: buy
 - 8. Diagnose a signature failure
 
 ## Transaction flows
-- Normal order (18 steps)
+- Normal order (19 steps)
 - Cancellation preview (2 steps)
 - Full cancellation (2 steps)
 - Partial cancellation (2 steps)
@@ -78,4 +78,4 @@ Learn: Understand ION tech, Find a topic, Explore the ION repository. Build: buy
 - Seller cancellation (1 steps)
 - Order update (4 steps)
 - Grievance (6 steps)
-- Reconciliation (2 steps)
+- Reconciliation (3 steps)

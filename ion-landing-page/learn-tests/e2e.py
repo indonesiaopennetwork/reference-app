@@ -109,7 +109,7 @@ try:
     for v in [1,2,4]: pg.check(f'input[name=brk][value="{v}"]')
     pg.click('[data-break] button'); pg.wait_for_timeout(100)
         # reference search
-    for q,exp in [('confirm','examples/confirm.json'),('IONPayment','Payment'),('leaveAtDoor','attributes.yaml'),('ion-beckn','ion-beckn.yaml')]:
+    for q,exp in [('confirm','patterns/storefront/v1/confirm.json'),('IONPayment','Payment'),('leaveAtDoor','attributes.yaml'),('ion-beckn','ion-beckn.yaml')]:
         go('#/reference'); pg.fill('[data-q]',q); top=pg.inner_text('[data-list]')[:700]; check(f'search {q}', exp in top)
         if exp not in top: print(q,top)
     pg.query_selector('[data-list] button').click(); check('file detail with GitHub link', pg.query_selector('[data-detail] a[href*="github.com/indonesiaopennetwork/ion-specs/blob/"]'))

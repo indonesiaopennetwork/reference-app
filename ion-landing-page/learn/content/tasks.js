@@ -25,8 +25,8 @@ export const SPEC_FIND = [
   { q: 'API definition that contains /confirm', a: ['releases/release2/schema/core/api/v2.0.0/ion-beckn.yaml'], search: 'ion-beckn' },
   { q: 'Schema of the payment block sent in confirm (IONPayment)', a: ['releases/release2/schema/common/Payment/v1/attributes.yaml', 'releases/release2/schema/common/Payment/v1/schema.json'], search: 'common/Payment' },
   { q: 'JSON-LD context for the delivery block (IONTradePerformance)', a: ['releases/release2/schema/extension/trade/TradePerformance/v1/context.jsonld'], search: 'TradePerformance context' },
-  { q: 'Example request', a: ['releases/release2/flows/trade/patterns/storefront/v1/examples/confirm.json'], search: 'storefront examples confirm' },
-  { q: 'Example callback', a: ['releases/release2/flows/trade/patterns/storefront/v1/examples/on_confirm.json'], search: 'storefront examples on_confirm' },
+  { q: 'Example request', a: ['examples/release2/flows/trade/patterns/storefront/v1/confirm.json'], search: 'storefront examples confirm' },
+  { q: 'Example callback', a: ['examples/release2/flows/trade/patterns/storefront/v1/on_confirm.json'], search: 'storefront examples on_confirm' },
   { q: 'Business flow listing the required fields', a: ['releases/release2/flows/trade/patterns/storefront/v1/pattern.yaml'], search: 'storefront pattern' }
 ];
 
