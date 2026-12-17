@@ -1,4 +1,5 @@
 // How ION works, troubleshooting, resources and the skill download.
+import { IMPORT, IMPORT_CHAT, IMPORT_CHECKED } from '../../content/import-guide.js';
 import { $, esc } from '../ui.js';
 import { APIS, KNOWN_ISSUES } from '../../content/network.js';
 import { TROUBLE, ERROR_PREFIXES } from '../../content/troubleshooting.js';
@@ -66,7 +67,7 @@ export function skill(ctx) {
   const count = dir => names.filter(n => n.startsWith(`${SKILL_NAME}/${dir}/`)).length;
   const version = files[`${SKILL_NAME}/VERSION.md`].match(/Content version: (\w+)/)[1];
   return `<div class="read"><p class="eyebrow">Learn anywhere</p><h1>ION Developer Skill</h1>
-  <p class="lead">The guides on these pages as plain Markdown, packaged for your AI coding agent or for reading offline.</p>
+  <p class="lead">The guides on these pages as plain Markdown, packaged for your AI assistant or coding agent, or for reading offline.</p>
   <p><button class="btn green" data-download>Download ION Developer Skill</button> <span class="caption">ZIP · content version ${version}</span></p>
   <p data-status role="status" class="caption"></p>
   <h2>What is inside</h2>
@@ -74,13 +75,14 @@ export function skill(ctx) {
   <li><span><code>guides/</code><br><span class="caption">${count('guides')} lessons.</span></span></li>
   <li><span><code>examples/</code><br><span class="caption">${count('examples')} official example messages used by the lessons.</span></span></li>
   <li><span><code>learning-path.md</code>, <code>apis.md</code>, <code>troubleshooting.md</code>, <code>glossary.md</code></span></li>
-  <li><span><code>links.md</code>, <code>known-issues.md</code>, <code>VERSION.md</code><br><span class="caption">Official sources pinned to a commit, open questions and version.</span></span></li></ul>
+  <li><span><code>links.md</code>, <code>known-issues.md</code>, <code>VERSION.md</code><br><span class="caption">Official sources pinned to a commit, open questions and version.</span></span></li>
+  <li><span><code>IMPORT.md</code><br><span class="caption">How to load the skill into each AI tool.</span></span></li></ul>
   <p class="caption">Not included: the full specification, the schemas and the interactive labs. They are linked. No keys, credentials or environment files are included.</p>
   <h2>How to use it</h2>
-  <ol><li>Download and unzip. You get one folder, <code>${SKILL_NAME}</code>.</li>
-  <li><b>With an agent that supports skills:</b> put the folder where your agent looks for skills. In Claude Code that is <code>.claude/skills/</code> in your project.</li>
-  <li><b>With any other agent:</b> add the folder to your project and ask the agent to read <code>${SKILL_NAME}/SKILL.md</code> first.</li>
-  <li><b>Without an agent:</b> open the Markdown files and read them.</li></ol>
+  <p>Download first. The ZIP holds one folder, <code>${SKILL_NAME}</code>. Then choose your tool.</p>
+  ${IMPORT.map(t => `<details><summary>${esc(t.name)}</summary><ul>${t.steps.map(x => `<li>${x}</li>`).join('')}</ul><p class="caption"><a href="${t.source[1]}" target="_blank" rel="noopener">${esc(t.source[0])} ↗</a></p></details>`).join('')}
+  <details><summary>Any other chat tool</summary><p>${IMPORT_CHAT}</p></details>
+  <p class="caption">Without an AI tool, open the Markdown files and read them. Steps checked ${IMPORT_CHECKED}; menus change.</p>
   <h2>SKILL.md</h2><pre tabindex="0" aria-label="SKILL.md preview"><code>${esc(files[`${SKILL_NAME}/SKILL.md`])}</code></pre></div>`;
 }
 export function mountSkill(root, ctx) {

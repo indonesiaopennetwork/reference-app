@@ -1,6 +1,6 @@
 # Source mapping
 
-Generated from learn/content. ion-specs release2 (draft), commit d5fc2ba3c9a11f46828b7df47f86825f926ebd62. ONIX behaviour: beckn-onix tag v1.9.0. "reference-app:" means this repository.
+Generated from learn/content. ion-specs release2 (draft), commit 959cd79a719330cea32f5cb8ad0f2d3b6b464c79. ONIX behaviour: beckn-onix tag v1.9.0. "reference-app:" means this repository.
 
 ## The network and who does what
 - Example shown: storefront/select
@@ -24,12 +24,12 @@ Generated from learn/content. ion-specs release2 (draft), commit d5fc2ba3c9a11f4
 ## Identifiers, state and duplicates
 - Example shown: storefront/on_status_DISPATCHED
 - releases/release2/schema/extension/trade/TradePerformanceStates/v1/states.yaml
-- releases/release2/flows/trade/patterns/storefront/v1/examples/on_status_DISPATCHED.json
+- examples/release2/flows/trade/patterns/storefront/v1/on_status_DISPATCHED.json
 - releases/release2/schema/core/api/v2.0.0/ion-beckn.yaml
 
 ## Catalogue publication and crawling
 - Example shown: storefront/catalog_publish
-- releases/release2/flows/trade/patterns/storefront/v1/examples/catalog_publish.json
+- examples/release2/flows/trade/patterns/storefront/v1/catalog_publish.json
 - releases/release2/flows/trade/patterns/storefront/v1/pattern.yaml
 - docs/ION_Developer_Integration_Handbook.md
 - releases/release2/schema/core/api/v2.0.0/ion-beckn.yaml
@@ -74,7 +74,7 @@ Generated from learn/content. ion-specs release2 (draft), commit d5fc2ba3c9a11f4
 ## Building the buyer side
 - Example shown: storefront/init
 - releases/release2/flows/trade/patterns/storefront/v1/pattern.yaml
-- releases/release2/flows/trade/patterns/storefront/v1/examples/init.json
+- examples/release2/flows/trade/patterns/storefront/v1/init.json
 - releases/release2/flows/trade/variants/cancellation/v1/variant.yaml
 - reference-app:bap-application/
 - docs/ION_Developer_Integration_Handbook.md
@@ -83,15 +83,15 @@ Generated from learn/content. ion-specs release2 (draft), commit d5fc2ba3c9a11f4
 - Example shown: storefront/on_select
 - releases/release2/flows/trade/patterns/storefront/v1/pattern.yaml
 - releases/release2/flows/trade/variants/cancellation/v1/variant.yaml
-- releases/release2/flows/trade/patterns/storefront/v1/examples/on_select.json
+- examples/release2/flows/trade/patterns/storefront/v1/on_select.json
 - reference-app:bpp-application/
 - docs/ION_Developer_Integration_Handbook.md
 
 ## Cancellation and order changes
 - Example shown: cancellation/cancel_partial
 - releases/release2/flows/trade/variants/cancellation/v1/variant.yaml
-- releases/release2/flows/trade/variants/cancellation/v1/examples/cancel_partial.json
-- releases/release2/flows/trade/variants/cancellation/v1/examples/on_cancel_rejected.json
+- examples/release2/flows/trade/variants/cancellation/v1/cancel_partial.json
+- examples/release2/flows/trade/variants/cancellation/v1/on_cancel_rejected.json
 - releases/release2/flows/trade/patterns/storefront/v1/pattern.yaml
 
 ## Grievances and reconciliation

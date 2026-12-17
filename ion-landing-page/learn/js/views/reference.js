@@ -30,7 +30,7 @@ export function related(files, p) {
   const name = p.split('/').pop().replace(/\.[^.]+$/, '');
   const pair = name.startsWith('on_') ? name.slice(3) : 'on_' + name;
   return files.filter(f => f.p !== p && (f.p.slice(0, f.p.lastIndexOf('/')) === root
-    || (p.includes('/examples/') && f.p === `${dir}/${pair}.json`))).slice(0, 14);
+    || ((p.startsWith('examples/') || p.includes('/examples/')) && f.p === `${dir}/${pair}.json`))).slice(0, 14);
 }
 
 export const render = ctx => `<div class="wide"><h1>Developer reference</h1>
@@ -81,7 +81,7 @@ export function mount(root, ctx, params) {
       return words.reduce((s, w) => s + (base.startsWith(w + '.') ? 8 : base.includes(w) ? 4 : hay.includes(w) ? 2 : 1), 0)
         + (f.p.startsWith('releases/release2/') ? 2 : 0) + (f.p.includes('/storefront/') ? 1 : 0) - (f.p.includes('/vendored/') ? 2 : 0);
     };
-    const hits = files.filter(f => !kind.value || f.k === kind.value).map(f => [score(f), f]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0] || a[1].p.localeCompare(b[1].p));
+    const hits = files.filter(f => !kind.value || f.k === kind.value).map(f => [score(f), f]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0] || b[1].p.includes('/patterns/storefront/') - a[1].p.includes('/patterns/storefront/') || a[1].p.localeCompare(b[1].p));
     $('[data-count]', root).textContent = `${hits.length} file(s)${hits.length > 60 ? ', showing 60' : ''}`;
     $('[data-list]', root).innerHTML = hits.slice(0, 60).map(([, f]) => `<li><button type="button" data-p="${esc(f.p)}">${esc(f.p)}</button><br><span class="caption">${f.k}${f.t ? ' · ' + esc(f.t) : ''}</span></li>`).join('');
     $$('[data-list] [data-p]', root).forEach(b => b.onclick = () => show(b.dataset.p));

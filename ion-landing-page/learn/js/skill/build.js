@@ -6,6 +6,7 @@ import glossary from '../../content/glossary.js';
 import { APIS, KNOWN_ISSUES } from '../../content/network.js';
 import { TROUBLE, ERROR_PREFIXES } from '../../content/troubleshooting.js';
 import { RESOURCES, fill } from '../../content/reference-links.js';
+import { IMPORT, IMPORT_CHAT, IMPORT_CHECKED } from '../../content/import-guide.js';
 
 export const SKILL_NAME = 'ion-developer';
 const file = id => `guides/${id}.md`;
@@ -54,10 +55,12 @@ export function buildSkill(lessons, data) {
   out['glossary.md'] = `# Glossary\n\n${glossary.map(g => `- **${g[0]}**: ${g[1]}`).join('\n')}\n`;
   out['links.md'] = `# Official specifications, examples and tools\n\n${RESOURCES.map(([g, rows]) => `## ${g}\n\n${rows.map(([n, u, d]) => `- [${n}](${fill(u, meta)}): ${d}`).join('\n')}`).join('\n\n')}\n\n## Find a file\n\n${REPO_WANT.map(([w, p]) => `- ${w}: ${src(p)}`).join('\n')}\n\n## What is where\n\n${REPO.map(([p, d]) => `- ${src(p)}: ${d}`).join('\n')}\n`;
 
+  out['IMPORT.md'] = `# Load this skill into your AI tool\n\nChecked against each vendor's documentation on ${IMPORT_CHECKED}. Menus change, so follow the linked page if a step differs.\n\n${IMPORT.map(t => `## ${t.name}\n\n${t.steps.map(s => `- ${toMarkdown(s)}`).join('\n')}\n\nSource: [${t.source[0]}](${t.source[1]})`).join('\n\n')}\n\n## Any chat tool\n\n${toMarkdown(IMPORT_CHAT)}\n`;
+
   const release = `${meta.release} (${meta.status}), ion-specs commit ${meta.commit.slice(0, 7)} of ${meta.commitDate}`;
   out['SKILL.md'] = `---
 name: ${SKILL_NAME}
-description: Build or explain an integration with ION (Indonesia Open Network) as a buyer app or seller app. Use for ION messages, callbacks, signing, registry, ONIX, schemas, order flows, testing and troubleshooting.
+description: Build or explain an ION (Indonesia Open Network) buyer app or seller app integration. Use for ION messages, callbacks, signing, registry, ONIX, schemas, order flows, testing and troubleshooting.
 ---
 
 # ION Developer

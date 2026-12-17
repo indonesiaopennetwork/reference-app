@@ -16,5 +16,4 @@ export const KNOWN_ISSUES = [
   ['Required context fields', 'pattern.yaml requires context.domain and context.location.city.code; the Context schema defines neither.'],
   ['Discovery', 'pattern.yaml still shows a catalogue service pushing /on_discover, and the API files still define search and on_publish. These lessons teach publish and crawl.'],
   ['Meaning of BPP', 'pattern.yaml expands BPP as “Buyer Price Provider”. BPP is the Beckn Provider Platform, on the seller side.'],
-  ['Returns', 'demo.ion.id gives a return as an example of /update. Release 2 has no reviewed returns flow, so none is taught here.']
 ];

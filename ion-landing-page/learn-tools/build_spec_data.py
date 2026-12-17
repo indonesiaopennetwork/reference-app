@@ -154,9 +154,9 @@ def main():
     # ---------- examples ----------
     examples = {}
     groups = {
-        "storefront": f"{rel}/flows/trade/patterns/storefront/v1/examples",
-        "cancellation": f"{rel}/flows/trade/variants/cancellation/v1/examples",
-        "api": f"{rel}/schema/core/api/v2.0.0/examples",
+        "storefront": f"examples/{a.release}/flows/trade/patterns/storefront/v1",
+        "cancellation": f"examples/{a.release}/flows/trade/variants/cancellation/v1",
+        "api": f"examples/{a.release}/core/api/v2.0.0/reconcilliation",
     }
     for g, d in groups.items():
         for fn in sorted(os.listdir(os.path.join(root, d))):
@@ -188,7 +188,7 @@ def main():
         if n in ("attributes.yaml", "schema.json"): return "Schema"
         if n == "context.jsonld": return "JSON-LD context"
         if n == "vocab.jsonld": return "Vocabulary"
-        if "/examples/" in p: return "Example"
+        if p.startswith("examples/") or "/examples/" in p: return "Example"
         if "/flows/" in p: return "Business flow"
         if "/tests/" in p or n.endswith("_test.rego"): return "Test"
         if p.endswith(".rego"): return "Business rule"
@@ -220,7 +220,7 @@ def main():
     tracked = git("ls-files").splitlines()
     files = []
     for p in tracked:
-        if p.startswith("releases/") and not p.startswith(rel + "/") and p != "releases/channels.yaml":
+        if (p.startswith("releases/") and not p.startswith(rel + "/") and p != "releases/channels.yaml") or (p.startswith("examples/") and not p.startswith(f"examples/{a.release}/") and p != "examples/README.md"):
             continue
         files.append({"p": p, "k": kind(p), "t": title(p)})
     dump("files.json", files)

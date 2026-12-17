@@ -78,7 +78,7 @@ try:
         z = zipfile.ZipFile(io.BytesIO(data)); names = set(z.namelist())
         check('download name', d.value.suggested_filename == 'ion-developer-skill.zip')
         check('archive is intact', z.testzip() is None)
-        for must in ('SKILL.md', 'VERSION.md', 'links.md', 'learning-path.md', 'known-issues.md'):
+        for must in ('SKILL.md', 'VERSION.md', 'links.md', 'learning-path.md', 'known-issues.md', 'IMPORT.md'):
             check('contains ' + must, 'ion-developer/' + must in names)
         check('19 guides', sum(n.startswith('ion-developer/guides/') for n in names) == 19)
         head = z.read('ion-developer/SKILL.md').decode()

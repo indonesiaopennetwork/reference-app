@@ -135,7 +135,7 @@ ADAPTER_URL: http://onix-bap:8081/bap/caller` },
     { q: 'What does context.try: true on /cancel do?', o: ['Retries it', 'Previews the outcome without changing anything', 'Forces cancellation'], a: 1, why: 'Preview, then commit.' },
     { q: 'A delivery quote offers two speeds. How do you choose?', o: ['By the performance id in /init', 'By editing the price'], a: 0, why: 'Alternative performances have their own id and serviceLevel.' }],
   lab: 'code:buyer',
-  sources: [`${SF}/pattern.yaml`, `${SF}/examples/init.json`, `${CX}/variant.yaml`, `${RA}bap-application/`, HB]
+  sources: [`${SF}/pattern.yaml`, 'examples/release2/flows/trade/patterns/storefront/v1/init.json', `${CX}/variant.yaml`, `${RA}bap-application/`, HB]
 },
 {
   id: 'seller', title: 'Building the seller side', minutes: 16,
@@ -162,7 +162,7 @@ ADAPTER_URL: http://onix-bap:8081/bap/caller` },
     { q: 'How do you report out of stock at /select?', o: ['HTTP 500', 'on_select carrying error', 'Silence'], a: 1, why: 'Business failures travel in the callback.' },
     { q: 'Partial cancellation leaves the contract…', o: ['CANCELLED', 'ACTIVE', 'DRAFT'], a: 1, why: 'Only the cancelled commitments close.' }],
   lab: 'code:seller',
-  sources: [`${SF}/pattern.yaml`, `${CX}/variant.yaml`, `${SF}/examples/on_select.json`, `${RA}bpp-application/`, HB]
+  sources: [`${SF}/pattern.yaml`, `${CX}/variant.yaml`, 'examples/release2/flows/trade/patterns/storefront/v1/on_select.json', `${RA}bpp-application/`, HB]
 },
 {
   id: 'changes', title: 'Cancellation and order changes', minutes: 12,
@@ -177,7 +177,7 @@ ADAPTER_URL: http://onix-bap:8081/bap/caller` },
 <tr><td>Seller</td><td>on_update, unasked</td><td>as above, no buyer fee</td></tr></table>
 <p>{ION} Cancelling some units of one line is an <code>update</code>, not a cancellation. {ION} The variant applies after <code>on_confirm</code> and before delivery.</p>
 <p class="warn">The specifications disagree on the latest point: the Storefront <code>pattern.yaml</code> window says <code>on_status[DISPATCHED]</code>, while the cancellation variant says any time before a terminal state. The offer's own policy decides whether a particular cancellation is allowed.</p>
-<p>Returns and return-to-origin are not included as reviewed Release 2 flows, and there is no substitution flow. Do not build them from guesswork.</p>`,
+<p>{ION} The Storefront examples also include a normal return and a substitution. These lessons do not cover them yet. There are no return-to-origin examples, so do not build that from guesswork.</p>`,
   example: { ex: 'cancellation/cancel_partial', pick: 'message', caption: 'A partial cancellation names the commitments.' },
   developer: ['Buyer: show fee and refund before committing.', 'Seller: apply the offer’s policy, recompute price, allocations and refund.'],
   infrastructure: ['ONIX carries and validates the messages. It computes nothing.'],
@@ -187,9 +187,9 @@ ADAPTER_URL: http://onix-bap:8081/bap/caller` },
   check: [
     { q: 'Refund in a buyer full cancellation equals…', o: ['the amount minus cancellation fees', 'always the full amount', 'the delivery charge'], a: 0, why: 'refundAmount = amount − fees.' },
     { q: 'After a rejected cancellation, can the buyer try again?', o: ['No', 'Yes, with a new messageId'], a: 1, why: 'The error closed only that message.' },
-    { q: 'Is there a substitution flow in Release 2?', o: ['Yes', 'No'], a: 1, why: 'Not among the reviewed flows.' }],
+    { q: 'Which of these has no example messages in Release 2?', o: ['Return', 'Substitution', 'Return-to-origin'], a: 2, why: 'The Storefront examples include a return and a substitution, but no return-to-origin.' }],
   lab: 'txn:cancel-partial',
-  sources: [`${CX}/variant.yaml`, `${CX}/examples/cancel_partial.json`, `${CX}/examples/on_cancel_rejected.json`, `${SF}/pattern.yaml`]
+  sources: [`${CX}/variant.yaml`, 'examples/release2/flows/trade/variants/cancellation/v1/cancel_partial.json', 'examples/release2/flows/trade/variants/cancellation/v1/on_cancel_rejected.json', `${SF}/pattern.yaml`]
 },
 {
   id: 'support', title: 'Grievances and reconciliation', minutes: 14,
@@ -201,15 +201,15 @@ ADAPTER_URL: http://onix-bap:8081/bap/caller` },
  → support RESOLUTION_DECIDED (only if explicit agreement is needed)
  → on_support ACTION_COMPLETED → on_support RESOLVED</code></pre>
 <p>{ION} Returns and cancellations within policy use update and cancel, not support. Agreeing a resolution moves no money; the refund runs through settlement.</p>
-<p><b>Reconciliation</b>: once settlement is due, either side sends <code>/reconcile</code>; the other answers <code>/on_reconcile</code> with <code>accord</code> true or false per settlement. Agreed settlements go to SEAM, ION's settlement assurance step, which verifies funds and accounts before the payment provider pays out. Disputed or pending ones are sent again with the same <code>transactionId</code> and a new <code>messageId</code>.</p>`,
-  example: { ex: 'storefront/on_reconcile', pick: 'message.settlementSummary', caption: 'The counterparty’s totals.' },
+<p><b>Reconciliation</b>: once settlement is due, either side can start. It takes three messages: one side proposes the figures, the other responds with <code>accord</code> true or false per settlement, and the first side reaffirms what was accepted. The seller side starts with <code>/on_reconcile</code>; the buyer side starts with <code>/reconcile</code>. Agreed settlements go to SEAM, ION's settlement assurance step, which verifies funds and accounts before the payment provider pays out. Disputed or pending ones can be proposed again with the same <code>transactionId</code> and a new <code>messageId</code>.</p>`,
+  example: { ex: 'storefront/on_reconcile', pick: 'message.settlementSummary', caption: 'The totals in the seller’s proposal.' },
   developer: ['Grievance case store and SLA timers.', 'A ledger that can reproduce commission and net payable for every order.', 'Resend logic for disputed settlements only.'],
   infrastructure: ['ONIX validates /reconcile when ion-additional.yaml is configured. SEAM and the payment provider move money.'],
   mistakes: ['Treating an accepted resolution as a refund already paid.', 'Resending agreed settlements.', 'Using IONSettlementReconciliation inside order messages; it belongs only in reconcile.'],
   advanced: `<p>A BPP can open a seller grievance with an unsolicited <code>on_support</code>. The flow calls this an ION rule pending Beckn approval.</p>`,
   exercise: { type: 'order', prompt: 'Order a grievance.', items: ['support: OPENED', 'on_support: ACKNOWLEDGED', 'on_support: RESOLUTION_PROPOSED', 'support: RESOLUTION_DECIDED', 'on_support: ACTION_COMPLETED', 'on_support: RESOLVED'], why: 'Open, acknowledge, propose, decide, execute, resolve.' },
   check: [
-    { q: 'accord: false means…', o: ['that settlement is disputed or pending', 'the order is cancelled', 'payment succeeded'], a: 0, why: 'The reason is in dispute.' },
+    { q: 'accord: false means…', o: ['the counterparty does not agree that settlement’s figures', 'the order is cancelled', 'payment succeeded'], a: 0, why: 'The reason is in dispute.' },
     { q: 'Which schema carries reconciliation figures?', o: ['IONPayment', 'IONSettlementReconciliation', 'IONGrievance'], a: 1, why: 'IONPayment is for order messages.' },
     { q: 'Where is /reconcile defined?', o: ['ion-beckn.yaml', 'ion-additional.yaml'], a: 1, why: 'It is an ION addition.' }],
   lab: 'txn:grievance',
