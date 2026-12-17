@@ -135,7 +135,7 @@ jobs:
             id="$(echo "$id" | xargs)"
             pattern="^${ctx}/"
             case "$id" in
-              # index.html is served from the bucket, not baked into the image.
+              # index.html and learn/ are served from the bucket, not baked into the image.
               ion-landing-page) pattern="^ion-landing-page/(Dockerfile\.cloud|nginx\.conf\.template|env\.sh)$" ;;
             esac
             if touched "$pattern"; then
@@ -152,7 +152,7 @@ jobs:
           done
 
           landing_files=false
-          touched '^ion-landing-page/index\.html$' && landing_files=true
+          touched '^ion-landing-page/(index\.html$|learn/)' && landing_files=true
 
           # The SPAs: source dir -> folder in the frontends bucket.
           frontends="[]"
@@ -256,6 +256,10 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
       - name: Upload index.html
         run: gcloud storage cp ion-landing-page/index.html "gs://$PROJECT_ID-ion-landing-page-static/index.html"
+      # no-cache so a browser never mixes modules from two releases. Files
+      # removed from learn/ stay in the bucket until deleted by hand.
+      - name: Upload Learn ION
+        run: gcloud storage cp -r --cache-control=no-cache ion-landing-page/learn "gs://$PROJECT_ID-ion-landing-page-static/"
 
   frontend-files:
     name: Upload ${{ matrix.app.dir }} files

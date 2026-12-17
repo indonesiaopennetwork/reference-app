@@ -238,6 +238,21 @@ server {
         error_page 404 = /__oleh_oleh_index_fallback;
     }
 
+    # Learn ION (ion-landing-page/learn/, uploaded to the bucket as learn/).
+    # Its index.html needs the same explicit fetch as the root; without these,
+    # /learn/ would 404 in GCS and fall back to the demo page. Everything
+    # under learn/ is served by the general location below.
+    location = /learn {
+        absolute_redirect off;
+        return 301 /learn/;
+    }
+
+    location = /learn/ {
+        proxy_pass https://storage.googleapis.com/${ION_LANDING_PAGE_BUCKET}/learn/index.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
     # GCS has no real "index" concept for a bare bucket-root request --
     # fetch the index.html object explicitly.
     location = / {
