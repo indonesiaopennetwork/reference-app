@@ -74,6 +74,7 @@ tasks:
         sh: cd terraform && terraform output -raw ion_landing_page_bucket
     cmds:
       - gsutil cp ion-landing-page/index.html "gs://{{.ION_LANDING_PAGE_BUCKET}}/index.html"
+      - gsutil -h "Cache-Control:no-cache" cp -r ion-landing-page/learn "gs://{{.ION_LANDING_PAGE_BUCKET}}/"
 
   deploy-frontend-files:
     desc: >-
