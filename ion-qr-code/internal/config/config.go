@@ -23,6 +23,14 @@ type Config struct {
 	// Blank turns the network API off. Env: NETWORK_PORT
 	NetworkPort string
 
+	// OnixQRURL, when set, is the address of qr-service's ONIX adapter
+	// (onix-qr) as seen from here, e.g. http://localhost:8089 for a sidecar.
+	// qr-service then passes /qr/seller/* and /qr/buyer/* on its public port
+	// to it unchanged, so apps' adapters reach onix-qr on qr-service's own
+	// address (Cloud Run gives a service one public port). Blank: no such
+	// paths (locally onix-qr is published on its own port). Env: ONIX_QR_URL
+	OnixQRURL string
+
 	DBHost     string
 	DBPort     string
 	DBName     string
@@ -132,6 +140,7 @@ func Load() (*Config, error) {
 		AppEnv:  getEnv("APP_ENV", "development"),
 
 		NetworkPort: os.Getenv("NETWORK_PORT"),
+		OnixQRURL:   strings.TrimRight(os.Getenv("ONIX_QR_URL"), "/"),
 
 		DBHost:     getEnv("DB_HOST", "localhost"),
 		DBPort:     getEnv("DB_PORT", "5442"),
@@ -230,6 +239,11 @@ func (c *Config) validate() error {
 	if c.NetworkPort != "" {
 		if port, err := strconv.Atoi(c.NetworkPort); err != nil || port < 1 || port > 65535 || c.NetworkPort == c.AppPort {
 			return fmt.Errorf("NETWORK_PORT must be a port number other than APP_PORT, got %q", c.NetworkPort)
+		}
+	}
+	if c.OnixQRURL != "" {
+		if _, err := originOf(c.OnixQRURL); err != nil {
+			return fmt.Errorf("ONIX_QR_URL must be an absolute http(s) URL, got %q", c.OnixQRURL)
 		}
 	}
 	for name, raw := range map[string]string{

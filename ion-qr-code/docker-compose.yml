@@ -56,6 +56,9 @@ services:
       # The network API (qr/* messages from buyer apps). Only onix-qr calls
       # it, over this compose network: the port is deliberately NOT published.
       NETWORK_PORT: "8099"
+      # /qr/seller/* and /qr/buyer/* on :8088 are passed on to onix-qr, as in
+      # the cloud (one public port there). onix-qr's own :8089 works too.
+      ONIX_QR_URL: http://onix-qr:8089
       APP_ENV: development
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DB_HOST: qr-postgres

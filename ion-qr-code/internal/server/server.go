@@ -61,6 +61,7 @@ func (l Limiters) All() []*ratelimit.Limiter {
 //	GET  /.well-known/assetlinks.json             → Android App Links (raw gin)
 //	GET  /spec/ion-qr.yaml                        → the QR network spec, for apps' ONIX adapters
 //	POST /api/v1/scans                            → idempotent, bot-filtered scan log
+//	ANY  /qr/seller/*, /qr/buyer/*                → passed on to onix-qr, when ONIX_QR_URL is set
 //
 // Packet reads, any app's packet (X-Service-Key or an admin token):
 //
@@ -105,6 +106,9 @@ func RegisterRoutes(svc *service.Service, cfg *config.Config, authn *auth.Authen
 
 	registerDeepLinkRoutes(svc.Router, cfg, pool, scans, svc, limiters)
 	svc.Router.GET("/spec/ion-qr.yaml", handleSpec)
+	if cfg.OnixQRURL != "" {
+		registerAdapterProxy(svc.Router, cfg.OnixQRURL)
+	}
 
 	v1 := svc.Router.Group("/api/v1")
 	registerScanRoutes(svc, v1, cfg, scans, limiters)

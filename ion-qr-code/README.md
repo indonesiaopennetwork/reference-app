@@ -160,6 +160,11 @@ buyer app  ─► its onix-bap ──signed as bapId──►  signature, schema
 `NETWORK_PORT` (8099 in compose, not published) turns the internal listener on. It must only be
 reachable by onix-qr, because it trusts the adapter's signature check.
 
+`ONIX_QR_URL` (compose: `http://onix-qr:8089`; Cloud Run: `http://localhost:8089`, the sidecar)
+makes qr-service pass `/qr/seller/*` and `/qr/buyer/*` on its public port to onix-qr unchanged, so
+apps' adapters reach onix-qr at qr-service's own address. Cloud Run publishes one port per
+service; locally onix-qr's own `:8089` works too. Blank: no such paths.
+
 Errors: `INVALID_CONTEXT` 400 · `UNAUTHORIZED`, `SIGNER_MISMATCH` 401 · `ACTION_NOT_ALLOWED`,
 `MERCHANT_MISMATCH`, `APP_BLOCKED`, `NOT_PACKET_OWNER` 403, plus the packet errors above. A message the adapter rejects comes back
 as a Beckn NACK (e.g. `SCH_FIELD_NOT_ALLOWED`).

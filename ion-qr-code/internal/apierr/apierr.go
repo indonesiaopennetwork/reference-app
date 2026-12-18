@@ -30,6 +30,7 @@ const (
 	MsgNetworkRequest      = 1014
 	MsgAppBlocked          = 1015
 	MsgAppConflict         = 1016
+	MsgAdapterUnreachable  = 1017
 )
 
 // Error codes (wscutils "errcode"). Domain codes follow the spec's
@@ -62,6 +63,8 @@ const (
 	ErrAppNotFound = "APP_NOT_FOUND" // 404
 	ErrAppExists   = "APP_EXISTS"    // 409: an app with that id exists already
 	ErrDefaultApp  = "DEFAULT_APP"   // 409: the default app is set by qr-service's settings
+	// The adapter proxy (ONIX_QR_URL).
+	ErrAdapterUnreachable = "ADAPTER_UNREACHABLE" // 502: onix-qr didn't answer
 )
 
 // Init configures alya's validation-tag mapping. Call once at startup,
