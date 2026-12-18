@@ -4,7 +4,12 @@
 # does it: build the image, push it to Artifact Registry tagged with the
 # commit, then `gcloud run services update --image` (Terraform ignores image
 # changes on purpose -- see terraform/README.md "Code change in any service").
-#   - A change under <app>/db/migrations runs that app's migration job first.
+#   - A change under <app>/db/migrations runs that app's migration job first
+#     (bap-application, bpp-application, ion-qr-code -> migrate-qr).
+#   - qr-service (ion-qr-code/) and its onix-qr sidecar (onix-qr/, plus the QR
+#     spec ion-qr-code/spec/ baked into it) are both containers of the
+#     qr-service Cloud Run service. A container terraform hasn't added yet is
+#     skipped with a warning.
 #   - A change to ion-landing-page/index.html uploads it to its GCS bucket.
 #   - A change under bap-frontend/, bpp-frontend/ or oleh-oleh-frontend/
 #     builds that app and uploads it to the frontends GCS bucket (cn/, pn/
@@ -41,7 +46,7 @@ on:
         type: boolean
         default: false
       run_migrations:
-        description: Run both migration jobs
+        description: Run every migration job (bap, bpp, qr)
         type: boolean
         default: false
       apply_app_settings_only:
@@ -116,6 +121,8 @@ jobs:
           landing-page|landing-page|Dockerfile|landing-page|landing-page:landing-page
           ion-landing-page|ion-landing-page|Dockerfile.cloud|ion-landing-page|ion-landing-page:ion-landing-page
           discovery-service|discovery-service|Dockerfile|discovery-service|discovery-service:discovery-service
+          qr-service|ion-qr-code|Dockerfile|qr-service|qr-service:qr-service
+          onix-qr|.|onix-qr/Dockerfile|onix-qr|qr-service:onix-qr
           otel-collector|otel-collector|Dockerfile|otel-collector|beckn-onix-bap:otel-collector beckn-onix-bpp:otel-collector
           '
 
@@ -136,7 +143,9 @@ jobs:
             pattern="^${ctx}/"
             case "$id" in
               # index.html and learn/ are served from the bucket, not baked into the image.
-              ion-landing-page) pattern="^ion-landing-page/(Dockerfile\.cloud|nginx\.conf\.template|env\.sh)$" ;;
+              ion-landing-page) pattern="^ion-landing-page/(Dockerfile\.cloud|nginx\.conf\.template|qr-domain\.(conf\.template|sh)|env\.sh)$" ;;
+              # Built from the repo root: its own folder and the QR spec it bakes in.
+              onix-qr) pattern="^(onix-qr/|ion-qr-code/spec/)" ;;
             esac
             if touched "$pattern"; then
               services="$(jq -c --arg id "$id" --arg ctx "$ctx" --arg df "$dockerfile" --arg image "$image" --arg targets "$targets" \
@@ -144,10 +153,12 @@ jobs:
             fi
           done <<<"$catalog"
 
+          # Migration jobs: job suffix|source dir|migrate image name
           migrations="[]"
-          for app in bap bpp; do
-            if [ "$RUN_MIGRATIONS" = "true" ] || touched "^${app}-application/db/migrations/"; then
-              migrations="$(jq -c --arg app "$app" '. + [$app]' <<<"$migrations")"
+          for m in bap:bap-application:bap-application-migrate bpp:bpp-application:bpp-application-migrate qr:ion-qr-code:qr-service-migrate; do
+            IFS=: read -r app dir image <<<"$m"
+            if [ "$RUN_MIGRATIONS" = "true" ] || touched "^${dir}/db/migrations/"; then
+              migrations="$(jq -c --arg app "$app" --arg dir "$dir" --arg image "$image" '. + [{app: $app, dir: $dir, image: $image}]' <<<"$migrations")"
             fi
           done
 
@@ -171,20 +182,20 @@ jobs:
           {
             echo "### Deploy plan for \`$(git rev-parse --short HEAD)\`"
             echo "- Services: $(jq -r 'map(.id) | if length == 0 then "none" else join(", ") end' <<<"$services")"
-            echo "- Migrations: $(jq -r 'if length == 0 then "none" else map("migrate-" + .) | join(", ") end' <<<"$migrations")"
+            echo "- Migrations: $(jq -r 'if length == 0 then "none" else map("migrate-" + .app) | join(", ") end' <<<"$migrations")"
             echo "- Landing page files: $landing_files"
             echo "- Frontend files: $(jq -r 'map(.dir) | if length == 0 then "none" else join(", ") end' <<<"$frontends")"
           } >> "$GITHUB_STEP_SUMMARY"
 
   migrate:
-    name: Migrate ${{ matrix.app }}
+    name: Migrate ${{ matrix.migration.app }}
     needs: changes
     if: needs.changes.result == 'success' && needs.changes.outputs.migrations != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
       matrix:
-        app: ${{ fromJSON(needs.changes.outputs.migrations) }}
+        migration: ${{ fromJSON(needs.changes.outputs.migrations) }}
     steps:
       - uses: actions/checkout@v4
       - uses: google-github-actions/auth@v2
@@ -195,15 +206,15 @@ jobs:
       - name: Build and push the migration image
         run: |
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          image="$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/${{ matrix.app }}-application-migrate:${{ needs.changes.outputs.tag }}"
-          docker build -t "$image" -f "${{ matrix.app }}-application/Dockerfile.migrate" "${{ matrix.app }}-application"
+          image="$REGION-docker.pkg.dev/$PROJECT_ID/$REPO/${{ matrix.migration.image }}:${{ needs.changes.outputs.tag }}"
+          docker build -t "$image" -f "${{ matrix.migration.dir }}/Dockerfile.migrate" "${{ matrix.migration.dir }}"
           docker push "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
-      - name: Run migrate-${{ matrix.app }}
+      - name: Run migrate-${{ matrix.migration.app }}
         run: |
-          gcloud run jobs update "migrate-${{ matrix.app }}" --project="$PROJECT_ID" --region="$REGION" \
+          gcloud run jobs update "migrate-${{ matrix.migration.app }}" --project="$PROJECT_ID" --region="$REGION" \
             --container=migrate --image="$IMAGE"
-          gcloud run jobs execute "migrate-${{ matrix.app }}" --project="$PROJECT_ID" --region="$REGION" --wait
+          gcloud run jobs execute "migrate-${{ matrix.migration.app }}" --project="$PROJECT_ID" --region="$REGION" --wait
 
   deploy:
     name: Deploy ${{ matrix.service.id }}
@@ -238,6 +249,13 @@ jobs:
           for target in ${{ matrix.service.targets }}; do
             service="${target%%:*}"; container="${target##*:}"
             echo "==> $service (container $container)"
+            # A sidecar terraform hasn't added yet (e.g. onix-qr before the
+            # apply in terraform/README.md "qr-service") can't be updated.
+            if ! gcloud run services describe "$service" --project="$PROJECT_ID" --region="$REGION" --format=json \
+                | jq -e --arg c "$container" '.spec.template.spec.containers | any(.name == $c)' >/dev/null; then
+              echo "::warning::$service has no container $container yet: skipped. Apply terraform, then run this deploy again."
+              continue
+            fi
             gcloud run services update "$service" --project="$PROJECT_ID" --region="$REGION" \
               --container="$container" --image="$IMAGE"
           done

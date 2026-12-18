@@ -616,6 +616,7 @@ terraform output zitadel_domain_dns_records
 
 `ion-qr-code/` runs as the Cloud Run service `qr-service` (port 8088) with:
 
+- its ONIX adapter `onix-qr` as a sidecar (see "Network API" below);
 - its database `qr_db` on the shared Cloud SQL instance, reached through a `cloudsql-proxy` sidecar;
 - the `migrate-qr` job for its schema;
 - five secrets that Terraform generates itself: `qr-ip-hash-secret`, `qr-bap-service-key`,
@@ -623,19 +624,22 @@ terraform output zitadel_domain_dns_records
 
 `bap` gets `QR_SERVICE_URL`, `QR_SERVICE_KEY` and `QR_COVERAGE_KEY` (plus
 `QR_ADMIN_TOKEN` in staging), which turn on its `/api/v1/qr` routes, used by
-the buyer app's QR page and by the Oleh-oleh console (oleh-oleh-frontend,
-served at `/tsp/remiges/oleh-oleh/`). Flow and APIs:
+the reference buyer app's QR cart (`/tsp/remiges/cn/packet`) and by the ION QR
+app (oleh-oleh-frontend, served at `/qr-console/`: the console, and Oleh-oleh,
+the no-login QR checkout, at `/qr-console/order`). Flow and APIs:
 [docs/qr-checkout.md](../docs/qr-checkout.md), [ion-qr-code/README.md](../ion-qr-code/README.md).
 
 | File | What |
 |---|---|
-| `cloud-run-qr-service.tf` | the service and all its env vars |
+| `cloud-run-qr-service.tf` | the service, its onix-qr sidecar and all their env vars |
 | `cloud-run-jobs.tf` | `migrate-qr` |
 | `sql.tf` | `google_sql_database.qr` |
 | `secrets.tf` | `random_password.qr_*` + secret versions |
 | `cloud-run-bap.tf` | bap's `QR_*` env vars |
 | `iam-invoker.tf` | public invoker (scans are unauthenticated) |
 | `domain-mapping.tf` | optional mapping of `qr_domain` to ion-landing-page, only when it is set |
+| `cloud-run-onix-bap.tf`, `cloud-run-onix-bpp.tf` | `QR_SERVICE_URL`: where the reference apps' adapters send `qr/*` messages |
+| `images.tf` | `onix_qr` |
 
 **QR URL.** Every QR image encodes `PUBLIC_BASE_URL/p/<id>`. Without a QR
 domain that is `https://qr-service-<project number>.<region>.run.app` (see
@@ -643,16 +647,17 @@ domain that is `https://qr-service-<project number>.<region>.run.app` (see
 run.app URL, and it keeps working while the service exists. Switch before
 printing QRs for real use.
 
-**QR domain (`qr_domain`, e.g. `qr.ion.id`).** One host for the Oleh-oleh
-console and the scan links. It maps to ion-landing-page, whose nginx
+**QR domain (`qr_domain`, e.g. `qr.ion.id`).** One host for the ION QR app
+and the scan links. It maps to ion-landing-page, whose nginx
 (`ion-landing-page/qr-domain.conf.template`, added at start-up by
 `qr-domain.sh` only when `QR_DOMAIN` is set) serves:
 
 | Path | Goes to |
 |---|---|
 | `/p/<id>`, `/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`, `/api/v1/scans` | qr-service |
+| `/qr/seller/`, `/qr/buyer/`, `/spec/ion-qr.yaml` | qr-service (apps' ONIX adapters, see "Network API") |
 | `/api/` | bap (the console's API) |
-| everything else | the console, at the root, in access-key mode (as `/qr-console/`) |
+| everything else | the ION QR app, at the root (as `/qr-console/`) |
 
 The switch takes two applies, so nothing points at the domain before it works:
 
@@ -686,18 +691,96 @@ subject, not the real user. The token lives only in Secret Manager and
 Terraform state. qr-service is public, so anyone holding the token can call its
 admin API directly. Don't use staging for real users or real QR printing.
 
-**Console without Zitadel (`/qr-console/`).** The same Oleh-oleh console is
-also served at `https://<ion_landing_page_domain>/qr-console/`
-(`terraform output qr_console_url`). There it doesn't send you to the Zitadel
-login. It asks for a shared access key instead: the Terraform-generated
+**The ION QR app (`/qr-console/`).** The console is served at
+`https://<ion_landing_page_domain>/qr-console/`
+(`terraform output qr_console_url`). It has no Zitadel login. It asks for a
+shared access key instead: the Terraform-generated
 `qr-console-key` secret, which bap reads as `QR_CONSOLE_KEY`. Read the key with
 `gcloud secrets versions access latest --secret=qr-console-key --project=<project>`.
 The console checks it with bap, keeps it for the browser session, and sends it
 as `X-QR-Console-Key`. bap then calls qr-service with `QR_ADMIN_TOKEN`, so this
 works only in staging. In production bap answers `QR_ADMIN_TOKEN_REQUIRED`.
-The Zitadel console at `/tsp/remiges/oleh-oleh/` is unchanged. Anyone holding
+The old address `/tsp/remiges/oleh-oleh/` redirects to `/qr-console/`, keeping
+the rest of the link. `/qr-console/order?packet_id=…` is Oleh-oleh, the public
+QR checkout (no key), where the scan page sends buyers. Anyone holding
 the key can manage packets, and all their changes are logged as "dev admin".
 Locally the same console runs at `http://localhost:3005` (key `dev-console-key`).
+
+**Network API (onix-qr).** Seller apps make QR packets and buyer apps read
+them with signed `qr/*` messages, sent through their own ONIX adapter like any
+other Beckn message (partner guide: `qr-call-flow/ion-qr-network-api.openapi.yaml`,
+outside this repo). They reach qr-service's own address:
+
+| Path | From |
+|---|---|
+| `{qr-service}/qr/seller/` | seller apps' onix-bpp caller (create, update, publish, pause, retire, delete, list, get packets, get the QR image) |
+| `{qr-service}/qr/buyer/` | buyer apps' onix-bap caller (get a packet) |
+| `{qr-service}/spec/ion-qr.yaml` | both adapters load it as an auxiliary spec |
+
+`{qr-service}` is the run.app URL, or the QR domain once live. qr-service
+passes `/qr/seller/` and `/qr/buyer/` to the `onix-qr` sidecar
+(`ONIX_QR_URL=http://localhost:8089`; Cloud Run publishes only one port).
+onix-qr looks the signer up in DeDi, checks the signature and the message and
+forwards it to qr-service's network API on `localhost:8099` (`NETWORK_PORT`),
+which nothing outside the service can reach. Its answers are unsigned: the QR
+service has no DeDi entry, and callers' adapters only log a warning. onix-qr
+uses the shared Redis (`redis.tf`) as its key cache.
+
+This repo's own apps use it too: `onix-bpp` routes the seller app's "QR
+Packets" tab, and `onix-bap` the buyer side, to `QR_SERVICE_URL` (both set to
+qr-service's run.app URL). The bap itself still reads packets directly
+(`QR_SERVICE_URL` + `QR_SERVICE_KEY`); `QR_VIA_ADAPTER=true` on bap would switch
+it to the network path.
+
+**The scan page.** `/p/<id>` lists the buyer apps: Oleh-oleh (the default app,
+`TENANT_NAME`/`TENANT_WEB_BASE_URL`, i.e. `{qr_console_url}order`) and every
+app added on the console's Apps page with a web address. To list the reference
+buyer app there, add it on the Apps page: id `<bap_id>`, name "ION Reference
+BAP", web address `https://<ion_landing_page_domain>/tsp/remiges/cn/packet`.
+
+### Rolling out the network API on a running deployment (one time)
+
+For a deployment that already runs qr-service (the steps below this section).
+In this order, so scans keep working at every step:
+
+1. **Merge to main.** The deploy workflow runs `migrate-qr` (migrations
+   006-008, additive only), then rolls out qr-service, bap, bpp, onix-bap,
+   onix-bpp, ion-landing-page, landing-page and the three frontends. onix-qr is
+   skipped with a warning: the service has no such container yet. Until step 3
+   the adapters' `QR_SERVICE_URL` is a placeholder, so only the seller app's
+   "QR Packets" tab doesn't work yet; scans open the scan page, and its button
+   reaches Oleh-oleh through the old console address's redirect.
+2. **Push the onix-qr image** terraform will start the sidecar from:
+   `task deploy:build-qr PROJECT_ID=<project> REGION=<region>` (builds and
+   pushes `qr-service`, `qr-service-migrate` and `onix-qr`, tag `latest`).
+3. **Apply.** Review, then apply:
+   ```bash
+   cd terraform
+   terraform apply \
+     -target=google_cloud_run_v2_service.qr_service \
+     -target=google_cloud_run_v2_service.onix_bap \
+     -target=google_cloud_run_v2_service.onix_bpp \
+     -target=google_cloud_run_v2_service.ion_landing_page \
+     -target=google_cloud_run_v2_service.landing_page \
+     -target=null_resource.wire_service_urls
+   ```
+   qr-service gets the onix-qr sidecar, `NETWORK_PORT`, `ONIX_QR_URL` and its
+   default app "Oleh-oleh" (`{qr_console_url}order`); the adapters get
+   `QR_SERVICE_URL`; ion-landing-page sends the buyer app's old QR links to the
+   ION QR app; landing-page loses its Oleh-oleh card's URL.
+   Keep `null_resource.wire_service_urls` in the list: applying onix-bap and
+   onix-bpp puts their `BAP_URL`/`BPP_URL` back to the placeholder, and it
+   patches them again (cloud-run-wiring.tf).
+4. **Check.**
+   - `curl -s {qr-service}/spec/ion-qr.yaml | head -3` shows the spec.
+   - `curl -si -X POST {qr-service}/qr/buyer/qr/get_packet -d '{}'` answers
+     from onix-qr (a NACK for the missing signature), not a 404.
+   - The seller app's "QR Packets" tab lists packets; a new one opens its scan
+     page with an "Oleh-oleh" button that opens `/qr-console/order`.
+5. **List the reference buyer app** on the scan page (see "The scan page").
+
+Packets made before this change were made by the console with the old,
+name-matched items; the plan is to discard them (delete them in the console).
 
 ### Adding qr-service to a running deployment (manual steps)
 
@@ -796,11 +879,12 @@ If something fails:
 
 | When | Do |
 |---|---|
-| qr-service code changed | `task redeploy:qr-service` |
+| qr-service code changed | `task redeploy:qr-service` (or merge to main: the deploy workflow does it) |
+| onix-qr changed (`onix-qr/`, or the QR spec `ion-qr-code/spec/`) | `task redeploy:onix-qr` (or merge to main) |
 | New migration in `ion-qr-code/db/migrations` | `task redeploy:migrate-qr`, then `task redeploy:qr-service` |
 | Rotate the shared admin token | `cd terraform && terraform apply -replace=random_password.qr_admin_token`, then `task redeploy:qr-service` **and** `task redeploy:bap`. Both must restart to read the new `latest` version. |
 | Rotate the console access key | `cd terraform && terraform apply -replace=random_password.qr_console_key -target=google_secret_manager_secret_version.qr_console_key`, then `task redeploy:bap`. Open consoles ask for the new key on their next call. |
-| A frontend's runtime URL changed in Terraform (e.g. landing-page's `QR_URL`, the Oleh-oleh card's link, or ion-landing-page's `QR_FRONTEND_URL`) | `cd terraform && terraform apply -target=google_cloud_run_v2_service.landing_page -target=google_cloud_run_v2_service.ion_landing_page`. The deploy workflow only rolls out images, so env changes need this apply. Until then the landing page works out Oleh-oleh's link from its own address (`<its path>/oleh-oleh`, see landing-page/src/config.js) instead of using `http://localhost:3004`. |
+| A frontend's runtime URL changed in Terraform (e.g. ion-landing-page's `QR_FRONTEND_URL`, the ION QR app's address) | `cd terraform && terraform apply -target=google_cloud_run_v2_service.landing_page -target=google_cloud_run_v2_service.ion_landing_page`. The deploy workflow only rolls out images, so env changes need this apply. |
 | Custom QR domain (before printing real QRs) | See "QR domain" above: map it with `qr_domain`, add the DNS record from `terraform output qr_domain_dns_records`, then set `qr_domain_live = true` once it answers |
 
 ### Switching qr-service to production

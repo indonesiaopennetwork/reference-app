@@ -355,7 +355,7 @@ tasks:
   # ───────────────────────────────────────────────────────────────────────
 
   deploy:build-qr:
-    desc: "qr-service: build and push only its two images (tag latest). Usage: task deploy:build-qr PROJECT_ID=... REGION=..."
+    desc: "qr-service: build and push only its images -- qr-service, qr-service-migrate and its onix-qr sidecar (tag latest). Usage: task deploy:build-qr PROJECT_ID=... REGION=..."
     requires:
       vars: [PROJECT_ID, REGION]
     vars:
@@ -367,6 +367,9 @@ tasks:
       - docker push {{.REGISTRY}}/qr-service:latest
       - docker build -t {{.REGISTRY}}/qr-service-migrate:latest -f Dockerfile.migrate .
       - docker push {{.REGISTRY}}/qr-service-migrate:latest
+      # onix-qr is built from the repo root: it bakes in ion-qr-code/spec/ion-qr.yaml.
+      - docker build -t {{.REGISTRY}}/onix-qr:latest -f ../onix-qr/Dockerfile ..
+      - docker push {{.REGISTRY}}/onix-qr:latest
 
   deploy:qr-prereqs:
     desc: >-
@@ -742,6 +745,12 @@ tasks:
       - task: _redeploy-service
         vars: {CONTEXT_DIR: ion-qr-code, IMAGE: qr-service, SERVICE: qr-service, CONTAINER: qr-service}
 
+  redeploy:onix-qr:
+    desc: Rebuild, push, and redeploy ONLY onix-qr (qr-service's ONIX adapter sidecar).
+    cmds:
+      - task: _redeploy-service
+        vars: {CONTEXT_DIR: ., IMAGE: onix-qr, DOCKERFILE: onix-qr/Dockerfile, SERVICE: qr-service, CONTAINER: onix-qr}
+
   redeploy:migrate-qr:
     desc: Rebuild, push, update, and run the qr-service migration job.
     cmds:
@@ -775,3 +784,4 @@ tasks:
       - task: redeploy:ion-landing-page
       - task: redeploy:discovery-service
       - task: redeploy:qr-service
+      - task: redeploy:onix-qr
