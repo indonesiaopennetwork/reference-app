@@ -6,10 +6,9 @@ import { checkConsoleKey } from './qr/api.js';
 import { Button } from './qr/ui.jsx';
 import jadestaLogo from './assets/jadesta.jpg';
 
-// KeyPrompt opens the console in access-key mode (the /qr-console/ URL,
-// config.accessMode 'key'): instead of a Zitadel login, the user types the
-// shared access key, the BAP's QR_CONSOLE_KEY. It is checked against the BAP
-// before being kept for this browser session.
+// KeyPrompt opens the console: the user types the shared access key, the
+// BAP's QR_CONSOLE_KEY. It is checked against the BAP before being kept for
+// this browser session.
 export default function KeyPrompt() {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);

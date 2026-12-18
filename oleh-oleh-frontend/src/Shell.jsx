@@ -1,17 +1,15 @@
-import { KeyRound, LayoutGrid, LogOut } from 'lucide-react';
-import { keyMode, logout, profileName } from './auth.js';
-import { config } from './config.js';
+import { KeyRound, LogOut } from 'lucide-react';
+import { logout } from './auth.js';
 import jadestaLogo from './assets/jadesta.jpg';
 
 // Shell is the app frame, as the ION QR Studio design: a sidebar with the
-// Jadesta logo, "ION QR Studio", the console's sections, and at its foot who is
-// signed in with "All apps" (back to landing-page's app picker) and Log out.
+// Jadesta logo, "ION QR Studio", the console's sections, and at its foot the
+// access key in use with Log out (forgets the key).
 // Below lg the sidebar becomes a bar across the top.
 //   nav: [{ label, href, active, onClick }]
 const FOOT_BUTTON = 'inline-flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full border border-edge bg-white px-3 text-[13px] font-semibold text-navy no-underline transition-colors hover:bg-pick';
 
 export default function Shell({ nav, children }) {
-  const name = profileName();
   return (
     <div className="min-h-screen lg:flex">
       <aside className="border-b border-line bg-mist lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[208px] lg:shrink-0 lg:flex-col lg:border-b-0 lg:border-r print:hidden">
@@ -28,21 +26,14 @@ export default function Shell({ nav, children }) {
               </a>
             ))}
           </nav>
-          {/* Who is signed in, and the way out: the sidebar's foot. */}
+          {/* The access key in use, and the way out: the sidebar's foot. */}
           <div className="ml-auto flex items-center gap-2 lg:mt-auto lg:ml-0 lg:flex-col lg:items-stretch lg:rounded-xl lg:border lg:border-line lg:bg-white lg:p-3">
             <div className="hidden min-w-0 lg:block">
-              <p className="truncate text-xs font-bold text-ink">{keyMode ? 'Access key' : (name || 'Signed in')}</p>
-              <p className="text-xs text-grey">{keyMode ? 'Shared console' : 'Oleh-oleh creator'}</p>
+              <p className="truncate text-xs font-bold text-ink">Access key</p>
+              <p className="text-xs text-grey">Shared console</p>
             </div>
-            {keyMode && <KeyRound className="h-4 w-4 text-grey lg:hidden" aria-hidden="true" />}
+            <KeyRound className="h-4 w-4 text-grey lg:hidden" aria-hidden="true" />
             <div className="flex gap-2">
-              {/* The app picker is behind the Zitadel login: not offered
-                  in access-key mode. */}
-              {!keyMode && (
-                <a href={config.landingPageUrl} title="Choose another app" className={FOOT_BUTTON}>
-                  <LayoutGrid className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">All apps</span>
-                </a>
-              )}
               <button type="button" onClick={logout} title="Log out" className={FOOT_BUTTON}>
                 <LogOut className="h-[15px] w-[15px]" /> <span className="hidden sm:inline">Log out</span>
               </button>
