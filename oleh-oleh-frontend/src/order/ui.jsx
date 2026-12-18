@@ -1,4 +1,4 @@
-// Small presentational pieces for the QR buyer page, in the ION QR
+// Small presentational pieces for the Oleh-oleh page, in the ION QR
 // traveller-journey style: navy pill buttons, quiet bordered cards.
 import { Loader2, X } from 'lucide-react';
 

@@ -2,16 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2, AlertCircle, RefreshCw, ChevronRight, Star, ArrowLeft, XCircle, LifeBuoy, Clock, Copy, Check, Gift, Store, Truck, Plane, Share2,
 } from 'lucide-react';
-import { LANGS, useI18n } from '../i18n.jsx';
-import { basePath, captureTokenFromUrl, getToken } from '../auth.js';
+import { LANGS, useI18n } from './i18n.jsx';
+import { basePath } from '../auth.js';
 import { qrApi, QrError } from './api.js';
 import { formatDistance, packetCity, rupiah } from './domain.js';
 import { Alert, Button, Card, Field, Spinner } from './ui.jsx';
 import { cx, inputClass } from './styles.js';
 import wonderfulIndonesia from '../assets/wonderful-indonesia.png';
 
-// The page a buyer lands on after scanning a packet QR: qr-service redirects
-// {bap-frontend}/?packet_id=…&scan_id=… here. No login needed. It follows
+// Oleh-oleh: ION QR's own checkout. A buyer who picks Oleh-oleh on the scan
+// page lands here, on <ION QR app>/order?packet_id=…&scan_id=… No login
+// needed. (It came from bap-frontend: Oleh-oleh is part of ION QR, not of
+// the reference buyer app.) It follows
 // the ION QR traveller journey: Yours → Receive → Pay → Enjoy.
 //   1. Yours   - resolve finds the packet's merchant (or nearby shops for
 //                older packets: the buyer picks one); the packet opens with
@@ -41,26 +43,14 @@ function writeJSON(storage, key, value) {
   try { value == null ? storage.removeItem(key) : storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ }
 }
 
-// The Oleh-oleh console (oleh-oleh-frontend), whose scan simulator runs this
-// page in a frame. Same origin as this app in the cloud, another port locally.
-// Two URLs serve it: the Zitadel-login one (QR_CONSOLE_URL) and the
-// access-key one (QR_KEY_CONSOLE_URL, optional).
-const CONSOLE_URLS = [
-  window.__env__?.QR_CONSOLE_URL || 'http://localhost:3004/',
-  window.__env__?.QR_KEY_CONSOLE_URL,
-].filter(Boolean).map(u => new URL(u, window.location.href));
-
-// inConsoleFrame: this page is a console's simulator frame.
+// inConsoleFrame: this page is the console's scan simulator frame (the
+// console is this same app, so the frame's parent has this origin).
 function inConsoleFrame() {
   if (window.top === window.self) return false;
   try {
-    const href = window.parent.location.href;
-    return CONSOLE_URLS.some(u => href.startsWith(u.href));
+    return window.parent.location.origin === window.location.origin;
   } catch {
-    // Cross-origin parent: only its origin is known, from the referrer.
-    if (!document.referrer) return false;
-    const origin = new URL(document.referrer).origin;
-    return CONSOLE_URLS.some(u => origin === u.origin);
+    return false;
   }
 }
 
@@ -89,10 +79,7 @@ function newScanKey() {
 }
 
 function packetIdFromUrl() {
-  const q = new URLSearchParams(window.location.search);
-  if (q.get('packet_id')) return q.get('packet_id');
-  const m = window.location.pathname.slice(basePath.length).match(/^qr\/([a-z0-9]+)/i);
-  return m ? m[1] : '';
+  return new URLSearchParams(window.location.search).get('packet_id') || '';
 }
 
 // packetLines: a merchant packet's items as hamper lines, from the products
@@ -215,7 +202,6 @@ export default function QrBuyer() {
   // On load: the packet (its items show at once), then resume a checkout
   // from this tab or resolve.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('token')) captureTokenFromUrl();
     if (!packetId) return;
     qrApi.packet(packetId).then(p => {
       setPacket(p);
@@ -301,9 +287,7 @@ export default function QrBuyer() {
     <div className={cx('qr-scope qr-light min-h-screen bg-white text-ion-ink', WITH_FOOTER.has(stage) ? 'pb-44' : 'pb-6')}>
       <header className="sticky top-0 z-20 border-b border-qr-line bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-[62px] max-w-md items-center gap-2 px-5">
-          <a href={basePath} className="shrink-0 no-underline" aria-label="Wonderful Indonesia">
-            <img src={wonderfulIndonesia} alt="Wonderful Indonesia" width="138" height="56" className="h-11 w-auto" />
-          </a>
+          <img src={wonderfulIndonesia} alt="Wonderful Indonesia" width="138" height="56" className="h-11 w-auto shrink-0" />
           {demo && (
             <span className="shrink-0 rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-bold tracking-wide text-violet-700" title={t('Demo: no real order is placed')}>
               DEMO
@@ -549,10 +533,7 @@ function ErrorScreen({ error, onRetry }) {
   return (
     <CenterMessage icon={<AlertCircle className="w-7 h-7" />} tone="rose"
       title={notFound ? t('Unknown QR code') : t('Something went wrong')} body={error?.message}>
-      <div className="flex flex-wrap justify-center gap-2">
-        {!notFound && <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Try again')}</Button>}
-        <a href={basePath}><Button variant="secondary">{t('Browse the shop')}</Button></a>
-      </div>
+      {!notFound && <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Try again')}</Button>}
     </CenterMessage>
   );
 }
@@ -580,10 +561,7 @@ function NoMerchant({ resolved, merchantName, onRetry }) {
       {!merchantName && resolved?.missing_items?.length > 0 && (
         <p className="text-sm text-qr-muted">{t('Not available:')} <b className="text-ion-ink">{resolved.missing_items.join(', ')}</b></p>
       )}
-      <div className="flex flex-wrap justify-center gap-2">
-        <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>
-        <a href={basePath}><Button variant="secondary">{t('Browse the shop')}</Button></a>
-      </div>
+      <Button onClick={onRetry}><RefreshCw className="w-4 h-4" /> {t('Check again')}</Button>
     </CenterMessage>
   );
 }
@@ -1289,7 +1267,6 @@ function OrderTracking({ transactionId, guestToken, city, packetId, onNew }) {
 
       <Footer>
         <Button size="lg" className="w-full" onClick={onNew}>{t('Order this packet again')}</Button>
-        {getToken() && <a href={basePath} className="block"><Button variant="secondary" className="w-full">{t('See it in my orders')}</Button></a>}
       </Footer>
     </div>
   );
@@ -1300,7 +1277,7 @@ function OrderTracking({ transactionId, guestToken, city, packetId, onNew }) {
 function SharePacket({ packetId }) {
   const { t } = useI18n();
   const [done, setDone] = useState(false);
-  const url = new URL(`${basePath}?packet_id=${encodeURIComponent(packetId)}`, window.location.origin).href;
+  const url = new URL(`${basePath}order?packet_id=${encodeURIComponent(packetId)}`, window.location.origin).href;
   const share = async () => {
     try {
       if (navigator.share) { await navigator.share({ url }); return; }

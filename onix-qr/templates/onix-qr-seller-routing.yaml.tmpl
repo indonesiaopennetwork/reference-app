@@ -1,0 +1,18 @@
+# qrSeller: the actions seller apps may send. Every verified message goes to
+# the QR service's network API (its NETWORK_PORT, never published). Any other
+# action is refused here, before the QR service sees it.
+routingRules:
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${QR_SERVICE_NETWORK_URL}"
+    endpoints:
+      - qr/create_packet
+      - qr/update_packet
+      - qr/publish_packet
+      - qr/pause_packet
+      - qr/retire_packet
+      - qr/delete_packet
+      - qr/get_packet
+      - qr/list_packets
+      - qr/get_qr_image

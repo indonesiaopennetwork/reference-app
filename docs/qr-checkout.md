@@ -31,7 +31,7 @@ qr-service has no Beckn identity: it asks the BAP (`POST /api/v1/qr/coverage`), 
 The buyer page has three steps: **Hamper → Fulfillment → Pay now**.
 
 ```
-phone camera ──► qr-service GET /p/{id} ──302──► bap-frontend /qr/{id}?scan_id=…  (records the scan)
+phone camera ──► qr-service GET /p/{id} (scan page, records the scan) ──Oleh-oleh──► ION QR app /order?packet_id={id}&scan_id=…
                                                    │
 1 Hamper       packet GET /api/v1/qr/packets/{id} ─┤ shown at once: the packet's items, pictures and prices
                resolve (background, no location) ──┤ discover the packet's merchant → its live prices replace the packet's
@@ -96,18 +96,42 @@ Addresses and hours are demo placeholders. Adding a center means adding an entry
 
 ## Pages
 
-The buyer checkout is in the buyer app (bap-frontend). The packet console is
-its own app, **Oleh-oleh** (oleh-oleh-frontend), the third card on the
-landing page: <http://localhost:3004> locally, `/tsp/remiges/oleh-oleh/` in
-the cloud. It calls the BAP's `/api/v1/qr/*` (its nginx forwards `/api/` to
-the BAP) with the same Zitadel login as the other apps.
+Oleh-oleh, ION QR's own no-login checkout, and the packet console are one
+app, the **ION QR app** (oleh-oleh-frontend): <http://localhost:3005> locally,
+qr.ion.id in the cloud. Oleh-oleh is not part of the reference buyer app
+(bap-frontend); its orders still go over the network through this BAP.
+
+- **Oleh-oleh** is the public page `/order?packet_id=…&scan_id=…`
+  (`src/order/`): no login, no access key.
+- **The console** is every other page. It has no login: it asks for the
+  shared access key (the BAP's `QR_CONSOLE_KEY`, `dev-console-key` locally).
+  It shows every app's packets; seller apps make theirs in their own app.
+
+Both call the BAP's `/api/v1/qr/*` (the app's nginx forwards `/api/` to the
+BAP).
+
+A scan first opens qr-service's scan page (`/p/{id}`), which lists the buyer
+apps on the console's **Apps** page and sends the buyer to the one they pick.
+Locally it lists two:
+
+- **Oleh-oleh** (qr-service's default app, `TENANT_WEB_BASE_URL`): the
+  no-login checkout below, at `http://<LAN-IP>:3005/order`.
+- **ION Reference BAP** (`cn.bpp.ion.remiges.tech`): the buyer app's own
+  shop, with web address `http://<LAN-IP>:3000/packet`. It shows the packet's
+  products as a guest; the login comes at checkout. Add it on the Apps page
+  if it isn't listed.
+
+`scripts/lan-login.ps1` (run it again when the PC's Wi-Fi IP changes) points
+both at the PC's LAN IP and lets a phone log in too: see
+[Phone on the same Wi-Fi](#phone-on-the-same-wi-fi).
 
 | Path | What |
 |---|---|
-| bap-frontend `/?packet_id=…&scan_id=…` or `/qr/{packet_id}` | Buyer checkout (`src/qr/QrBuyer.jsx`), mobile-first, light theme, no login, English / Bahasa Indonesia. Browser only (no app), and it never asks for the phone's location. **Hamper**: each product with Add, then a − / + quantity, and a floating bar with the total and **Continue** (a note shows how much more the minimum basket needs). **Fulfillment**: Deliver (address and postal code) or Pick up (a collection center), plus name and WhatsApp / phone. **Pay now**: the hamper, the fee (or "Pickup: Free"), the total and one button. Then the order page. The checkout is kept for the tab (sessionStorage), so a reload resumes it |
-| Oleh-oleh `/packets` | Packet console: create, edit, validate, pause, retire, delete (qr-service `DELETE /api/v1/packets/:id`; a live packet is paused first); QR PNG/SVG; printable A4 poster; each packet's orders, with the delivery address or collection center. |
-| Oleh-oleh `/simulator`, `/simulator/{id}` | Scan simulator: pick a packet from the list, then the real buyer page (bap-frontend) in a phone frame. Choose who sells (the real network, or the demo merchant) and how the phone opens it (direct link, or through the QR redirect). "New scan" reloads the frame with a new `sim=`, and the buyer page starts a fresh checkout. Below: live order activity (with each order's Beckn messages) and the QR to scan with a real phone. |
-| bap-frontend `/qr-admin` | Old console address: redirects to Oleh-oleh. |
+| ION QR app `/order?packet_id=…&scan_id=…` | Oleh-oleh's checkout (`oleh-oleh-frontend/src/order/QrBuyer.jsx`), mobile-first, light theme, no login, English / Bahasa Indonesia. Browser only (no app), and it never asks for the phone's location. **Hamper**: each product with Add, then a − / + quantity, and a floating bar with the total and **Continue** (a note shows how much more the minimum basket needs). **Fulfillment**: Deliver (address and postal code) or Pick up (a collection center), plus name and WhatsApp / phone. **Pay now**: the hamper, the fee (or "Pickup: Free"), the total and one button. Then the order page. The checkout is kept for the tab (sessionStorage), so a reload resumes it |
+| ION QR app `/packets` | Packet console: create, edit, validate, pause, retire, delete (qr-service `DELETE /api/v1/packets/:id`; a live packet is paused first); QR PNG/SVG; printable A4 poster; each packet's orders, with the delivery address or collection center. |
+| ION QR app `/simulator`, `/simulator/{id}` | Scan simulator: pick a packet from the list, then the real Oleh-oleh page (`/order`) in a phone frame. Choose who sells (the real network, or the demo merchant) and how the phone opens it (direct link, or through the QR redirect). "New scan" reloads the frame with a new `sim=`, and the buyer page starts a fresh checkout. Below: live order activity (with each order's Beckn messages) and the QR to scan with a real phone. |
+| bap-frontend `/qr-admin`, `/?packet_id=…`, `/qr/{packet_id}` | Old addresses: forward to the ION QR app (its console, or Oleh-oleh's `/order`). |
+| bap-frontend `/packet?packet_id=…&scan_id=…` | The reference buyer app's QR page (`src/App.jsx`, its usual dark shop). No login needed to look: it loads the packet, finds its products with one discover by resource id (`GET /api/v1/discover?resource_id=…&resource_id=…`, sent as a JSONPath `intent.filters`) and opens on the cart, with every product once; the buyer changes quantities or removes items there. Checkout asks for the login: the landing page gets `next=buyer`, the packet and the cart (`cart=<resource id>:<qty>,…`), and sends the buyer back to this page, where the cart is filled again with live prices and checkout carries on (Beckn select). Orders placed here are ordinary buyer-app orders; they are not yet reported to qr-service. |
 
 ## Data (bap DB, migrations 019–022)
 
@@ -148,10 +172,33 @@ bpp-application:
 
 ## Run it locally
 
-1. Start qr-service from the ion-qr-code repo: `task up` (port 8088). Its `TENANT_WEB_BASE_URL` default `http://localhost:3000` is this frontend, so a scan lands here.
+1. Start qr-service from the ion-qr-code repo: `task up` (port 8088). Its `TENANT_WEB_BASE_URL` default `http://localhost:3005/order` is Oleh-oleh in the ION QR app.
 2. Start this stack as usual. The compose defaults already point bap at qr-service.
-3. Open the landing page (<http://localhost:3002>), log in, choose **Enter Oleh-oleh** (<http://localhost:3004>), create a packet whose items match products in discovery, then **Validate against discovery**.
-4. Use the **Scan simulator**, or scan the printed QR (for a phone, set qr-service's `PUBLIC_BASE_URL` / `TENANT_WEB_BASE_URL` to your PC's LAN IP).
+3. Open the ION QR console (<http://localhost:3005>), enter the access key `dev-console-key`, create a packet whose items match products in discovery, then **Validate against discovery**.
+4. Use the **Scan simulator**, or scan the printed QR with a phone (see below).
+
+### Phone on the same Wi-Fi
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\lan-login.ps1
+```
+
+Run it once, and again whenever the PC's Wi-Fi IP changes. It is for this PC
+only (`.env` is not committed), and does four things:
+
+- **.env:** sets `COMPOSE_PROFILES=lan` and `LAN_LOGIN_PORT=8091`.
+- **Proxy:** starts `zitadel-lan` on port 8091 (`config/zitadel-lan.nginx.conf`).
+  Zitadel answers only as `localhost:8090`, and the BAP accepts only logins
+  issued there; the proxy calls Zitadel under that name for the phone.
+- **Login return address:** registers `http://<LAN-IP>:3002/callback` on the
+  landing page's Zitadel app.
+- **QR side:** runs `ion-qr-code/scripts/phone-ip.ps1`, which points the QR
+  codes, Oleh-oleh and the scan page's apps at the LAN IP.
+
+With `LAN_LOGIN_PORT` set, the buyer app and the landing page opened on the
+LAN address send the phone to the login pages on that same address. With it
+empty (the default), nothing changes. On the PC, `localhost` works as before.
+The seller app's login is not covered: only the buyer's checkout login is.
 
 ## Not done yet
 

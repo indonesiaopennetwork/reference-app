@@ -18,3 +18,14 @@ routingRules:
       url: "${DISCOVERY_SERVICE_URL}"
     endpoints:
       - discover
+  # ION QR, buyer side: reading a scanned packet goes to the QR service's
+  # ONIX adapter (onix-qr, behind qr-service's /qr/buyer/), signed with this
+  # BAP's key like every other message.
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${QR_SERVICE_URL}/qr/buyer"
+    endpoints:
+      - qr/get_packet
+      - qr/report_scan
+      - qr/report_order

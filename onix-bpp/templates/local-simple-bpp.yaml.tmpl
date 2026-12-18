@@ -159,8 +159,11 @@ modules:
             # ION endpoints Beckn does not define (/reconcile, /on_reconcile),
             # merged into the action index from the published Release 1. Their ION @context
             # types (IONSettlementReconciliation, ...) are fetched from schema.ion.id.
-            auxiliaryTypes: "url"
-            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml"
+            # ...and ION QR (qr/*, the seller side, routed to the QR service: see
+            # local-simple-routing-BPPCaller.yaml.tmpl). The QR service serves the spec;
+            # a spec that fails to load is skipped, and only its actions are missing.
+            auxiliaryTypes: "url,url"
+            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml,${QR_SERVICE_URL}/spec/ion-qr.yaml"
         cache:
           id: cache
           config:

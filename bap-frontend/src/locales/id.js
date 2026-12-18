@@ -804,4 +804,15 @@ export default {
   'Raise it here. {m} gets it straight away.': 'Laporkan di sini. {m} langsung menerimanya.',
   'QRIS': 'QRIS',
   'Indonesian banks and e-wallets': 'Bank dan e-wallet Indonesia',
+
+  // A QR packet opened in the shop (no login until checkout)
+  'Scanned QR code': 'Kode QR yang dipindai',
+  'From the QR code': 'Dari kode QR',
+  'Add all to cart': 'Masukkan semua ke keranjang',
+  'See all products': 'Lihat semua produk',
+  'Not available right now: {names}': 'Sedang tidak tersedia: {names}',
+  "This QR code isn't available right now.": 'Kode QR ini sedang tidak tersedia.',
+  "This QR code's products aren't on sale right now.": 'Produk dari kode QR ini sedang tidak dijual.',
+  'Log in': 'Masuk',
+  'Log in to check out': 'Masuk untuk checkout',
 }

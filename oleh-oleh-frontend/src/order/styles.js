@@ -1,4 +1,4 @@
-// Class-name helpers shared by the QR pages (kept out of ui.jsx so that file
+// Class-name helpers shared by the Oleh-oleh page (kept out of ui.jsx so that file
 // exports only components, for fast refresh).
 
 export const cx = (...p) => p.filter(Boolean).join(' ');

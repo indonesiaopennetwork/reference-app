@@ -5,7 +5,15 @@
 # before this service's first revision, or startup (tenant seeding) fails.
 #
 # Who calls whom:
-#   phone camera  -> GET /p/{id} (public)  -> 302 to bap-frontend
+#   phone camera  -> GET /p/{id} (public)  -> the scan page, listing the buyer
+#                    apps; GET /p/{id}/open -> 302 to the picked app's QR page
+#                    (Oleh-oleh, the default app: the ION QR app's /order)
+#   seller and buyer apps' ONIX adapters
+#                 -> POST /qr/seller/*, /qr/buyer/* (signed qr/* messages)
+#                    -> the onix-qr sidecar below (ONIX_QR_URL), which checks
+#                    each signature against DeDi and forwards the message to
+#                    qr-service's network API on localhost:8099 (NETWORK_PORT;
+#                    Cloud Run publishes only 8088, so only onix-qr reaches it)
 #   bap           -> GET /api/v1/packets/{id} (X-Service-Key, QR_SERVICE_KEY)
 #   bap /qr-admin -> admin APIs. Depends on var.qr_app_env:
 #                    staging    -> bap sends the shared qr-admin-token, which
@@ -31,6 +39,10 @@ locals {
   qr_domain_live = var.qr_domain != "" && var.qr_domain_live
   # What QR images encode -- see the comment on var.qr_domain.
   qr_public_base_url = local.qr_domain_live ? "https://${var.qr_domain}" : local.qr_service_run_url
+  # The ION QR app (oleh-oleh-frontend): the access-key console at its root
+  # and Oleh-oleh, the no-login QR checkout, at order. Served by
+  # ion-landing-page at /qr-console/, or at the QR domain's root once live.
+  qr_console_url = local.qr_domain_live ? "https://${var.qr_domain}/" : "https://${var.ion_landing_page_domain}/qr-console/"
 }
 
 resource "google_cloud_run_v2_service" "qr_service" {
@@ -53,6 +65,7 @@ resource "google_cloud_run_v2_service" "qr_service" {
     google_secret_manager_secret_version.qr_service_api_keys,
     google_secret_manager_secret_version.qr_coverage_key,
     google_secret_manager_secret_version.qr_admin_token,
+    google_redis_instance.redis,
   ]
 
   template {
@@ -95,6 +108,16 @@ resource "google_cloud_run_v2_service" "qr_service" {
       env {
         name  = "APP_PORT"
         value = "8088"
+      }
+      env {
+        # The network API: only the onix-qr sidecar calls it, over localhost.
+        name  = "NETWORK_PORT"
+        value = "8099"
+      }
+      env {
+        # /qr/seller/* and /qr/buyer/* on 8088 go on to the onix-qr sidecar.
+        name  = "ONIX_QR_URL"
+        value = "http://localhost:8089"
       }
       env {
         # var.qr_app_env. production: requires ZITADEL_ISSUER, refuses
@@ -140,25 +163,28 @@ resource "google_cloud_run_v2_service" "qr_service" {
         value = "disable"
       }
 
-      # --- Tenant (Phase 0: single tenant, seeded at startup) ---
+      # --- The default app, seeded at startup: Oleh-oleh, ION QR's own
+      # checkout. Other buyer apps are listed on the scan page from the
+      # console's Apps page. ---
       env {
         name  = "TENANT_ID"
         value = "ion-ref-bap"
       }
       env {
         name  = "TENANT_NAME"
-        value = "ION Reference BAP"
+        value = "Oleh-oleh"
       }
       env {
         name  = "TENANT_APP_SCHEME_URL"
         value = "ion://"
       }
       env {
-        # /p/{id} redirects scans to {this}/?packet_id=..&scan_id=.. --
-        # bap-frontend, served by ion-landing-page (gcs-frontends.tf). Also
-        # the default CORS origin for POST /api/v1/scans.
+        # The scan page's "Oleh-oleh" button opens
+        # {this}?packet_id=..&scan_id=..: the ION QR app's /order page,
+        # served by ion-landing-page (gcs-frontends.tf). Also the default
+        # CORS origin for POST /api/v1/scans.
         name  = "TENANT_WEB_BASE_URL"
-        value = "https://${var.ion_landing_page_domain}/tsp/remiges/cn"
+        value = "${local.qr_console_url}order"
       }
       env {
         name  = "PUBLIC_BASE_URL"
@@ -279,10 +305,53 @@ resource "google_cloud_run_v2_service" "qr_service" {
         cpu_idle = true # request-based billing
       }
     }
+
+    # onix-qr (../onix-qr): qr-service's ONIX adapter, the same image as
+    # onix-bap/onix-bpp with its own config. Seller apps' onix-bpp sends
+    # qr/* messages to {qr-service}/qr/seller/, buyer apps' onix-bap to
+    # {qr-service}/qr/buyer/; qr-service passes them here (ONIX_QR_URL).
+    # It looks the signer up in DeDi, checks the signature and the message
+    # (ion-qr.yaml, baked into the image) and forwards it to qr-service's
+    # network API on localhost:8099. Its answers are unsigned (the QR service
+    # has no DeDi entry): a throwaway key is made at each start only because
+    # onix needs one. Keep it the third container: lifecycle below ignores
+    # its image by position.
+    containers {
+      name  = "onix-qr"
+      image = local.images.onix_qr
+
+      env {
+        name  = "REDIS_ADDR"
+        value = "${google_redis_instance.redis.host}:${google_redis_instance.redis.port}"
+      }
+      env {
+        name  = "QR_SERVICE_NETWORK_URL"
+        value = "http://localhost:8099"
+      }
+
+      startup_probe {
+        tcp_socket {
+          port = 8089
+        }
+        period_seconds    = 5
+        timeout_seconds   = 3
+        failure_threshold = 20
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+        cpu_idle = true
+      }
+    }
   }
 
   lifecycle {
-    ignore_changes = [template[0].containers[0].image]
+    # qr-service and onix-qr: new images are rolled out by deploy.yml or
+    # task redeploy:qr-service / redeploy:onix-qr, not by terraform.
+    ignore_changes = [template[0].containers[0].image, template[0].containers[2].image]
 
     precondition {
       condition     = var.qr_app_env != "production" || var.qr_zitadel_project_id != ""

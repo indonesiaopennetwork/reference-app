@@ -64,11 +64,42 @@ export function clearToken() {
   localStorage.removeItem(ID_TOKEN_KEY)
 }
 
-export function redirectToLogin() {
-  const url = window.__env__?.LANDING_PAGE_URL || import.meta.env.VITE_LANDING_PAGE_URL || 'http://localhost:3002'
+// landingPageUrl is landing-page's address. With LAN_LOGIN_PORT set (local
+// phone login, see scripts/lan-login.ps1) and this app opened on the PC's
+// LAN address, a localhost landing-page address is moved to that same LAN
+// address: on a phone, localhost is the phone itself.
+function landingPageUrl() {
+  const base = window.__env__?.LANDING_PAGE_URL || import.meta.env.VITE_LANDING_PAGE_URL || 'http://localhost:3002'
+  const isLocal = host => host === 'localhost' || host === '127.0.0.1'
+  if (!window.__env__?.LAN_LOGIN_PORT || isLocal(window.location.hostname)) return base
+  const url = new URL(base)
+  if (!isLocal(url.hostname)) return base
+  url.hostname = window.location.hostname
+  return base.endsWith('/') ? url.href : url.href.replace(/\/$/, '')
+}
+
+// redirectToLogin sends the browser to landing-page's login. next 'buyer'
+// asks landing-page to come straight back to this app afterwards, without
+// its app picker (a QR buyer checking out, see App.jsx).
+// packet ({id, scanId, cart}) is the QR packet a guest is checking out
+// from: landing-page sends the buyer back to it after the login, with the
+// cart (resource id and quantity pairs, see App.jsx's packetCartParam), so
+// the cart survives even when this app's address differs from the one
+// landing-page returns to.
+export function redirectToLogin({ next, packet } = {}) {
+  const url = landingPageUrl()
+  const params = new URLSearchParams()
   // Pass on the chosen language (see i18n.jsx) so the login page matches it.
   const lang = localStorage.getItem('lang')
-  window.location.href = lang ? `${url}?lang=${encodeURIComponent(lang)}` : url
+  if (lang) params.set('lang', lang)
+  if (next) params.set('next', next)
+  if (packet?.id) {
+    params.set('packet_id', packet.id)
+    if (packet.scanId) params.set('scan_id', packet.scanId)
+    if (packet.cart) params.set('cart', packet.cart)
+  }
+  const query = params.toString()
+  window.location.href = query ? `${url}?${query}` : url
 }
 
 // This app never talks to Zitadel directly (it only decodes the id_token
@@ -78,6 +109,5 @@ export function redirectToLogin() {
 // See landing-page/src/App.jsx's "/logout" route.
 export function logout() {
   clearToken()
-  const base = window.__env__?.LANDING_PAGE_URL || import.meta.env.VITE_LANDING_PAGE_URL || 'http://localhost:3002'
-  window.location.href = `${base}/logout`
+  window.location.href = `${landingPageUrl()}/logout`
 }

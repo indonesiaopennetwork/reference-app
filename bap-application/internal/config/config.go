@@ -127,6 +127,15 @@ type Config struct {
 	// GET /api/v1/packets/:id (one of qr-service's SERVICE_API_KEYS).
 	// Env: QR_SERVICE_KEY.
 	QRServiceKey string
+	// QRViaAdapter sends this BAP's own qr-service calls -- packet reads,
+	// scan reports and order reports -- as signed qr/* network messages
+	// through onix-bap (BapCallerURL), which signs them with the BAP's
+	// network key; qr-service's ONIX adapter (onix-qr) verifies them against
+	// the registry. That is how every buyer app on the network reaches
+	// qr-service. False keeps the direct calls (QRServiceURL +
+	// QRServiceKey) and sends no order reports. The packet console's admin
+	// calls (QRAdminToken) are unaffected. Env: QR_VIA_ADAPTER.
+	QRViaAdapter bool
 	// QRAdminToken, when set, is the bearer token this BAP sends to
 	// qr-service's admin APIs on behalf of the packet console
 	// (oleh-oleh-frontend). Blank forwards the caller's own bearer token instead,
@@ -238,6 +247,7 @@ func Load() (*Config, error) {
 
 		QRServiceURL:              strings.TrimRight(os.Getenv("QR_SERVICE_URL"), "/"),
 		QRServiceKey:              os.Getenv("QR_SERVICE_KEY"),
+		QRViaAdapter:              strings.EqualFold(os.Getenv("QR_VIA_ADAPTER"), "true"),
 		QRAdminToken:              os.Getenv("QR_ADMIN_TOKEN"),
 		QRConsoleKey:              os.Getenv("QR_CONSOLE_KEY"),
 		QRAllowUnlocatedMerchants: !strings.EqualFold(os.Getenv("QR_ALLOW_UNLOCATED_MERCHANTS"), "false"),

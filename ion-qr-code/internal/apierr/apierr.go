@@ -27,6 +27,10 @@ const (
 	MsgForbidden           = 1011
 	MsgScanKeyConflict     = 1012
 	MsgInternal            = 1013
+	MsgNetworkRequest      = 1014
+	MsgAppBlocked          = 1015
+	MsgAppConflict         = 1016
+	MsgAdapterUnreachable  = 1017
 )
 
 // Error codes (wscutils "errcode"). Domain codes follow the spec's
@@ -46,6 +50,21 @@ const (
 	ErrUnauthorized          = "UNAUTHORIZED"
 	ErrForbidden             = "FORBIDDEN"
 	ErrScanKeyConflict       = "SCAN_KEY_CONFLICT"
+	// Buyer apps (network API, internal/netapi).
+	ErrNotPacketOwner = "NOT_PACKET_OWNER" // 403: another app's packet
+	ErrInvalidContext = "INVALID_CONTEXT"  // 400: bad or missing Beckn context
+	ErrSignerMismatch = "SIGNER_MISMATCH"  // 401: signed by someone other than the app in the context
+	ErrAppBlocked     = "APP_BLOCKED"      // 403: the app is deactivated in qr-service
+	ErrInvalidMessage = "INVALID_MESSAGE"  // 400: message missing or not an object
+	// Seller apps (network API).
+	ErrActionNotAllowed = "ACTION_NOT_ALLOWED" // 403: a seller action from a buyer app, or the other way round
+	ErrMerchantMismatch = "MERCHANT_MISMATCH"  // 403: merchant.bpp_id isn't the signing seller app
+	// Apps (the console's Apps page, internal/appsvc).
+	ErrAppNotFound = "APP_NOT_FOUND" // 404
+	ErrAppExists   = "APP_EXISTS"    // 409: an app with that id exists already
+	ErrDefaultApp  = "DEFAULT_APP"   // 409: the default app is set by qr-service's settings
+	// The adapter proxy (ONIX_QR_URL).
+	ErrAdapterUnreachable = "ADAPTER_UNREACHABLE" // 502: onix-qr didn't answer
 )
 
 // Init configures alya's validation-tag mapping. Call once at startup,

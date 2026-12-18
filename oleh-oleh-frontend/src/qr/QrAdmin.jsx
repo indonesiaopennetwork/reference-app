@@ -2,7 +2,6 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import { createPortal } from 'react-dom';
 import { Store, Plus, RefreshCw, AlertTriangle, XCircle, Info, Truck, Wallet, Receipt, PauseCircle, Archive, MoreHorizontal, ExternalLink, Printer, Download, Copy, ArrowLeft, Pencil, Trash2, Smartphone, RotateCcw, CheckCircle2, Search, MapPin, Wand2, ChevronDown, Package, X, ArrowRight } from 'lucide-react';
 import { basePath } from '../auth.js';
-import { config } from '../config.js';
 import { adminApi, AdminError, qrApi } from './api.js';
 import { taglineFor } from './cities.js';
 import {
@@ -15,6 +14,7 @@ import { brandedQrPng, brandedQrSvg, fileSlug, plainQrSvg, svgDataUrl } from './
 import { cx, inputClass } from './styles.js';
 import { PRINT_FORMATS, codeWidthMm, formatArtSvg } from './printFormats.js';
 import OlehOlehCollection from './OlehOlehCollection.jsx';
+import Apps from './Apps.jsx';
 
 // The Oleh-oleh app: four sections.
 //   <app>/packets[/new | /<id> | /<id>/edit | /<id>/poster]
@@ -26,14 +26,17 @@ import OlehOlehCollection from './OlehOlehCollection.jsx';
 //   <app>/simulator[/<id>]
 //       Scan simulator: the demonstration -- pick a packet and run the buyer
 //       flow on a simulated phone, on the real network or as a demo.
+//   <app>/apps
+//       Apps: every app that uses ION QR; which buyer apps the scan page
+//       offers, and blocking an app.
 // Packets live in ion-qr-code's qr-service; bap-application forwards these
 // calls to it (internal/qrsvc HandleAdmin) and lists each packet's orders.
 
 const APP = basePath.replace(/\/$/, '');
 
-// The buyer app's QR page for a packet (the scan lands there; the
-// simulator runs it in a phone frame).
-const buyerPage = id => `${config.buyerAppUrl}qr/${encodeURIComponent(id)}`;
+// Oleh-oleh's page for a packet (this app's /order, see App.jsx): the
+// simulator runs it in a phone frame.
+const buyerPage = id => `${basePath}order?packet_id=${encodeURIComponent(id)}`;
 
 // The map (Leaflet) loads only when the packet form opens.
 const LocationPicker = lazy(() => import('./LocationPicker.jsx'));
@@ -92,8 +95,10 @@ export default function QrAdminPanel() {
   const simulating = section === 'simulator';
   const publishing = section === 'publisher';
   const insights = section === 'insights';
+  const apps = section === 'apps';
   let page;
-  if (insights) page = <Insights navigate={navigate} />;
+  if (apps) page = <Apps />;
+  else if (insights) page = <Insights navigate={navigate} />;
   else if (publishing) page = <Publisher id={a} navigate={navigate} />;
   else if (simulating) page = a ? <Simulator id={a} navigate={navigate} /> : <SimulatorPicker navigate={navigate} />;
   else if (!a) page = <PacketsList navigate={navigate} query={route.query} />;
@@ -101,7 +106,7 @@ export default function QrAdminPanel() {
   else if (b === 'edit') page = <PacketForm id={a} navigate={navigate} />;
   else if (b === 'poster') page = <Poster id={a} navigate={navigate} />;
   else page = <PacketDetail id={a} navigate={navigate} />;
-  const nav = [['/packets', 'Experiences', !simulating && !publishing && !insights], ['/publisher', 'Publisher', publishing], ['/insights', 'Insights', insights], ['/simulator', 'Scan simulator', simulating]].map(([to, label, active]) => ({
+  const nav = [['/packets', 'Experiences', !simulating && !publishing && !insights && !apps], ['/publisher', 'Publisher', publishing], ['/insights', 'Insights', insights], ['/simulator', 'Scan simulator', simulating], ['/apps', 'Apps', apps]].map(([to, label, active]) => ({
     label, active, href: `${APP}${to}`,
     onClick: e => { if (!e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate(to); } },
   }));
@@ -390,7 +395,7 @@ function PacketsList({ navigate, query }) {
                       <Link to={`/packets/${p.id}`} navigate={navigate} className="font-bold text-ink no-underline hover:text-brand">{p.title}</Link>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-grey">
                         {p.merchant && <span className="flex items-center gap-1"><Store className="w-3 h-3" />{merchantName(p.merchant)}</span>}
-                        <span>delivers within {formatDistance(p.radius_meters)}</span>
+                        {sellerApp(p) ? <span>made in seller app {sellerApp(p)}</span> : <span>delivers within {formatDistance(p.radius_meters)}</span>}
                         <Tag>{p.id}</Tag>
                       </div>
                     </td>
@@ -483,10 +488,15 @@ function Chip({ active, onClick, children }) {
 // merchantName is a packet merchant's display name ('' without one).
 const merchantName = m => m ? (m.name || m.provider_id) : '';
 
+// sellerApp is the seller app that made p, or null when the console made it.
+// The console sees every app's packets and can change their status, but
+// only the app that made a packet edits it.
+const sellerApp = p => (p.editable === false ? p.tenant_id : null);
+
 // itemRule says how an item is found when the QR is scanned. Name and barcode
 // rules only exist on packets saved before packets became merchant-specific.
 const itemRule = (it, merchant) => {
-  if (merchant && it.match_type === 'ION_SKU') return `Product id ${it.match_value}`;
+  if (merchant && it.match_type === 'ION_SKU') return `Product id ${it.match_value}${it.catalog_id ? ` · catalog ${it.catalog_id}` : ''}`;
   if (it.match_type === 'TEXT_QUERY') return `Name: ${it.match_value.split('|').map(s => s.trim()).filter(Boolean).join(' or ')}`;
   return `${it.match_type === 'GTIN' ? 'Barcode' : 'Product id'} ${it.match_value}`;
 };
@@ -678,7 +688,10 @@ function PacketForm({ id, navigate }) {
 
   useEffect(() => {
     if (!editing) return;
-    adminApi.get(id).then(p => { setPacket(p); setForm(fromPacket(p)); }).catch(setLoadError);
+    adminApi.get(id).then(p => {
+      if (sellerApp(p)) { setLoadError(new AdminError(403, [{ errcode: 'NOT_PACKET_OWNER' }])); return; }
+      setPacket(p); setForm(fromPacket(p));
+    }).catch(setLoadError);
   }, [editing, id]);
 
   // clearError drops a field's error once the creator changes that field.
@@ -1152,9 +1165,9 @@ function PacketDetail({ id, navigate }) {
         kicker={packet.merchant ? `From ${merchantName(packet.merchant)}` : 'Packet'} title={packet.title}
         actions={<>
           {statusActions.map(a => a === 'validate'
-            ? <Button key={a} variant="success" busy={busy === a} onClick={() => act(a)}><CheckCircle2 className="w-4 h-4" /> {packet.status === 'PAUSED' ? 'Resume packet' : 'Check and publish'}</Button>
+            ? <Button key={a} variant="success" busy={busy === a} onClick={() => act(a)}><CheckCircle2 className="w-4 h-4" /> {packet.status === 'PAUSED' ? 'Resume packet' : sellerApp(packet) ? 'Publish' : 'Check and publish'}</Button>
             : <Button key={a} variant="secondary" busy={busy === a} onClick={() => act(a)}><PauseCircle className="w-4 h-4" /> {ACTIONS[a].label}</Button>)}
-          {packet.status !== 'RETIRED' && <Button onClick={() => navigate(`/packets/${id}/edit`)}><Pencil className="w-4 h-4" /> Edit</Button>}
+          {packet.status !== 'RETIRED' && !sellerApp(packet) && <Button onClick={() => navigate(`/packets/${id}/edit`)}><Pencil className="w-4 h-4" /> Edit</Button>}
           <MoreMenu items={[
             allowedActions(packet.status).includes('retire') && { label: 'Archive packet', hint: 'Its QR code stops working for good', icon: Archive, busy: busy === 'retire', onClick: () => act('retire') },
             { label: 'Delete packet', hint: packet.status === 'ACTIVE' ? 'Pauses it first' : 'Removes it and its QR code', icon: Trash2, busy: busy === 'delete', onClick: remove },
@@ -1162,7 +1175,7 @@ function PacketDetail({ id, navigate }) {
         </>}>
         <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
           <StatusBadge status={packet.status} /><Tag>{packet.id}</Tag>{packet.format_type !== 'GENERAL' && <span className="text-sm">{formatLabel(packet.format_type)}</span>}
-          <span className="text-sm">Updated {shortTime(packet.updated_at)}{packet.created_by && <> · by <span className="font-mono text-[13px]">{packet.created_by}</span></>}</span>
+          <span className="text-sm">Updated {shortTime(packet.updated_at)}{sellerApp(packet) ? <> · made in seller app <span className="font-mono text-[13px]">{sellerApp(packet)}</span></> : packet.created_by && <> · by <span className="font-mono text-[13px]">{packet.created_by}</span></>}</span>
         </span>
       </PageHeader>
 
@@ -1172,7 +1185,9 @@ function PacketDetail({ id, navigate }) {
           <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-dark" />
           <div>
             <p className="font-bold text-navy">Draft: scans don&apos;t reach checkout yet</p>
-            <p className="mt-0.5 text-grey">{packet.merchant
+            <p className="mt-0.5 text-grey">{sellerApp(packet)
+              ? <>Publish makes it live at once, as when the seller app publishes it. Only the seller app edits its products.</>
+              : packet.merchant
               ? <>Validate &amp; activate checks that {(packet.merchant.name || packet.merchant.provider_id)} sells every item. Buyers within {formatDistance(packet.radius_meters)} of the merchant can then order.</>
               : <>Validate &amp; activate checks that some merchant on the network stocks every item. Each scan then looks for merchants within {formatDistance(packet.radius_meters)} of the buyer.</>}</p>
           </div>
@@ -1265,7 +1280,7 @@ function MoreMenu({ items }) {
 
 /* ─────────────────────────── scan simulator ──────────────────────────────── */
 
-// The simulator runs the real buyer page (src/qr/QrBuyer.jsx) in a phone
+// The simulator runs the real Oleh-oleh page (src/order/QrBuyer.jsx) in a phone
 // frame: every step is live (discover, select, init, confirm).
 // "New scan" reloads the frame with a new sim= value; the buyer page then
 // drops the checkout it kept in sessionStorage and starts from the scan
@@ -1391,7 +1406,7 @@ function Simulator({ id, navigate }) {
   const useRedirect = mode === 'redirect' && !activeScenario;
   const src = useRedirect
     ? packet.deep_link_url
-    : `${buyerPage(id)}?sim=${frameKey}${activeScenario ? `&demo=${activeScenario}` : ''}`;
+    : `${buyerPage(id)}&sim=${frameKey}${activeScenario ? `&demo=${activeScenario}` : ''}`;
   const pickScenario = next => {
     try {
       sessionStorage.removeItem(`qr.checkout.${id}`);
@@ -1409,7 +1424,7 @@ function Simulator({ id, navigate }) {
   const recent = (orders || []).slice(0, 8);
   const modes = [
     ['direct', 'Direct link', 'Recorded as a DIRECT_RESOLVE scan.', buyerPage(id)],
-    ['redirect', 'Through the QR code', 'Exactly what the printed QR encodes, recorded as a REDIRECT scan.', packet.deep_link_url],
+    ['redirect', 'Through the QR code', 'Exactly what the printed QR encodes: the scan page, where the phone picks an app.', packet.deep_link_url],
   ];
 
   const merchantLabel = packet.merchant ? merchantName(packet.merchant) : null;
@@ -1489,7 +1504,7 @@ function Simulator({ id, navigate }) {
               </div>
               {useRedirect && (
                 <p className="mt-3 rounded-xl bg-warn-soft px-3 py-2 text-xs text-warn-ink">
-                  qr-service sends the phone to its TENANT_WEB_BASE_URL. It must point at the buyer app ({new URL(config.buyerAppUrl, window.location.href).origin}); otherwise the frame lands elsewhere.
+                  The QR opens qr-service's scan page; picking Oleh-oleh there opens its TENANT_WEB_BASE_URL, which must be this app's /order page ({new URL(`${basePath}order`, window.location.href).href}).
                 </p>
               )}
             </SimStep>

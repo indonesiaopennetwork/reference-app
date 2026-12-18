@@ -10,6 +10,7 @@ import {
   BookOpen, Send, ArrowLeft, ExternalLink,
   ChevronDown, Copy, Check, Scale, Pencil, Compass, Lock,
   PauseCircle, PlayCircle, Layers, FileText, MapPin,
+  QrCode, ArrowUp, ArrowDown, Download,
 } from 'lucide-react'
 import { captureTokenFromUrl, getToken, getIdToken, clearToken, redirectToLogin, basePath } from './auth.js'
 import Tour from './Tour.jsx'
@@ -118,6 +119,8 @@ function StatusBadge({ status }) {
   const map = {
     ACTIVE: { cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25', dot: 'bg-emerald-400' },
     DRAFT: { cls: 'bg-amber-500/15  text-amber-400  border-amber-500/25', dot: 'bg-amber-400' },
+    // QR packets
+    PAUSED: { cls: 'bg-orange-500/15 text-orange-400 border-orange-500/25', dot: 'bg-orange-400' },
     CANCELLED: { cls: 'bg-red-500/15    text-red-400    border-red-500/25', dot: 'bg-red-400' },
     COMPLETE: { cls: 'bg-sky-500/15    text-sky-400    border-sky-500/25', dot: 'bg-sky-400' },
     ACK: { cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25', dot: 'bg-emerald-400' },
@@ -261,6 +264,7 @@ const NAV_ITEMS = [
   { id: 'catalogs', label: 'Catalogs', icon: BookOpen, desc: 'Manage & publish' },
   { id: 'orders', label: 'Orders', icon: ShoppingBag, desc: 'Manage contracts' },
   { id: 'inventory', label: 'Inventory', icon: Package, desc: 'Resources & offers' },
+  { id: 'qr', label: 'QR Packets', icon: QrCode, desc: 'Printed QR price lists' },
   { id: 'reconciliation', label: 'Reconciliation', icon: Scale, desc: 'Settle with buyer apps' },
   { id: 'support', label: 'Support Tickets', icon: Ticket, desc: 'Customer support' },
   { id: 'ratings', label: 'Ratings', icon: Star, desc: 'Order ratings' },
@@ -4893,6 +4897,351 @@ function AddOfferPage({ onNav, catalogId, preselectedResourceId, editOfferId }) 
   )
 }
 
+// ─── QR Packets ───────────────────────────────────────────────────────────────
+// A QR packet is a printed QR code that opens a short list of the seller's
+// products in any buyer app on the ION network. ION's QR service keeps the
+// packets; this BPP creates and manages them (/api/v1/qr, internal/qrsvc).
+
+const QR_FORMATS = [
+  ['GENERAL', 'General'],
+  ['KOS_KOSAN', 'Boarding house (kos)'],
+  ['CAFE_TO_HOME', 'Café to home'],
+  ['APARTMENT_LOBBY', 'Apartment lobby'],
+  ['WARUNG_B2B', 'Warung (B2B)'],
+  ['CATALOG_WALL', 'Catalog wall'],
+]
+
+const QR_ERRORS = {
+  VERSION_CONFLICT: 'This packet was changed elsewhere. Refresh and try again.',
+  PACKET_ACTIVE: 'Pause or retire the packet before deleting it.',
+  PACKET_RETIRED: 'A retired packet can’t be changed.',
+  INVALID_STATUS_TRANSITION: 'The packet’s status doesn’t allow this.',
+  QR_SERVICE_UNREACHABLE: 'The QR service can’t be reached. Try again shortly.',
+  QR_NOT_CONFIGURED: 'QR packets aren’t set up for this seller app.',
+}
+
+// qrError turns a failed /qr call (apiFetch's Error carries the JSON body
+// {error, code}) into a message.
+function qrError(e, t) {
+  try {
+    const b = JSON.parse(e.message)
+    if (QR_ERRORS[b.code]) return t(QR_ERRORS[b.code])
+    return b.code && b.error && b.error !== b.code ? `${b.error} (${b.code})` : (b.error || b.code || e.message)
+  } catch { return e.message }
+}
+
+const pickKey = p => `${p.catalog_id}|${p.resource_id}`
+
+function QrThumb({ url }) {
+  const [failed, setFailed] = useState(false)
+  if (!url || failed) {
+    return <div className="h-10 w-10 shrink-0 rounded-lg border border-dashed border-white/[0.10] flex items-center justify-center text-slate-600"><Package size={14} /></div>
+  }
+  return <img src={url} alt="" onError={() => setFailed(true)} className="h-10 w-10 shrink-0 rounded-lg object-cover border border-white/[0.08]" />
+}
+
+function QrPacketsPage() {
+  const { t } = useI18n()
+  const { data, loading, error, reload } = useApi('/qr/packets')
+  const [editing, setEditing] = useState(null) // null | 'new' | packet id
+  const [qrOf, setQrOf] = useState(null)
+  const [busy, setBusy] = useState(null)
+  const [actionError, setActionError] = useState(null)
+  const items = data?.items || []
+
+  const act = async (p, action) => {
+    if (action === 'retire' && !window.confirm(t('Retire “{title}” for good? Its QR code will stop taking orders.', { title: p.title }))) return
+    if (action === 'delete' && !window.confirm(t('Delete “{title}”? This can’t be undone.', { title: p.title }))) return
+    setBusy(p.id); setActionError(null)
+    try {
+      if (action === 'delete') await apiFetch(`/qr/packets/${p.id}?version=${p.version}`, { method: 'DELETE' })
+      else await apiFetch(`/qr/packets/${p.id}/${action}`, { method: 'POST', body: JSON.stringify({ version: p.version }) })
+      await reload()
+    } catch (e) { setActionError(qrError(e, t)) }
+    finally { setBusy(null) }
+  }
+
+  if (editing) {
+    return <QrPacketEditor id={editing === 'new' ? null : editing} onDone={() => { setEditing(null); reload() }} />
+  }
+
+  const btn = 'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors disabled:opacity-40'
+  const plain = `${btn} border-white/[0.08] text-slate-300 hover:text-white hover:border-white/20`
+  return (
+    <div>
+      <PageHeader title={t('QR Packets')} subtitle={t('Printed QR codes that open your products in any buyer app')}
+        action={
+          <div className="flex gap-2 shrink-0">
+            <button onClick={reload} className="whitespace-nowrap flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-slate-300 border border-white/10 hover:border-white/20 transition-all"><RefreshCw size={13} /> {t('Refresh')}</button>
+            <button onClick={() => setEditing('new')} className="whitespace-nowrap flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-white transition-all" style={{ background: BRAND }}><Plus size={13} /> {t('New packet')}</button>
+          </div>
+        } />
+
+      {(error || actionError) && <div className="mb-4"><ErrorBox message={actionError || qrError(new Error(error), t)} onRetry={actionError ? null : reload} /></div>}
+
+      <Card>
+        {loading ? <LoadingSpinner label={t('Loading packets…')} /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.06]">
+                  {['Packet', 'Status', 'Placed at', 'Updated', 'Actions'].map(h => (
+                    <th key={h} className="px-5 py-3 text-left text-[10px] font-bold uppercase tracking-widest text-slate-500">{t(h)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {items.map(p => {
+                  const s = p.status
+                  const format = QR_FORMATS.find(([v]) => v === p.format_type)?.[1] || p.format_type
+                  return (
+                    <tr key={p.id} className="border-b border-white/[0.04] hover:bg-white/[0.02] transition-colors">
+                      <td className="px-5 py-3">
+                        <p className="text-slate-200 font-semibold">{p.title}</p>
+                        <p className="font-mono text-[10px] text-slate-500 mt-0.5">{p.id}</p>
+                      </td>
+                      <td className="px-5 py-3"><StatusBadge status={s} /></td>
+                      <td className="px-5 py-3 text-slate-400">{t(format)}</td>
+                      <td className="px-5 py-3 text-slate-500">{fmtDateShort(p.updated_at)}</td>
+                      <td className="px-5 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button onClick={() => setQrOf(p)} className={plain}><QrCode size={12} /> {t('QR code')}</button>
+                          {s !== 'RETIRED' && <button disabled={busy === p.id} onClick={() => setEditing(p.id)} className={plain}><Pencil size={12} /> {t('Edit')}</button>}
+                          {(s === 'DRAFT' || s === 'PAUSED') && <button disabled={busy === p.id} onClick={() => act(p, 'publish')} className={`${btn} border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/10`}><PlayCircle size={12} /> {t('Publish')}</button>}
+                          {s === 'ACTIVE' && <button disabled={busy === p.id} onClick={() => act(p, 'pause')} className={`${btn} border-amber-500/25 text-amber-400 hover:bg-amber-500/10`}><PauseCircle size={12} /> {t('Pause')}</button>}
+                          {s !== 'RETIRED' && <button disabled={busy === p.id} onClick={() => act(p, 'retire')} className={plain}><Ban size={12} /> {t('Retire')}</button>}
+                          {s !== 'ACTIVE' && <button disabled={busy === p.id} onClick={() => act(p, 'delete')} className={`${btn} border-red-500/25 text-red-400 hover:bg-red-500/10`}><Trash2 size={12} /> {t('Delete')}</button>}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+                {!items.length && (
+                  <tr><td colSpan={5} className="px-5 py-12 text-center text-slate-500">{t('No QR packets yet')}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {qrOf && <QrImageModal packet={qrOf} onClose={() => setQrOf(null)} />}
+    </div>
+  )
+}
+
+function QrPacketEditor({ id, onDone }) {
+  const { t } = useI18n()
+  const [form, setForm] = useState({ title: '', format_type: 'GENERAL', allow_node_as_delivery: true, radius_meters: 3000, min_basket_value: 0 })
+  const [picked, setPicked] = useState([])
+  const [version, setVersion] = useState(null)
+  const [loadingPacket, setLoadingPacket] = useState(!!id)
+  const [search, setSearch] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState(null)
+  const { data: productData, loading: loadingProducts, error: productError } = useApi('/qr/products')
+
+  useEffect(() => {
+    if (!id) return
+    apiFetch(`/qr/packets/${id}`).then(p => {
+      setForm({
+        title: p.title, format_type: p.format_type || 'GENERAL', allow_node_as_delivery: p.allow_node_as_delivery,
+        radius_meters: p.radius_meters, min_basket_value: p.min_basket_value,
+      })
+      setPicked(p.items || [])
+      setVersion(p.version)
+    }).catch(e => setErr(qrError(e, t))).finally(() => setLoadingPacket(false))
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const products = productData?.items || []
+  const q = search.trim().toLowerCase()
+  const shown = q ? products.filter(p => `${p.name} ${p.resource_id} ${p.catalog_name}`.toLowerCase().includes(q)) : products
+  const pickedKeys = new Set(picked.map(pickKey))
+  const toggle = p => setPicked(list => pickedKeys.has(pickKey(p))
+    ? list.filter(x => pickKey(x) !== pickKey(p))
+    : list.length >= 50 ? list : [...list, { catalog_id: p.catalog_id, resource_id: p.resource_id, name: p.name, image_url: p.image_url }])
+  const move = (i, d) => setPicked(list => {
+    const next = [...list]; const j = i + d
+    if (j < 0 || j >= next.length) return list
+    ;[next[i], next[j]] = [next[j], next[i]]
+    return next
+  })
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
+
+  const save = async () => {
+    setSaving(true); setErr(null)
+    const body = {
+      ...form,
+      radius_meters: Number(form.radius_meters) || 0,
+      min_basket_value: Number(form.min_basket_value) || 0,
+      items: picked.map(({ catalog_id, resource_id }) => ({ catalog_id, resource_id })),
+    }
+    try {
+      if (id) await apiFetch(`/qr/packets/${id}`, { method: 'PUT', body: JSON.stringify({ ...body, version }) })
+      else await apiFetch('/qr/packets', { method: 'POST', body: JSON.stringify(body) })
+      onDone()
+    } catch (e) { setErr(qrError(e, t)) }
+    finally { setSaving(false) }
+  }
+
+  const labelCls = 'block text-xs font-semibold text-slate-400 mb-1.5'
+  const inputCls = 'w-full bg-slate-900 border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/40 focus:bg-slate-800 transition-all'
+  const canSave = form.title.trim() && picked.length > 0 && !saving && !loadingPacket
+
+  return (
+    <div>
+      <PageHeader breadcrumb={t('QR Packets')} title={id ? t('Edit packet') : t('New packet')}
+        subtitle={id ? null : t('Saved as a draft. Publish it when it’s ready.')}
+        action={
+          <div className="flex gap-2 shrink-0">
+            <button onClick={onDone} className="whitespace-nowrap flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-slate-300 border border-white/10 hover:border-white/20 transition-all"><ArrowLeft size={13} /> {t('Cancel')}</button>
+            <button disabled={!canSave} onClick={save} className="whitespace-nowrap flex items-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-white transition-all disabled:opacity-40" style={{ background: BRAND }}><Check size={13} /> {saving ? t('Saving…') : t('Save')}</button>
+          </div>
+        } />
+
+      {err && <div className="mb-4"><ErrorBox message={err} /></div>}
+
+      {loadingPacket ? <LoadingSpinner label={t('Loading packet…')} /> : (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="space-y-6">
+            <Card className="p-5 space-y-4">
+              <SectionTitle>{t('Settings')}</SectionTitle>
+              <div>
+                <label className={labelCls}>{t('Title')}</label>
+                <input className={inputCls} maxLength={120} value={form.title} onChange={e => set('title', e.target.value)} placeholder={t('e.g. Kos Melati - Night snacks')} />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className={labelCls}>{t('Placed at')}</label>
+                  <select className={inputCls} value={form.format_type} onChange={e => set('format_type', e.target.value)}>
+                    {QR_FORMATS.map(([v, l]) => <option key={v} value={v}>{t(l)}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>{t('Delivery radius (m)')}</label>
+                  <input type="number" min={100} max={25000} step={100} className={inputCls} value={form.radius_meters} onChange={e => set('radius_meters', e.target.value)} />
+                </div>
+                <div>
+                  <label className={labelCls}>{t('Minimum order (IDR)')}</label>
+                  <input type="number" min={0} step={1000} className={inputCls} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
+                </div>
+                <label className="flex items-center gap-2 text-sm text-slate-300 sm:mt-6">
+                  <input type="checkbox" checked={form.allow_node_as_delivery} onChange={e => set('allow_node_as_delivery', e.target.checked)} />
+                  {t('Offer delivery (self pickup is always offered)')}
+                </label>
+              </div>
+            </Card>
+
+            <Card className="p-5">
+              <SectionTitle>{t('Products in this packet ({n}/50)', { n: picked.length })}</SectionTitle>
+              {!picked.length && <p className="text-xs text-slate-500">{t('Pick products from your catalogs.')}</p>}
+              <div className="space-y-2">
+                {picked.map((p, i) => (
+                  <div key={pickKey(p)} className="flex items-center gap-3 rounded-xl border border-white/[0.06] px-3 py-2">
+                    <QrThumb url={p.image_url} />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm text-slate-200 truncate">{p.name}</p>
+                      <p className="font-mono text-[10px] text-slate-500 truncate">{p.catalog_id} / {p.resource_id}</p>
+                    </div>
+                    <button onClick={() => move(i, -1)} disabled={i === 0} className="p-1 text-slate-500 hover:text-white disabled:opacity-30" aria-label={t('Move up')}><ArrowUp size={14} /></button>
+                    <button onClick={() => move(i, 1)} disabled={i === picked.length - 1} className="p-1 text-slate-500 hover:text-white disabled:opacity-30" aria-label={t('Move down')}><ArrowDown size={14} /></button>
+                    <button onClick={() => setPicked(list => list.filter((_, j) => j !== i))} className="p-1 text-slate-500 hover:text-red-400" aria-label={t('Remove')}><X size={14} /></button>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
+
+          <Card className="p-5">
+            <SectionTitle>{t('Your products')}</SectionTitle>
+            <div className="relative mb-3">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+              <input className={`${inputCls} pl-9`} value={search} onChange={e => setSearch(e.target.value)} placeholder={t('Search products…')} />
+            </div>
+            {productError && <ErrorBox message={qrError(new Error(productError), t)} />}
+            {loadingProducts ? <LoadingSpinner /> : (
+              <div className="space-y-1 max-h-[60vh] overflow-y-auto">
+                {shown.map(p => {
+                  const on = pickedKeys.has(pickKey(p))
+                  return (
+                    <label key={pickKey(p)} className={`flex items-center gap-3 rounded-xl px-3 py-2 cursor-pointer transition-colors ${on ? 'bg-cyan-500/10' : 'hover:bg-white/[0.03]'}`}>
+                      <input type="checkbox" checked={on} onChange={() => toggle(p)} disabled={!on && picked.length >= 50} />
+                      <QrThumb url={p.image_url} />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm text-slate-200 truncate">{p.name}</p>
+                        <p className="text-[10px] text-slate-500 truncate">
+                          {p.catalog_name}
+                          {!p.published && <span className="ml-2 text-amber-400">{t('not published')}</span>}
+                        </p>
+                      </div>
+                    </label>
+                  )
+                })}
+                {!shown.length && <p className="text-xs text-slate-500 py-6 text-center">{t('No products found')}</p>}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function QrImageModal({ packet, onClose }) {
+  const { t } = useI18n()
+  const [img, setImg] = useState(null)
+  const [err, setErr] = useState(null)
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    apiFetch(`/qr/packets/${packet.id}/image?format=png&size=1024`).then(setImg).catch(e => setErr(qrError(e, t)))
+  }, [packet.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const onKey = e => { if (e.key === 'Escape') onClose() }
+    globalThis.addEventListener('keydown', onKey)
+    return () => globalThis.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const download = async format => {
+    try {
+      const d = format === 'png' ? img : await apiFetch(`/qr/packets/${packet.id}/image?format=svg`)
+      const a = document.createElement('a')
+      a.href = `data:${d.content_type};base64,${d.image_base64}`
+      a.download = `qr-${packet.id}.${format}`
+      a.click()
+    } catch (e) { setErr(qrError(e, t)) }
+  }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500) } catch { /* clipboard unavailable */ }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+      <div role="presentation" className="absolute inset-0 bg-black/60" onClick={onClose} />
+      <div className="relative w-full max-w-md rounded-2xl border border-white/[0.08] bg-slate-900 shadow-2xl p-5">
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-white truncate">{packet.title}</p>
+            <p className="text-[11px] font-mono text-slate-500 mt-0.5">{packet.id}</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-white" aria-label={t('Close')}><X size={16} /></button>
+        </div>
+        {err && <ErrorBox message={err} />}
+        {!img && !err && <LoadingSpinner />}
+        {img && <img src={`data:${img.content_type};base64,${img.image_base64}`} alt={t('QR code')} className="w-full rounded-xl bg-white p-3" />}
+        {packet.status !== 'ACTIVE' && <p className="mt-3 text-xs text-amber-400">{t('This packet isn’t taking orders until it’s published.')}</p>}
+        <div className="mt-4 flex items-center gap-2 rounded-xl border border-white/[0.08] px-3 py-2">
+          <span className="flex-1 min-w-0 truncate font-mono text-[11px] text-slate-400">{packet.deep_link_url}</span>
+          <button onClick={copy} className="shrink-0 text-slate-400 hover:text-white" aria-label={t('Copy link')}>{copied ? <Check size={13} /> : <Copy size={13} />}</button>
+        </div>
+        <div className="mt-4 flex gap-2">
+          <button disabled={!img} onClick={() => download('png')} className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-white disabled:opacity-40" style={{ background: BRAND }}><Download size={13} /> PNG</button>
+          <button disabled={!img} onClick={() => download('svg')} className="flex-1 flex items-center justify-center gap-2 text-xs font-semibold px-4 py-2 rounded-xl text-slate-300 border border-white/10 hover:border-white/20 disabled:opacity-40"><Download size={13} /> SVG</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── App shell ────────────────────────────────────────────────────────────────
 
 const PAGES = {
@@ -4911,6 +5260,7 @@ const PAGES = {
   reconciliation: ReconciliationPage,
   support: SupportPage,
   ratings: RatingsPage,
+  qr: QrPacketsPage,
 }
 
 export default function App() {

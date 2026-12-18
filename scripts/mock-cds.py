@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import glob
+import re
 import gzip
 import threading
 import time
@@ -45,10 +46,29 @@ def sign_beckn_header(body: bytes, key_id: str, private_key_b64: str) -> str:
     )
 
 
-def load_catalogs(text_search):
-    """Loads every published catalog and narrows it to text_search, mirroring
-    discovery-service's own textSearch matching (see its internal/service/match.go)
-    closely enough for local dev/demo purposes."""
+# One "@.id == '<id>'" term of an id-list JSONPath filter, the only filter
+# shape this mock understands: $[?(@.id == 'a' || @.id == 'b')], which
+# bap-application sends to find a scanned QR packet's products.
+ID_TERM = re.compile(r"@\.id\s*==\s*'((?:[^'\\]|\\.)*)'")
+ID_LIST = re.compile(r"^\$\[\?\(?\s*(?:@\.id\s*==\s*'(?:[^'\\]|\\.)*'\s*(?:\|\|\s*)?)+\)?\]$")
+
+
+def filter_ids(intent):
+    """Returns the resource ids an id-list jsonpath filter asks for, or None
+    when there is no filter or it has any other shape (then it is ignored,
+    as before: this mock is not a JSONPath engine)."""
+    filters = intent.get("filters") or {}
+    expression = (filters.get("expression") or "").strip()
+    if filters.get("type") != "jsonpath" or not ID_LIST.match(expression):
+        return None
+    return {re.sub(r"\\(.)", r"\1", m) for m in ID_TERM.findall(expression)}
+
+
+def load_catalogs(text_search, ids=None):
+    """Loads every published catalog and narrows it to text_search (and to
+    the resource ids in ids, when given), mirroring discovery-service's own
+    textSearch/filters matching (see its internal/service/match.go) closely
+    enough for local dev/demo purposes."""
     catalogs = []
     catalog_files = glob.glob(os.path.join(BECKN_DIR, "catalogs", "*.latest.json.gz"))
     for f in catalog_files:
@@ -59,6 +79,15 @@ def load_catalogs(text_search):
                     catalogs.append(data['catalog'])
         except Exception as e:
             print(f"Error reading {f}: {e}")
+
+    if ids is not None:
+        kept = []
+        for cat in catalogs:
+            resources = [r for r in cat.get("resources", []) if r.get("id") in ids]
+            if resources:
+                cat["resources"] = resources
+                kept.append(cat)
+        catalogs = kept
 
     if not text_search:
         return catalogs
@@ -110,8 +139,9 @@ class MockCDSHandler(BaseHTTPRequestHandler):
         context = dict(req.get("context", {}))
         context["action"] = "on_discover"
 
-        text_search = req.get("message", {}).get("intent", {}).get("textSearch", "").strip().lower()
-        catalogs = load_catalogs(text_search)
+        intent = req.get("message", {}).get("intent", {})
+        text_search = intent.get("textSearch", "").strip().lower()
+        catalogs = load_catalogs(text_search, filter_ids(intent))
 
         self._respond_json(200, {"context": context, "message": {"catalogs": catalogs}})
 
@@ -158,8 +188,9 @@ class MockCDSHandler(BaseHTTPRequestHandler):
             callback_payload["context"]["bppUri"] = cb_bap_uri
 
             if cb_action == "discover":
-                text_search = callback_req.get("message", {}).get("intent", {}).get("textSearch", "").strip().lower()
-                callback_payload["message"]["catalogs"] = load_catalogs(text_search)
+                intent = callback_req.get("message", {}).get("intent", {})
+                text_search = intent.get("textSearch", "").strip().lower()
+                callback_payload["message"]["catalogs"] = load_catalogs(text_search, filter_ids(intent))
             else:
                 print(f"Mock CDS only handles discover. Unsupported action: {cb_action}")
                 return

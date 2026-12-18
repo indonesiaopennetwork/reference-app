@@ -1,9 +1,9 @@
 // API client for the packet console. Calls go to bap-application's
 // /api/v1/qr/* (this app's nginx forwards /api/ to the BAP), and the BAP
-// forwards /api/v1/qr/admin/packets/* to qr-service. Needs a login, or in
-// access-key mode the shared access key.
+// forwards /api/v1/qr/admin/packets/* to qr-service. Every call sends the
+// shared access key.
 
-import { basePath, clearConsoleKey, getConsoleKey, getToken, keyMode } from '../auth.js';
+import { basePath, clearConsoleKey, getConsoleKey } from '../auth.js';
 
 const BASE = `${basePath}api/v1/qr`;
 
@@ -38,7 +38,7 @@ export const qrApi = {
 
 // qr-service answers in the alya envelope:
 //   {"status": "success"|"error", "data": ..., "messages": [{errcode, field, vals}]}
-// bap-application's own errors (login, proxy) are {error, code}.
+// bap-application's own errors (access key, proxy) are {error, code}.
 export class AdminError extends Error {
   constructor(status, messages = [], data = null) {
     const first = messages[0];
@@ -52,6 +52,10 @@ export class AdminError extends Error {
 
 const ERRCODE_TEXT = {
   PACKET_NOT_FOUND: 'Packet not found',
+  APP_EXISTS: 'An app with this network ID is already listed.',
+  APP_NOT_FOUND: 'App not found',
+  DEFAULT_APP: 'The default app is set by qr-service settings (TENANT_NAME, TENANT_WEB_BASE_URL).',
+  NOT_PACKET_OWNER: 'A seller app made this packet: only that app can edit it. You can still pause, resume, archive or delete it.',
   VERSION_CONFLICT: 'Someone else changed this packet. Reload and try again.',
   PACKET_RETIRED: 'This packet is retired and can no longer change.',
   PACKET_ACTIVE: 'This packet is live. Pause it before deleting.',
@@ -61,10 +65,10 @@ const ERRCODE_TEXT = {
   COVERAGE_INCOMPLETE: 'No merchant in range stocks every item.',
   RATE_LIMITED: 'Rate limited. Wait a minute and retry.',
   UNAUTHORIZED: 'qr-service rejected the admin credentials (QR_ADMIN_TOKEN).',
-  FORBIDDEN: 'Your login lacks qr-service\'s ion_admin role.',
-  LOGIN_REQUIRED: 'Log in to manage QR packets.',
+  FORBIDDEN: 'qr-service refused the BAP\'s admin token (QR_ADMIN_TOKEN needs the ion_admin role).',
+  LOGIN_REQUIRED: 'Enter the access key to open the console.',
   INVALID_CONSOLE_KEY: 'Wrong access key.',
-  QR_ADMIN_TOKEN_REQUIRED: 'The BAP has no QR_ADMIN_TOKEN, which access-key login needs.',
+  QR_ADMIN_TOKEN_REQUIRED: 'The BAP has no QR_ADMIN_TOKEN, which the console needs.',
   QR_NOT_CONFIGURED: 'QR packets are not configured on this BAP (QR_SERVICE_URL).',
   QR_SERVICE_UNAVAILABLE: 'qr-service is unreachable. Is it running?',
   invalid_json: 'Request body is not valid JSON.',
@@ -79,18 +83,14 @@ export function describeMessage(m) {
 }
 
 function adminHeaders(extra = {}) {
-  if (keyMode) {
-    const key = getConsoleKey();
-    return { Accept: 'application/json', ...(key ? { 'X-QR-Console-Key': key } : {}), ...extra };
-  }
-  const token = getToken();
-  return { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...extra };
+  const key = getConsoleKey();
+  return { Accept: 'application/json', ...(key ? { 'X-QR-Console-Key': key } : {}), ...extra };
 }
 
 // The key was changed on the BAP while this tab held the old one: forget
 // it, so the console asks for the new one.
 function dropStaleKey(code) {
-  if (keyMode && code === 'INVALID_CONSOLE_KEY') {
+  if (code === 'INVALID_CONSOLE_KEY') {
     clearConsoleKey();
     window.location.reload();
   }
@@ -152,6 +152,12 @@ export const adminApi = {
   transition: (id, action, version) => adminCall(`packets/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: { version } }),
   qrPng: (id, size, signal) => adminBlob(`packets/${encodeURIComponent(id)}/qr.png?size=${size}`, signal),
   qrSvg: (id, signal) => adminBlob(`packets/${encodeURIComponent(id)}/qr.svg`, signal),
+  // Apps: every app that uses ION QR, and which of them the scan page offers.
+  apps: {
+    list: signal => adminCall('apps', { signal }),
+    create: input => adminCall('apps', { method: 'POST', body: input }),
+    update: (id, input) => adminCall(`apps/${encodeURIComponent(id)}`, { method: 'PUT', body: input }),
+  },
   // Product search for a packet's basket (a Beckn discover run by the BAP).
   // bpp_id + provider_id: only that merchant's products (a packet holds one merchant's).
   // provider_name without q: everything that merchant sells (browse mode),

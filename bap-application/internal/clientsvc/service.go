@@ -90,16 +90,7 @@ func (s *ClientService) Discover(ctx context.Context, req *ClientDiscoverRequest
 	txnIDStr := txnID.String()
 	s.recordDiscoverer(ctx, txnID, req.BuyerSubject)
 
-	textQuery := req.TextSearch
-	if req.ProviderName != "" {
-		textQuery = textQuery + " " + req.ProviderName
-	}
-	intent := map[string]any{
-		"textSearch": strings.TrimSpace(textQuery),
-	}
-	if len(req.Spatial) > 0 {
-		intent["spatial"] = req.Spatial
-	}
+	intent := discoverIntent(req)
 
 	msgJSON, _ := json.Marshal(map[string]any{
 		"intent": intent,
@@ -184,16 +175,7 @@ func (s *ClientService) DiscoverSync(ctx context.Context, req *ClientDiscoverReq
 	txnID := uuid.New()
 	s.recordDiscoverer(ctx, txnID, req.BuyerSubject)
 
-	textQuery := req.TextSearch
-	if req.ProviderName != "" {
-		textQuery = textQuery + " " + req.ProviderName
-	}
-	intent := map[string]any{
-		"textSearch": strings.TrimSpace(textQuery),
-	}
-	if len(req.Spatial) > 0 {
-		intent["spatial"] = req.Spatial
-	}
+	intent := discoverIntent(req)
 
 	becknReq := map[string]any{
 		"context": map[string]any{

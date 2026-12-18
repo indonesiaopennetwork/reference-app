@@ -72,6 +72,10 @@ type PacketItemInput struct {
 	// the console. The price a buyer pays comes from the merchant at scan time.
 	ImageURL *string  `json:"image_url" validate:"omitempty,max=2000"`
 	Price    *float64 `json:"price" validate:"omitempty,min=0,max=999999999999.99"`
+	// The seller's published catalog that holds the product (seller
+	// packets, ION_SKU items). With the merchant's bpp_id and match_value
+	// (the resource id) it names exactly one product on the network.
+	CatalogID *string `json:"catalog_id" validate:"omitempty,max=200"`
 }
 
 // CreatePacketRequest is POST /api/v1/packets.
@@ -116,6 +120,10 @@ type PacketResponse struct {
 	Merchant *Merchant `json:"merchant"`
 	// Omitted in list responses.
 	Items []PacketItemResponse `json:"items,omitempty"`
+	// Set by the admin API: false when another app (a seller app) made the
+	// packet. The console can then pause, resume, retire or delete it, but
+	// only that app edits it.
+	Editable *bool `json:"editable,omitempty"`
 }
 
 // PacketItemResponse is one stored packet item.
@@ -127,6 +135,8 @@ type PacketItemResponse struct {
 	SortOrder   int32     `json:"sort_order"`
 	ImageURL    *string   `json:"image_url"`
 	Price       *float64  `json:"price"`
+	// Set on seller packets' items; null otherwise.
+	CatalogID *string `json:"catalog_id"`
 }
 
 // PacketWriteResponse answers create/update/status actions.

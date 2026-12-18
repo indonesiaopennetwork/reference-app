@@ -13,12 +13,12 @@ import (
 
 const countPackets = `-- name: CountPackets :one
 SELECT COUNT(*) FROM packet
-WHERE tenant_id = $1
+WHERE ($1::text IS NULL OR tenant_id = $1::text)
   AND ($2::text IS NULL OR status = $2::text)
 `
 
 type CountPacketsParams struct {
-	TenantID string  `json:"tenant_id"`
+	TenantID *string `json:"tenant_id"`
 	Status   *string `json:"status"`
 }
 
@@ -144,8 +144,38 @@ type GetPacketParams struct {
 	TenantID string `json:"tenant_id"`
 }
 
+// One app's own packet (changes are limited to the app that created it).
 func (q *Queries) GetPacket(ctx context.Context, arg GetPacketParams) (Packet, error) {
 	row := q.db.QueryRow(ctx, getPacket, arg.ID, arg.TenantID)
+	var i Packet
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Title,
+		&i.FormatType,
+		&i.AllowNodeAsDelivery,
+		&i.RadiusMeters,
+		&i.MinBasketValue,
+		&i.Status,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.MerchantBppID,
+		&i.MerchantProviderID,
+		&i.MerchantName,
+	)
+	return i, err
+}
+
+const getPacketByID = `-- name: GetPacketByID :one
+SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name FROM packet WHERE id = $1
+`
+
+// Any app's packet: every buyer app can open every QR, so reads aren't
+// limited to the app that created the packet.
+func (q *Queries) GetPacketByID(ctx context.Context, id string) (Packet, error) {
+	row := q.db.QueryRow(ctx, getPacketByID, id)
 	var i Packet
 	err := row.Scan(
 		&i.ID,
@@ -203,8 +233,7 @@ func (q *Queries) GetPacketForUpdate(ctx context.Context, arg GetPacketForUpdate
 }
 
 const getPacketWithTenant = `-- name: GetPacketWithTenant :one
-SELECT p.id, p.status, p.tenant_id,
-       t.web_base_url, t.app_scheme_url, t.is_active AS tenant_active
+SELECT p.id, p.status, p.tenant_id, t.is_active AS tenant_active
 FROM packet p
 JOIN bap_tenants t ON t.id = p.tenant_id
 WHERE p.id = $1
@@ -214,12 +243,10 @@ type GetPacketWithTenantRow struct {
 	ID           string `json:"id"`
 	Status       string `json:"status"`
 	TenantID     string `json:"tenant_id"`
-	WebBaseUrl   string `json:"web_base_url"`
-	AppSchemeUrl string `json:"app_scheme_url"`
 	TenantActive bool   `json:"tenant_active"`
 }
 
-// Public lookups (/p/:id, POST /scans): resolves the packet's tenant too.
+// Public lookups (/p/:id, POST /scans): whether the packet's app is active too.
 func (q *Queries) GetPacketWithTenant(ctx context.Context, id string) (GetPacketWithTenantRow, error) {
 	row := q.db.QueryRow(ctx, getPacketWithTenant, id)
 	var i GetPacketWithTenantRow
@@ -227,16 +254,14 @@ func (q *Queries) GetPacketWithTenant(ctx context.Context, id string) (GetPacket
 		&i.ID,
 		&i.Status,
 		&i.TenantID,
-		&i.WebBaseUrl,
-		&i.AppSchemeUrl,
 		&i.TenantActive,
 	)
 	return i, err
 }
 
 const insertPacketItem = `-- name: InsertPacketItem :exec
-INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price, catalog_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertPacketItemParams struct {
@@ -247,6 +272,7 @@ type InsertPacketItemParams struct {
 	SortOrder   int32          `json:"sort_order"`
 	ImageUrl    *string        `json:"image_url"`
 	Price       pgtype.Numeric `json:"price"`
+	CatalogID   *string        `json:"catalog_id"`
 }
 
 func (q *Queries) InsertPacketItem(ctx context.Context, arg InsertPacketItemParams) error {
@@ -258,12 +284,13 @@ func (q *Queries) InsertPacketItem(ctx context.Context, arg InsertPacketItemPara
 		arg.SortOrder,
 		arg.ImageUrl,
 		arg.Price,
+		arg.CatalogID,
 	)
 	return err
 }
 
 const listPacketItems = `-- name: ListPacketItems :many
-SELECT id, packet_id, match_type, match_value, display_name, sort_order, image_url, price FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
+SELECT id, packet_id, match_type, match_value, display_name, sort_order, image_url, price, catalog_id FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
 `
 
 func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]PacketItem, error) {
@@ -284,6 +311,7 @@ func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]Packe
 			&i.SortOrder,
 			&i.ImageUrl,
 			&i.Price,
+			&i.CatalogID,
 		); err != nil {
 			return nil, err
 		}
@@ -297,19 +325,20 @@ func (q *Queries) ListPacketItems(ctx context.Context, packetID string) ([]Packe
 
 const listPackets = `-- name: ListPackets :many
 SELECT id, tenant_id, title, format_type, allow_node_as_delivery, radius_meters, min_basket_value, status, version, created_by, created_at, updated_at, merchant_bpp_id, merchant_provider_id, merchant_name FROM packet
-WHERE tenant_id = $1
+WHERE ($1::text IS NULL OR tenant_id = $1::text)
   AND ($2::text IS NULL OR status = $2::text)
 ORDER BY created_at DESC, id
 LIMIT $4 OFFSET $3
 `
 
 type ListPacketsParams struct {
-	TenantID  string  `json:"tenant_id"`
+	TenantID  *string `json:"tenant_id"`
 	Status    *string `json:"status"`
 	RowOffset int32   `json:"row_offset"`
 	RowLimit  int32   `json:"row_limit"`
 }
 
+// One app's packets, or every app's when tenant_id is NULL (the ION console).
 func (q *Queries) ListPackets(ctx context.Context, arg ListPacketsParams) ([]Packet, error) {
 	rows, err := q.db.Query(ctx, listPackets,
 		arg.TenantID,

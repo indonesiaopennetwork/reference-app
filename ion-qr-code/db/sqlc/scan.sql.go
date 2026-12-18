@@ -73,3 +73,20 @@ func (q *Queries) PurgeScanIPHashes(ctx context.Context, cutoff time.Time) (int6
 	}
 	return result.RowsAffected(), nil
 }
+
+const setScanApp = `-- name: SetScanApp :exec
+UPDATE packet_scan SET app_id = $1
+WHERE id = $2 AND packet_id = $3 AND app_id IS NULL
+`
+
+type SetScanAppParams struct {
+	AppID    *string   `json:"app_id"`
+	ID       uuid.UUID `json:"id"`
+	PacketID string    `json:"packet_id"`
+}
+
+// Records the app the buyer picked on the scan page (the first pick only).
+func (q *Queries) SetScanApp(ctx context.Context, arg SetScanAppParams) error {
+	_, err := q.db.Exec(ctx, setScanApp, arg.AppID, arg.ID, arg.PacketID)
+	return err
+}

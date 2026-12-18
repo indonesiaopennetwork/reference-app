@@ -1,0 +1,6 @@
+# Used instead of a root .dockerignore when building onix-qr/Dockerfile from
+# the reference-app root: send only what the image needs.
+*
+!onix-qr/templates/
+!onix-qr/entrypoint.sh
+!ion-qr-code/spec/ion-qr.yaml

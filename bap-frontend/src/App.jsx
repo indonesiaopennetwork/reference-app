@@ -9,7 +9,7 @@ import {
   User, Phone, Home, ChevronLeft, Banknote,
   Ban, MessageSquare, RefreshCw, ThumbsUp,
   History, Wand2, ExternalLink, ChevronDown,
-  Compass, AlertCircle, Copy, Images,
+  Compass, AlertCircle, Copy, Images, QrCode, LogIn,
 } from 'lucide-react';
 import Tour from './Tour.jsx';
 import { useI18n, rich, LanguageToggle, tNow, localeNow } from './i18n.jsx';
@@ -83,6 +83,55 @@ async function goToDokuCheckout(transactionId) {
   try { localStorage.setItem(PENDING_PAYMENT_TXN_KEY, transactionId); } catch { /* storage blocked */ }
   window.location.href = payment_url;
   return { direct: false };
+}
+
+// A QR packet opened in this shop. The ION QR scan page sends buyers who
+// pick this app to <base>packet?packet_id=…&scan_id=… They see the packet's
+// products with live prices and fill the cart without logging in; checkout
+// asks for the login, and GUEST_CART_KEY carries the cart (and the packet)
+// across it for up to GUEST_CART_TTL_MS.
+const GUEST_CART_KEY = 'bap.guestCart';
+const GUEST_CART_TTL_MS = 60 * 60 * 1000;
+const PACKET_ID_RE = /^[a-z0-9]{12,16}$/;
+
+// packetEntry is the packet this visit opened, or null.
+function packetEntry() {
+  if (window.location.pathname.replace(/\/+$/, '') !== `${basePath}packet`) return null;
+  const q = new URLSearchParams(window.location.search);
+  const id = q.get('packet_id') || '';
+  return PACKET_ID_RE.test(id) ? { id, scanId: q.get('scan_id') || '' } : null;
+}
+
+// packetCartParam writes a QR cart for the login round trip: each line as
+// <resource id>:<qty>, the id URI-encoded, lines joined by commas. Prices
+// are not carried: the packet page finds them again after the login.
+function packetCartParam(items) {
+  return items.map(i => `${encodeURIComponent(i.id)}:${Math.max(1, Math.min(999, Number(i.qty) || 1))}`).join(',');
+}
+
+// parsePacketCart reads packetCartParam's form back: [{id, qty}], or [].
+function parsePacketCart(value) {
+  if (!value || value.length > 4000) return [];
+  const lines = [];
+  for (const part of value.split(',')) {
+    const m = /^([^:]+):([0-9]{1,3})$/.exec(part);
+    if (!m) return [];
+    try {
+      lines.push({ id: decodeURIComponent(m[1]), qty: Math.max(1, Number(m[2])) });
+    } catch { return []; }
+  }
+  return lines;
+}
+
+// takeGuestCart returns (and forgets) the cart a guest left for the login,
+// if it is recent.
+function takeGuestCart() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(GUEST_CART_KEY) || 'null');
+    localStorage.removeItem(GUEST_CART_KEY);
+    if (saved && Array.isArray(saved.cart) && saved.cart.length && Date.now() - saved.savedAt < GUEST_CART_TTL_MS) return saved;
+  } catch { /* storage blocked or bad JSON */ }
+  return null;
 }
 
 /* ─────────────────────────── helpers ────────────────────────────────────── */
@@ -2676,6 +2725,19 @@ export default function App() {
   const debounceRef = useRef(null);
   const [authReady, setAuthReady] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  // guest: browsing without a login, which only a QR packet allows.
+  const [guest, setGuest] = useState(false);
+  // The QR packet on show ({id, scanId, loading, title, merchant, items,
+  // unavailable}); null when browsing normally.
+  const [packet, setPacket] = useState(null);
+  // The cart a QR visit opens on, filled with live prices when the packet's
+  // products arrive: {all: true} (a fresh scan: every product, once each) or
+  // {lines, checkout: true} (back from the login: the cart the login URL
+  // carried, then straight on to checkout). The packet loader adds merchant
+  // and ids.
+  const pendingCartRef = useRef(null);
+  // No tour over a QR buyer's packet or restored cart.
+  const skipTourRef = useRef(false);
 
   // Gate on a token before rendering anything real. There's no login UI
   // here at all -- landing-page is the single entry point (see
@@ -2686,9 +2748,39 @@ export default function App() {
       return;
     }
     captureTokenFromUrl();
+    const entry = packetEntry();
     if (!getToken()) {
-      redirectToLogin();
-      return;
+      if (!entry) {
+        redirectToLogin();
+        return;
+      }
+      // A QR buyer sees the packet first; checkout asks for the login.
+      setGuest(true);
+    }
+    if (entry) {
+      skipTourRef.current = true;
+      setPacket({ ...entry, loading: true });
+      // A QR visit opens on the cart: every product of the packet once, or,
+      // back from the login, the cart the login URL carried.
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('cart')) {
+        const lines = parsePacketCart(params.get('cart'));
+        params.delete('cart');
+        window.history.replaceState({}, '', window.location.pathname + (params.toString() ? `?${params}` : '') + window.location.hash);
+        takeGuestCart(); // this browser's own copy is not needed any more
+        pendingCartRef.current = lines.length ? { lines, checkout: true } : { all: true };
+      } else {
+        pendingCartRef.current = { all: true };
+      }
+    } else {
+      // Back from the login a guest's checkout asked for: the cart again.
+      const saved = takeGuestCart();
+      if (saved) {
+        skipTourRef.current = true;
+        setCart(saved.cart);
+        if (saved.packet?.id) setPacket({ id: saved.packet.id, scanId: saved.packet.scanId || '', loading: true });
+        setIsCartOpen(true);
+      }
     }
     setAuthReady(true);
 
@@ -2747,7 +2839,9 @@ export default function App() {
   // if it was already in flight past that point, its AbortError is
   // ignored rather than clearing what the newer search just showed.
   const discoverAbortRef = useRef(null);
-  const discover = useCallback((q = '', provider = '') => {
+  // resourceIds, when given, asks only for those products (a scanned QR
+  // packet's): the BAP sends them as one JSONPath filter on resource ids.
+  const discover = useCallback((q = '', provider = '', resourceIds = []) => {
     discoverAbortRef.current?.abort();
     const controller = new AbortController();
     discoverAbortRef.current = controller;
@@ -2760,6 +2854,7 @@ export default function App() {
     const params = new URLSearchParams();
     if (q.trim()) params.append('q', q.trim());
     if (provider.trim()) params.append('provider_name', provider.trim());
+    resourceIds.forEach(id => params.append('resource_id', id));
     if (params.toString()) path += `?${params.toString()}`;
 
     apiFetch(path, { signal: controller.signal })
@@ -2777,7 +2872,24 @@ export default function App() {
         // internal/discoverwait until on_discover arrives) -- both are
         // synchronous from the browser's point of view, so no more polling
         // /discover/results/:message_id here.
-        setCatalog(parseCatalogs(data));
+        const found = parseCatalogs(data);
+        setCatalog(found);
+        // A QR visit's cart (see pendingCartRef), with live prices.
+        const pending = pendingCartRef.current;
+        if (pending?.merchant) {
+          pendingCartRef.current = null;
+          const product = id => found.find(p => p.id === id && p.bppId === pending.merchant.bpp_id && p.providerId === pending.merchant.provider_id);
+          const lines = pending.lines || (pending.ids || []).map(id => ({ id, qty: 1 }));
+          const items = lines
+            .map(l => ({ qty: l.qty, product: product(l.id) }))
+            .filter(l => l.product)
+            .map(l => ({ ...l.product, qty: l.qty }));
+          if (items.length) {
+            setCart(items);
+            setIsCartOpen(true);
+            if (pending.checkout && getToken()) selectItemsRef.current?.(items);
+          }
+        }
         setSearchWarnings(Array.isArray(data?.warnings) ? data.warnings : []);
         setActiveCategory('All');
         setIsSearching(false);
@@ -2803,13 +2915,51 @@ export default function App() {
   useEffect(() => {
     if (!authReady || discoveredRef.current) return;
     discoveredRef.current = true;
-    discover();
-  }, [authReady, discover]);
+    if (!packet) discover(); // a packet searches for its own products (below)
+  }, [authReady, discover, packet]);
+
+  /* ── QR packet ────────────────────────────────────────────────────────── */
+  // Loads the packet (public, no login), then asks the network for exactly
+  // its products: the packet names them, the search brings live prices.
+  useEffect(() => {
+    if (!authReady || !packet?.loading) return;
+    const ctrl = new AbortController();
+    fetch(`${API_BASE}/qr/packets/${encodeURIComponent(packet.id)}`, { signal: ctrl.signal, headers: { Accept: 'application/json' } })
+      .then(async r => {
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d) throw new Error(d?.error || `Status ${r.status}`);
+        return d;
+      })
+      .then(d => {
+        if (d.status !== 'ACTIVE' || !d.merchant) {
+          setPacket(p => ({ ...p, loading: false, unavailable: true }));
+          discover();
+          return;
+        }
+        setPacket(p => ({ ...p, loading: false, title: d.title, merchant: d.merchant, items: d.items || [] }));
+        const ids = [...new Set((d.items || []).map(i => i.match_value).filter(Boolean))];
+        if (pendingCartRef.current) Object.assign(pendingCartRef.current, { merchant: d.merchant, ids });
+        if (ids.length) discover('', '', ids);
+        else discover('', d.merchant.name || d.merchant.provider_id || '');
+      })
+      .catch(e => {
+        if (e.name === 'AbortError') return;
+        setPacket(p => ({ ...p, loading: false, unavailable: true }));
+        discover();
+      });
+    return () => ctrl.abort();
+  }, [authReady, packet?.id, packet?.loading, discover]);
+
+  // leavePacket goes back to browsing the whole network.
+  const leavePacket = () => {
+    setPacket(null);
+    discover(searchQuery, providerQuery);
+  };
 
   /* ── Guided tour ──────────────────────────────────────────────────────── */
   // Opens by itself on a buyer's first visit; "Tour" in the header reruns it.
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || skipTourRef.current) return;
     let done = false;
     try { done = localStorage.getItem(TOUR_DONE_KEY) === '1'; } catch { /* storage blocked */ }
     if (!done) setTourOpen(true);
@@ -2824,6 +2974,7 @@ export default function App() {
 
   const handleSearchChange = e => {
     const v = e.target.value;
+    setPacket(null);
     setSearchQuery(v);
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => discover(v, providerQuery), 500);
@@ -2831,6 +2982,7 @@ export default function App() {
 
   const handleProviderChange = e => {
     const v = e.target.value;
+    setPacket(null);
     setProviderQuery(v);
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => discover(searchQuery, v), 500);
@@ -2853,7 +3005,18 @@ export default function App() {
   const myResources = visibleCatalog.filter(p => p.providerId === myProviderId);
   const otherResources = visibleCatalog.filter(p => p.providerId !== myProviderId);
 
-  const catalogSections = [
+  // A packet shows only its products, as the search found them, in the
+  // packet's order: same seller app, merchant and product id.
+  const packetView = Boolean(packet?.items);
+  const inPacket = (it, p) => p.id === it.match_value && p.bppId === packet.merchant.bpp_id && p.providerId === packet.merchant.provider_id;
+  const packetProducts = packetView ? packet.items.map(it => catalog.find(p => inPacket(it, p))).filter(Boolean) : [];
+  const packetMissing = packetView && !isSearching ? packet.items.filter(it => !catalog.some(p => inPacket(it, p))) : [];
+  const shownCatalog = packetView ? packetProducts : visibleCatalog;
+  const packetLoading = Boolean(packet?.loading);
+
+  const catalogSections = packetView ? [
+    { title: t('From the QR code'), icon: <QrCode className="w-5 h-5 text-emerald-400" />, items: packetProducts },
+  ] : [
     { title: 'My Resources', icon: <User className="w-5 h-5 text-emerald-400" />, items: myResources },
     { title: 'All other resources', icon: <Package className="w-5 h-5 text-sky-400" />, items: otherResources }
   ];
@@ -2866,6 +3029,11 @@ export default function App() {
     const ex = prev.some(i => i.id === p.id);
     return ex ? prev.map(i => i.id === p.id ? { ...i, qty: i.qty + 1 } : i) : [...prev, { ...p, qty: 1 }];
   });
+
+  const addAllToCart = products => setCart(prev => [
+    ...prev,
+    ...products.filter(p => !prev.some(i => i.id === p.id)).map(p => ({ ...p, qty: 1 })),
+  ]);
 
   const cartCount = cart.reduce((s, i) => s + i.qty, 0);
   const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
@@ -2921,8 +3089,30 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transaction?.id, waitingFor]);
 
+  /* ── Guest checkout: log in first ─────────────────────────────────────── */
+  // The order is the buyer's from select on, so a guest logs in before it:
+  // the cart (and the packet) are kept for after the login.
+  const loginToCheckout = items => {
+    try {
+      localStorage.setItem(GUEST_CART_KEY, JSON.stringify({
+        cart: items, packet: packet ? { id: packet.id, scanId: packet.scanId } : null, savedAt: Date.now(),
+      }));
+    } catch { /* storage blocked: the login still works, the cart is lost */ }
+    // The packet's own products also ride along in the login URL, for when
+    // the login comes back to another address of this app.
+    const fromPacket = packet?.items ? items.filter(i => packet.items.some(it => inPacket(it, i))) : [];
+    redirectToLogin({
+      next: 'buyer',
+      packet: packet ? { id: packet.id, scanId: packet.scanId, cart: packetCartParam(fromPacket) } : null,
+    });
+  };
+
   /* ── Beckn: Select (single product from modal) ───────────────────────── */
   const handleSelectProduct = async (product) => {
+    if (!getToken()) {
+      loginToCheckout(cart.some(i => i.id === product.id) ? cart : [...cart, { ...product, qty: 1 }]);
+      return;
+    }
     setIsLoading(true);
     try {
       const r = await apiFetch(`/select`, {
@@ -2951,13 +3141,18 @@ export default function App() {
   };
 
   /* ── Beckn: Select (from cart) ───────────────────────────────────────── */
-  const handleSelectCart = async () => {
+  // selectItems asks the sellers for a quote on items (the cart).
+  const selectItems = async items => {
+    if (!getToken()) {
+      loginToCheckout(items);
+      return;
+    }
     setIsLoading(true);
     try {
       const r = await apiFetch(`/select`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: cart.map(i => ({
+          items: items.map(i => ({
             resource_id: i.id,
             offer_id: i.offerId || '',
             offer_name: i.offerName || i.name,
@@ -2980,6 +3175,10 @@ export default function App() {
     } catch (e) { alert(t('Select failed: {error}', { error: e.message })); }
     finally { setIsLoading(false); }
   };
+  const handleSelectCart = () => selectItems(cart);
+  // For the search callback, which continues a QR checkout after the login.
+  const selectItemsRef = useRef(null);
+  useEffect(() => { selectItemsRef.current = selectItems; });
 
   /* ── Beckn: Init ─────────────────────────────────────────────────────── */
   const handleInit = async () => {
@@ -3202,7 +3401,7 @@ export default function App() {
 
           {/* Phones: the language switch sits beside the search box. */}
           <div className="order-last sm:order-none basis-full sm:basis-auto flex-1 max-w-2xl mx-auto flex items-center gap-2">
-          <form data-tour="search" onSubmit={e => { e.preventDefault(); clearTimeout(debounceRef.current); discover(searchQuery, providerQuery); }} className="flex-1 min-w-0 flex gap-2">
+          <form data-tour="search" onSubmit={e => { e.preventDefault(); clearTimeout(debounceRef.current); setPacket(null); discover(searchQuery, providerQuery); }} className="flex-1 min-w-0 flex gap-2">
             <div className="search-glow relative flex-1 flex items-center bg-white/[0.06] border border-white/10 rounded-xl transition-all duration-300">
               {isSearching
                 ? <Loader2 className="absolute left-3 w-4 h-4 text-emerald-400 animate-spin" />
@@ -3238,7 +3437,7 @@ export default function App() {
           <span className="sm:hidden"><LanguageToggle /></span>
           </div>
 
-          <a
+          {!guest && <a
             href={`${window.__env__?.BPP_ADMIN_URL || import.meta.env.VITE_BPP_ADMIN_URL || "#"}?token=${encodeURIComponent(getToken() || '')}&id_token=${encodeURIComponent(getIdToken() || '')}`}
             target="_blank"
             rel="noopener noreferrer" title={t('BPP APP')}
@@ -3246,7 +3445,7 @@ export default function App() {
           >
             <ExternalLink className="w-4 h-4" />
             <span className="hidden xl:block">{t('BPP APP')}</span>
-          </a>
+          </a>}
 
           <button
             onClick={() => setTourOpen(true)} data-tour="tour-button" title={t('Take the tour')}
@@ -3258,13 +3457,13 @@ export default function App() {
 
           <span className="hidden sm:inline-flex"><LanguageToggle /></span>
 
-          <button
+          {!guest && <button
             onClick={() => setIsOrdersOpen(true)} data-tour="orders-button" title={t('Orders')}
             className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl transition-all text-sm font-medium text-slate-400 hover:text-white border border-white/[0.08] hover:border-white/[0.15]"
           >
             <History className="w-4 h-4" />
             <span className="hidden xl:block">{t('Orders')}</span>
-          </button>
+          </button>}
 
           <button
             onClick={() => setIsCartOpen(true)} title={t('Cart')}
@@ -3280,7 +3479,13 @@ export default function App() {
             )}
           </button>
 
-          <UserProfileMenu />
+          {guest ? (
+            <button onClick={() => loginToCheckout(cart)} title={t('Log in')}
+              className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl transition-all text-sm font-medium text-white border border-white/[0.15] hover:border-white/30">
+              <LogIn className="w-4 h-4" />
+              <span className="hidden sm:block">{t('Log in')}</span>
+            </button>
+          ) : <UserProfileMenu />}
         </div>
       </header>
 
@@ -3289,7 +3494,7 @@ export default function App() {
       </div>
 
       {/* ── Category chips + sort ─────────────────────────────────────────── */}
-      {catalog.length > 0 && (
+      {catalog.length > 0 && !packetView && (
         <div className="sticky top-[6.75rem] sm:top-16 z-20 bg-[#080d1e]/90 backdrop-blur border-b border-white/[0.05]" data-tour="filters">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center gap-3">
             {/* Scrollable category chips */}
@@ -3329,22 +3534,46 @@ export default function App() {
         <div className="flex items-end justify-between gap-4 flex-wrap">
           <div>
             <p className="text-xs uppercase tracking-widest font-semibold mb-1" style={{ color: '#00b8e6' }}>
-              {t('Remiges Retail · ION Network')}
+              {packetView ? `${t('Scanned QR code')} · ${packet.merchant.name || packet.merchant.provider_id}` : t('Remiges Retail · ION Network')}
             </p>
             <h1 className="text-3xl sm:text-4xl gradient-text">
-              {searchQuery ? t('Results for "{q}"', { q: searchQuery }) : activeCategory !== 'All' ? activeCategory : t('Discover Products')}
+              {packetView ? packet.title : searchQuery ? t('Results for "{q}"', { q: searchQuery }) : activeCategory !== 'All' ? activeCategory : t('Discover Products')}
             </h1>
           </div>
-          {visibleCatalog.length > 0 && (
-            <span className="text-sm text-slate-500">{visibleCatalog.length === 1 ? t('1 product') : t('{count} products', { count: visibleCatalog.length })}</span>
+          {shownCatalog.length > 0 && (
+            <span className="text-sm text-slate-500">{shownCatalog.length === 1 ? t('1 product') : t('{count} products', { count: shownCatalog.length })}</span>
           )}
         </div>
+        {packetView && (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {packetProducts.length > 0 && (
+              <button onClick={() => { addAllToCart(packetProducts); setIsCartOpen(true); }}
+                className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-500 transition-all">
+                <ShoppingCart className="w-4 h-4" /> {t('Add all to cart')}
+              </button>
+            )}
+            <button onClick={leavePacket}
+              className="px-4 py-2 rounded-xl text-sm font-medium text-slate-300 border border-white/10 hover:border-white/20 transition-all">
+              {t('See all products')}
+            </button>
+          </div>
+        )}
+        {packetMissing.length > 0 && (
+          <p role="status" className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-sm text-amber-200">
+            {t('Not available right now: {names}', { names: packetMissing.map(it => it.display_name).join(', ') })}
+          </p>
+        )}
+        {packet?.unavailable && (
+          <p role="status" className="mt-4 rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-2.5 text-sm text-amber-200">
+            {t("This QR code isn't available right now.")}
+          </p>
+        )}
       </div>
 
       {/* ── Catalog ──────────────────────────────────────────────────────── */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 pb-36">
 
-        {isSearching && catalog.length === 0 && (
+        {(isSearching || packetLoading) && shownCatalog.length === 0 && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
             {Array.from({ length: 8 }).map((_, i) => <SkeletonCard key={i} />)}
           </div>
@@ -3380,13 +3609,13 @@ export default function App() {
           </div>
         )}
 
-        {!isSearching && !error && visibleCatalog.length === 0 && (
+        {!isSearching && !packetLoading && !error && shownCatalog.length === 0 && (
           <div className="flex flex-col items-center justify-center py-28 gap-3 text-slate-400">
             <div className="w-20 h-20 rounded-full bg-white/[0.04] flex items-center justify-center mb-2">
               <Search className="w-9 h-9 opacity-30" />
             </div>
             <p className="font-semibold text-slate-300">{t('No products found')}</p>
-            <p className="text-sm opacity-60">{searchQuery ? t('No results for "{q}"', { q: searchQuery }) : t('Try selecting a different category.')}</p>
+            <p className="text-sm opacity-60">{packetView ? t("This QR code's products aren't on sale right now.") : searchQuery ? t('No results for "{q}"', { q: searchQuery }) : t('Try selecting a different category.')}</p>
             {activeCategory !== 'All' && (
               <button onClick={() => setActiveCategory('All')}
                 className="mt-2 text-sm font-semibold px-4 py-1.5 rounded-full border border-white/10 text-slate-300 hover:border-white/20 transition-all">
@@ -3396,7 +3625,7 @@ export default function App() {
           </div>
         )}
 
-        {visibleCatalog.length > 0 && catalogSections.map((section, sIdx) => (
+        {shownCatalog.length > 0 && catalogSections.map((section, sIdx) => (
           <div key={section.title} className={`rounded-3xl p-6 sm:p-8 border border-white/[0.05] bg-white/[0.02] ${sIdx > 0 ? "mt-8" : ""}`}>
             {section.title && (
               <h2 className="text-xl font-bold text-white mb-6 flex items-center gap-3">
@@ -3727,7 +3956,7 @@ export default function App() {
                       </div>
                       <button onClick={handleSelectCart} disabled={isLoading} data-tour="checkout"
                         className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
-                        {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><span>{t('Proceed to Checkout')}</span><ChevronRight className="w-4 h-4" /></>}
+                        {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><span>{guest ? t('Log in to check out') : t('Proceed to Checkout')}</span><ChevronRight className="w-4 h-4" /></>}
                       </button>
                     </div>
                   )}

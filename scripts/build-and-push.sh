@@ -42,6 +42,9 @@ build_and_push discovery-service       "${ROOT}/discovery-service"
 build_and_push otel-collector          "${ROOT}/otel-collector"
 build_and_push qr-service              "${ROOT}/ion-qr-code"
 build_and_push qr-service-migrate      "${ROOT}/ion-qr-code" Dockerfile.migrate
+# qr-service's ONIX adapter sidecar: built from the repo root, because it
+# bakes in ion-qr-code/spec/ion-qr.yaml.
+build_and_push onix-qr                 "${ROOT}" onix-qr/Dockerfile
 
 echo "==> done — images pushed with tag '${TAG}' to ${REGISTRY}"
 echo "    this only pushes images — it does NOT redeploy any already-running"

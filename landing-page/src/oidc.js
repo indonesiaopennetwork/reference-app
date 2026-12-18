@@ -2,6 +2,7 @@
 // this is ~80 lines of standard, well-documented browser-native crypto
 // (SubtleCrypto) and fetch calls, not worth a dependency for.
 import { config, basePath } from './config.js'
+import { sha256 } from './sha256.js'
 
 const REDIRECT_URI = `${window.location.origin}${basePath}callback`
 const STORAGE_TOKEN_KEY = 'landing.accessToken'
@@ -26,8 +27,11 @@ function base64url(buffer) {
     .replaceAll('=', '')
 }
 
+// crypto.subtle exists only on https and localhost; on the PC's plain-http
+// LAN address (a phone, local only) the code challenge uses sha256.js.
 async function codeChallengeFor(verifier) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  const bytes = new TextEncoder().encode(verifier)
+  const digest = crypto.subtle ? await crypto.subtle.digest('SHA-256', bytes) : sha256(bytes)
   return base64url(digest)
 }
 
@@ -135,12 +139,11 @@ export function logout() {
     window.location.href = `${config.zitadelIssuer}/oidc/v1/end_session?${params}`
   }
 
-  // bap-frontend, bpp-frontend and oleh-oleh-frontend each keep their own
-  // copy of the access token in their own origin's localStorage -- clear
-  // them all before ending the Zitadel session, otherwise a still-valid
-  // token there lets someone straight back into that app without logging in
-  // again.
-  const apps = [config.bapUrl, config.bppUrl, config.qrUrl]
+  // bap-frontend and bpp-frontend each keep their own copy of the access
+  // token in their own origin's localStorage -- clear both before ending the
+  // Zitadel session, otherwise a still-valid token there lets someone
+  // straight back into that app without logging in again.
+  const apps = [config.bapUrl, config.bppUrl]
   let pending = apps.length
   function onIframeSettled() {
     pending -= 1

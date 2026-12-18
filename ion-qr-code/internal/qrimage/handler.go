@@ -20,12 +20,14 @@ import (
 
 // PNG size bounds (pixels); 512 prints cleanly up to ~10 cm.
 const (
-	defaultPNGSize = 512
-	minPNGSize     = 128
-	maxPNGSize     = 2048
+	DefaultPNGSize = 512
+	MinPNGSize     = 128
+	MaxPNGSize     = 2048
 )
 
-// Handler serves GET /api/v1/packets/:id/qr.png and qr.svg (admin only).
+// Handler serves GET /api/v1/packets/:id/qr.png and qr.svg (admin only):
+// the QR code of any app's packet. Seller apps get theirs with
+// qr/get_qr_image.
 // These are raw gin handlers: the body is the image, not an alya envelope
 // (errors still use the envelope).
 type Handler struct {
@@ -56,10 +58,10 @@ func NewHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *
 //	@Failure		404	{object}	server.WscErrorResponse	"PACKET_NOT_FOUND"
 //	@Router			/api/v1/packets/{id}/qr.png [get]
 func (h *Handler) HandlePNG(c *gin.Context) {
-	size := defaultPNGSize
+	size := DefaultPNGSize
 	if raw := c.Query("size"); raw != "" {
 		v, err := strconv.Atoi(raw)
-		if err != nil || v < minPNGSize || v > maxPNGSize {
+		if err != nil || v < MinPNGSize || v > MaxPNGSize {
 			apierr.SendField(c, http.StatusBadRequest, apierr.MsgValidation, "invalid_request", "size", raw)
 			return
 		}
@@ -105,14 +107,15 @@ func (h *Handler) HandleSVG(c *gin.Context) {
 	h.send(c, id, "svg", "image/svg+xml", img)
 }
 
-// packetID validates :id and checks the packet exists for this tenant.
+// packetID validates :id and checks the packet exists. The console shows
+// the QR code of any app's packet.
 func (h *Handler) packetID(c *gin.Context) (string, bool) {
 	id := c.Param("id")
 	if !packetsvc.ValidPacketID(id) {
 		apierr.Send(c, http.StatusNotFound, apierr.MsgNotFound, apierr.ErrPacketNotFound)
 		return "", false
 	}
-	_, err := sqlc.New(h.pool).GetPacket(c.Request.Context(), sqlc.GetPacketParams{ID: id, TenantID: h.cfg.TenantID})
+	_, err := sqlc.New(h.pool).GetPacketByID(c.Request.Context(), id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		apierr.Send(c, http.StatusNotFound, apierr.MsgNotFound, apierr.ErrPacketNotFound)
 		return "", false

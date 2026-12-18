@@ -146,8 +146,8 @@ output "qr_public_base_url" {
 }
 
 output "qr_console_url" {
-  value       = local.qr_domain_live ? "https://${var.qr_domain}/" : "https://${var.ion_landing_page_domain}/qr-console/"
-  description = "Oleh-oleh QR console without the Zitadel login: asks for the access key (gcloud secrets versions access latest --secret=qr-console-key). The QR domain once var.qr_domain_live is set."
+  value       = local.qr_console_url
+  description = "The ION QR app: the console at its root (asks for the access key: gcloud secrets versions access latest --secret=qr-console-key) and Oleh-oleh, the QR checkout, at order. The QR domain once var.qr_domain_live is set."
 }
 
 output "qr_app_env" {
