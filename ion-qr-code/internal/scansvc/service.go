@@ -44,7 +44,7 @@ func (s *Service) LookupPacket(ctx context.Context, packetID string) (PacketInfo
 	if err != nil {
 		return PacketInfo{}, err
 	}
-	return PacketInfo{ID: row.ID, Status: row.Status, TenantActive: row.TenantActive, WebBaseURL: row.WebBaseUrl}, nil
+	return PacketInfo{ID: row.ID, Status: row.Status, TenantActive: row.TenantActive}, nil
 }
 
 // Record stores r unless its client_scan_key already exists. It returns the

@@ -16,6 +16,8 @@ const (
 	TargetAppStore      = "APP_STORE"
 	TargetInactivePage  = "INACTIVE_PAGE"
 	TargetNone          = "NONE"
+	// The scan page (GET /p/:id) listing the buyer apps to order in.
+	TargetScanPage = "SCAN_PAGE"
 )
 
 // maxUserAgentLen truncates stored User-Agents.
@@ -45,7 +47,6 @@ type PacketInfo struct {
 	ID           string
 	Status       string
 	TenantActive bool
-	WebBaseURL   string
 }
 
 // Scannable reports whether scans of this packet should reach checkout.

@@ -221,3 +221,39 @@ func TestNormalize_MerchantPacket(t *testing.T) {
 		t.Fatal("a different merchant is a coverage change")
 	}
 }
+
+func TestNormalize_SellerCatalogItems(t *testing.T) {
+	catA, catB := "cat-a", " cat-b "
+	in := PacketInput{
+		Title:    "Paket",
+		Merchant: &Merchant{BppID: "bpp.example", ProviderID: "p1", Name: "Toko"},
+		Items: []PacketItemInput{
+			{MatchType: "ION_SKU", MatchValue: "res-1", DisplayName: "A", CatalogID: &catA},
+			{MatchType: "ION_SKU", MatchValue: "res-1", DisplayName: "B", CatalogID: &catB},
+		},
+	}
+	// Two catalogs may reuse a resource id: both items are kept.
+	n, err := normalize(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *n.items[0].CatalogID != "cat-a" || *n.items[1].CatalogID != "cat-b" {
+		t.Fatalf("catalog ids = %v, %v", *n.items[0].CatalogID, *n.items[1].CatalogID)
+	}
+	// The same product of the same catalog twice is a duplicate.
+	dup := in
+	dup.Items = []PacketItemInput{in.Items[0], in.Items[0]}
+	var ie *InputError
+	if _, err := normalize(dup); !errors.As(err, &ie) || ie.Code != errDuplicateItem {
+		t.Fatalf("err = %v, want %s", err, errDuplicateItem)
+	}
+	// Moving a product to another catalog is a change of products.
+	stored := sqlc.Packet{MerchantBppID: &in.Merchant.BppID, MerchantProviderID: &in.Merchant.ProviderID}
+	items := []sqlc.PacketItem{
+		{MatchType: "ION_SKU", MatchValue: "res-1", CatalogID: &catA},
+		{MatchType: "ION_SKU", MatchValue: "res-1", CatalogID: &catA},
+	}
+	if !coverageChanged(stored, items, n) {
+		t.Fatal("a product from another catalog is a change")
+	}
+}

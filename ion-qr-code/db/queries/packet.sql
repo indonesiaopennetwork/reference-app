@@ -13,26 +13,32 @@ INSERT INTO packet (
 RETURNING *;
 
 -- name: GetPacket :one
+-- One app's own packet (changes are limited to the app that created it).
 SELECT * FROM packet WHERE id = $1 AND tenant_id = $2;
 
+-- name: GetPacketByID :one
+-- Any app's packet: every buyer app can open every QR, so reads aren't
+-- limited to the app that created the packet.
+SELECT * FROM packet WHERE id = $1;
+
 -- name: GetPacketWithTenant :one
--- Public lookups (/p/:id, POST /scans): resolves the packet's tenant too.
-SELECT p.id, p.status, p.tenant_id,
-       t.web_base_url, t.app_scheme_url, t.is_active AS tenant_active
+-- Public lookups (/p/:id, POST /scans): whether the packet's app is active too.
+SELECT p.id, p.status, p.tenant_id, t.is_active AS tenant_active
 FROM packet p
 JOIN bap_tenants t ON t.id = p.tenant_id
 WHERE p.id = $1;
 
 -- name: ListPackets :many
+-- One app's packets, or every app's when tenant_id is NULL (the ION console).
 SELECT * FROM packet
-WHERE tenant_id = sqlc.arg(tenant_id)
+WHERE (sqlc.narg(tenant_id)::text IS NULL OR tenant_id = sqlc.narg(tenant_id)::text)
   AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text)
 ORDER BY created_at DESC, id
 LIMIT sqlc.arg(row_limit) OFFSET sqlc.arg(row_offset);
 
 -- name: CountPackets :one
 SELECT COUNT(*) FROM packet
-WHERE tenant_id = sqlc.arg(tenant_id)
+WHERE (sqlc.narg(tenant_id)::text IS NULL OR tenant_id = sqlc.narg(tenant_id)::text)
   AND (sqlc.narg(status)::text IS NULL OR status = sqlc.narg(status)::text);
 
 -- name: UpdatePacket :one
@@ -72,8 +78,8 @@ SELECT * FROM packet_item WHERE packet_id = $1 ORDER BY sort_order, display_name
 DELETE FROM packet_item WHERE packet_id = $1;
 
 -- name: InsertPacketItem :exec
-INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price)
-VALUES ($1, $2, $3, $4, $5, $6, $7);
+INSERT INTO packet_item (packet_id, match_type, match_value, display_name, sort_order, image_url, price, catalog_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
 -- name: GetPacketForUpdate :one
 -- Locks the packet row for a delete. A concurrent scan insert (its foreign key

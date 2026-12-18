@@ -35,10 +35,15 @@ func ValidPacketID(id string) bool {
 type Handler struct {
 	svc *Service
 	lh  *logharbour.Logger
+	// owner is the console's own app (TENANT_ID): the console creates and
+	// edits that app's packets. It sees every app's packets and can pause,
+	// resume, retire or delete any of them; seller apps edit theirs through
+	// the network API (internal/netapi).
+	owner string
 }
 
 func NewHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger, cov *coverage.Client) *Handler {
-	return &Handler{svc: NewService(pool, cfg, lh, cov), lh: lh}
+	return &Handler{svc: NewService(pool, cfg, lh, cov), lh: lh, owner: cfg.TenantID}
 }
 
 // ---------------------------------------------------------------------------
@@ -65,7 +70,7 @@ func (h *Handler) HandleCreate(c *gin.Context, _ *service.Service) {
 	if !bindAndValidate(c, &req) {
 		return
 	}
-	resp, err := h.svc.Create(c.Request.Context(), auth.SubjectFromContext(c), req.PacketInput)
+	resp, err := h.svc.Create(c.Request.Context(), h.owner, auth.SubjectFromContext(c), req.PacketInput)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -77,11 +82,11 @@ func (h *Handler) HandleCreate(c *gin.Context, _ *service.Service) {
 // GET /api/v1/packets
 // ---------------------------------------------------------------------------
 
-// HandleList lists this tenant's packets.
+// HandleList lists every app's packets.
 //
 //	@Summary		List packets
 //	@ID			listPackets
-//	@Description	Newest first, without items. Optional status filter.
+//	@Description	Every app's packets (the console's own and seller apps'), newest first, without items. Optional status filter. editable is false on packets another app made.
 //	@Tags			packets
 //	@Produce		json
 //	@Security		BearerAuth
@@ -112,10 +117,13 @@ func (h *Handler) HandleList(c *gin.Context, _ *service.Service) {
 	if !ok {
 		return
 	}
-	resp, err := h.svc.List(c.Request.Context(), status, page, limit)
+	resp, err := h.svc.ListAll(c.Request.Context(), status, page, limit)
 	if err != nil {
 		h.writeError(c, err)
 		return
+	}
+	for i := range resp.Packets {
+		h.markEditable(&resp.Packets[i])
 	}
 	wscutils.SendSuccessResponse(c, wscutils.NewSuccessResponse(resp))
 }
@@ -149,6 +157,7 @@ func (h *Handler) HandleGet(c *gin.Context, _ *service.Service) {
 		h.writeError(c, err)
 		return
 	}
+	h.markEditable(&resp)
 	h.lh.WithModule("packetsvc").Debug0().LogActivity("packet read", map[string]any{
 		"packet_id": id, "consumer": auth.ConsumerFromContext(c),
 	})
@@ -163,7 +172,7 @@ func (h *Handler) HandleGet(c *gin.Context, _ *service.Service) {
 //
 //	@Summary		Update packet
 //	@ID			updatePacket
-//	@Description	Replaces all fields and items when data.version matches the stored version (then version+1). Changing location, radius or items on an ACTIVE packet moves it back to DRAFT (re-validate to re-activate); other edits keep the status. RETIRED packets can't be edited.
+//	@Description	Replaces all fields and items when data.version matches the stored version (then version+1). Changing location, radius or items on an ACTIVE packet moves it back to DRAFT (re-validate to re-activate); other edits keep the status. RETIRED packets can't be edited, nor can packets another app made (403 NOT_PACKET_OWNER).
 //	@Tags			packets
 //	@Accept			json
 //	@Produce		json
@@ -186,7 +195,7 @@ func (h *Handler) HandleUpdate(c *gin.Context, _ *service.Service) {
 	if !bindAndValidate(c, &req) {
 		return
 	}
-	resp, err := h.svc.Update(c.Request.Context(), auth.SubjectFromContext(c), id, req.Version, req.PacketInput)
+	resp, err := h.svc.Update(c.Request.Context(), h.owner, auth.SubjectFromContext(c), id, req.Version, req.PacketInput)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -198,11 +207,13 @@ func (h *Handler) HandleUpdate(c *gin.Context, _ *service.Service) {
 // POST /api/v1/packets/:id/{validate,pause,retire}
 // ---------------------------------------------------------------------------
 
-// HandleValidate checks merchant coverage and activates the packet.
+// HandleValidate checks merchant coverage and activates the packet. A
+// seller app's packet is activated without the check, as when that app
+// publishes it: the seller vouches for its own catalog.
 //
 //	@Summary		Validate & activate packet
 //	@ID			validatePacket
-//	@Description	DRAFT or PAUSED -> ACTIVE. Asks the buyer app (COVERAGE_BAP_URL, a Beckn discover through its ONIX adapter) for merchants that stock every item; at least one must. Packets have no location, so this checks the products exist on the network (the buyer app searches within radius_meters of each scanning buyer). If the check is not configured or unreachable the call fails with 503 and a clear reason (or, with REQUIRE_COVERAGE_FOR_ACTIVATION=false, activates with a warning).
+//	@Description	DRAFT or PAUSED -> ACTIVE. Asks the buyer app (COVERAGE_BAP_URL, a Beckn discover through its ONIX adapter) for merchants that stock every item; at least one must. Packets have no location, so this checks the products exist on the network (the buyer app searches within radius_meters of each scanning buyer). If the check is not configured or unreachable the call fails with 503 and a clear reason (or, with REQUIRE_COVERAGE_FOR_ACTIVATION=false, activates with a warning). A packet a seller app made is activated without the check.
 //	@Tags			packets
 //	@Accept			json
 //	@Produce		json
@@ -218,7 +229,12 @@ func (h *Handler) HandleUpdate(c *gin.Context, _ *service.Service) {
 //	@Failure		503		{object}	server.WscErrorResponse			"COVERAGE_NOT_CONFIGURED or COVERAGE_UNAVAILABLE"
 //	@Router			/api/v1/packets/{id}/validate [post]
 func (h *Handler) HandleValidate(c *gin.Context, _ *service.Service) {
-	h.handleTransition(c, h.svc.Validate)
+	h.handleTransition(c, func(ctx context.Context, app, subject, id string, version int32) (PacketWriteResponse, error) {
+		if app != h.owner {
+			return h.svc.Publish(ctx, app, subject, id, version)
+		}
+		return h.svc.Validate(ctx, app, subject, id, version)
+	})
 }
 
 // HandlePause pauses an ACTIVE packet.
@@ -286,7 +302,11 @@ func (h *Handler) HandleDelete(c *gin.Context, _ *service.Service) {
 		apierr.SendField(c, http.StatusBadRequest, apierr.MsgValidation, wscutils.ErrcodeMissing, "version")
 		return
 	}
-	if err := h.svc.Delete(c.Request.Context(), auth.SubjectFromContext(c), id, int32(version)); err != nil {
+	app, ok := h.appOf(c, id)
+	if !ok {
+		return
+	}
+	if err := h.svc.Delete(c.Request.Context(), app, auth.SubjectFromContext(c), id, int32(version)); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -294,8 +314,10 @@ func (h *Handler) HandleDelete(c *gin.Context, _ *service.Service) {
 }
 
 // transitionFunc is a Service status action (Validate, Pause, Retire).
-type transitionFunc func(ctx context.Context, subject, id string, version int32) (PacketWriteResponse, error)
+type transitionFunc func(ctx context.Context, owner, subject, id string, version int32) (PacketWriteResponse, error)
 
+// handleTransition runs fn on the packet as the app that made it: the
+// console changes the status of any app's packet.
 func (h *Handler) handleTransition(c *gin.Context, fn transitionFunc) {
 	id, ok := packetIDParam(c)
 	if !ok {
@@ -305,7 +327,11 @@ func (h *Handler) handleTransition(c *gin.Context, fn transitionFunc) {
 	if !bindAndValidate(c, &req) {
 		return
 	}
-	resp, err := fn(c.Request.Context(), auth.SubjectFromContext(c), id, req.Version)
+	app, ok := h.appOf(c, id)
+	if !ok {
+		return
+	}
+	resp, err := fn(c.Request.Context(), app, auth.SubjectFromContext(c), id, req.Version)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -354,8 +380,31 @@ func queryInt(c *gin.Context, name string, def, lo, hi int) (int, bool) {
 	return v, true
 }
 
+// appOf returns the app that made packet id, answering the error itself.
+func (h *Handler) appOf(c *gin.Context, id string) (string, bool) {
+	app, err := h.svc.AppOf(c.Request.Context(), id)
+	if err != nil {
+		h.writeError(c, err)
+		return "", false
+	}
+	return app, true
+}
+
+// markEditable tells the console whether it may edit p: only its own
+// app's packets.
+func (h *Handler) markEditable(p *PacketResponse) {
+	own := p.TenantID == h.owner
+	p.Editable = &own
+}
+
 // writeError maps service errors to HTTP responses.
 func (h *Handler) writeError(c *gin.Context, err error) {
+	WriteError(c, h.lh, err)
+}
+
+// WriteError maps a Service error to its HTTP response (the alya error
+// envelope), logging unexpected ones. Shared with the network API.
+func WriteError(c *gin.Context, lh *logharbour.Logger, err error) {
 	var (
 		inputErr    *InputError
 		coverageErr *CoverageError
@@ -364,6 +413,8 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.As(err, &inputErr):
 		apierr.SendField(c, http.StatusBadRequest, apierr.MsgValidation, inputErr.Code, inputErr.Field, inputErr.Vals...)
+	case errors.Is(err, ErrNotOwner):
+		apierr.Send(c, http.StatusForbidden, apierr.MsgForbidden, apierr.ErrNotPacketOwner)
 	case errors.Is(err, ErrNotFound):
 		apierr.Send(c, http.StatusNotFound, apierr.MsgNotFound, apierr.ErrPacketNotFound)
 	case errors.Is(err, ErrVersionConflict):
@@ -384,7 +435,7 @@ func (h *Handler) writeError(c *gin.Context, err error) {
 		}
 		apierr.Send(c, http.StatusServiceUnavailable, apierr.MsgCoverageUnavailable, code, reason)
 	default:
-		h.lh.WithModule("packetsvc").Err().Error(err).Log("packet request failed")
+		lh.WithModule("packetsvc").Err().Error(err).Log("packet request failed")
 		apierr.Internal(c)
 	}
 }

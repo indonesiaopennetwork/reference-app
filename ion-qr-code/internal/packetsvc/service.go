@@ -28,7 +28,35 @@ var (
 	ErrRetired           = errors.New("packet is retired")
 	ErrInvalidTransition = errors.New("status transition not allowed")
 	ErrPacketActive      = errors.New("packet is active")
+	// ErrNotOwner: the packet exists but another app created it. Any app
+	// reads any packet, but only its creator may change it.
+	ErrNotOwner = errors.New("packet belongs to another app")
 )
+
+// OwnedPacket returns owner's packet id: ErrNotFound when no packet has
+// that id, ErrNotOwner when another app created it.
+func OwnedPacket(ctx context.Context, q *sqlc.Queries, id, owner string) (sqlc.Packet, error) {
+	p, err := q.GetPacket(ctx, sqlc.GetPacketParams{ID: id, TenantID: owner})
+	if err == nil {
+		return p, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return sqlc.Packet{}, err
+	}
+	return sqlc.Packet{}, missingPacket(ctx, q, id)
+}
+
+// missingPacket explains why owner's lookup of id found nothing.
+func missingPacket(ctx context.Context, q *sqlc.Queries, id string) error {
+	_, err := q.GetPacketByID(ctx, id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	}
+	return ErrNotOwner
+}
 
 // InputError is a request problem found after struct-tag validation
 // (duplicate items, bad GTIN check digit, ...).
@@ -86,6 +114,11 @@ func NewService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger, c
 	return &Service{pool: pool, cfg: cfg, lh: lh, coverage: cov}
 }
 
+// Owned returns owner's packet id (see OwnedPacket).
+func (s *Service) Owned(ctx context.Context, id, owner string) (sqlc.Packet, error) {
+	return OwnedPacket(ctx, sqlc.New(s.pool), id, owner)
+}
+
 // normalized is a validated PacketInput with defaults applied, ready to store.
 type normalized struct {
 	title, formatType   string
@@ -112,7 +145,18 @@ func (n normalized) merchantColumns() (bppID, providerID, name *string) {
 // coverage it also previews merchant coverage (warnings only -- activation
 // is the separate Validate step), so a packet is never lost because the
 // check is down.
-func (s *Service) Create(ctx context.Context, subject string, in PacketInput) (PacketWriteResponse, error) {
+func (s *Service) Create(ctx context.Context, owner, subject string, in PacketInput) (PacketWriteResponse, error) {
+	return s.create(ctx, owner, subject, in, true)
+}
+
+// CreateForSeller stores a seller app's packet as DRAFT, without the
+// coverage preview: the packet lists the seller's own products, which only
+// the seller knows, and buyer apps get their live prices with discover.
+func (s *Service) CreateForSeller(ctx context.Context, owner string, in PacketInput) (PacketWriteResponse, error) {
+	return s.create(ctx, owner, owner, in, false)
+}
+
+func (s *Service) create(ctx context.Context, owner, subject string, in PacketInput, checkCoverage bool) (PacketWriteResponse, error) {
 	n, err := normalize(in)
 	if err != nil {
 		return PacketWriteResponse{}, err
@@ -120,7 +164,13 @@ func (s *Service) Create(ctx context.Context, subject string, in PacketInput) (P
 
 	// Coverage preview runs before any DB transaction: never hold a
 	// transaction open across an HTTP call (spec §5.2).
-	coverage, warnings := s.previewCoverage(ctx, n)
+	var (
+		coverage *coverage.Result
+		warnings = []string{}
+	)
+	if checkCoverage {
+		coverage, warnings = s.previewCoverage(ctx, n)
+	}
 
 	var created sqlc.Packet
 	for attempt := 1; ; attempt++ {
@@ -128,7 +178,7 @@ func (s *Service) Create(ctx context.Context, subject string, in PacketInput) (P
 		if err != nil {
 			return PacketWriteResponse{}, err
 		}
-		created, err = s.insertPacket(ctx, id, subject, n)
+		created, err = s.insertPacket(ctx, id, owner, subject, n)
 		if err == nil {
 			break
 		}
@@ -139,12 +189,12 @@ func (s *Service) Create(ctx context.Context, subject string, in PacketInput) (P
 	}
 
 	s.lh.WithModule("packetsvc").LogActivity("packet created", map[string]any{
-		"packet_id": created.ID, "by": subject, "status": created.Status,
+		"packet_id": created.ID, "app": owner, "by": subject, "status": created.Status,
 	})
 	return s.writeResponse(ctx, created, coverage, warnings)
 }
 
-func (s *Service) insertPacket(ctx context.Context, id, subject string, n normalized) (sqlc.Packet, error) {
+func (s *Service) insertPacket(ctx context.Context, id, owner, subject string, n normalized) (sqlc.Packet, error) {
 	var created sqlc.Packet
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
@@ -152,7 +202,7 @@ func (s *Service) insertPacket(ctx context.Context, id, subject string, n normal
 		bppID, providerID, name := n.merchantColumns()
 		created, err = q.CreatePacket(ctx, sqlc.CreatePacketParams{
 			ID:                  id,
-			TenantID:            s.cfg.TenantID,
+			TenantID:            owner,
 			Title:               n.title,
 			FormatType:          n.formatType,
 			AllowNodeAsDelivery: n.allowNodeAsDelivery,
@@ -175,10 +225,11 @@ func (s *Service) insertPacket(ctx context.Context, id, subject string, n normal
 // Read
 // ---------------------------------------------------------------------------
 
-// Get returns one packet of this tenant, with items.
+// Get returns one packet, with items, whichever app created it: every
+// buyer app can open every QR.
 func (s *Service) Get(ctx context.Context, id string) (PacketResponse, error) {
 	q := sqlc.New(s.pool)
-	p, err := q.GetPacket(ctx, sqlc.GetPacketParams{ID: id, TenantID: s.cfg.TenantID})
+	p, err := q.GetPacketByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return PacketResponse{}, ErrNotFound
 	}
@@ -188,16 +239,37 @@ func (s *Service) Get(ctx context.Context, id string) (PacketResponse, error) {
 	return s.withItems(ctx, q, p)
 }
 
-// List returns one page of this tenant's packets (without items), newest
-// first, optionally filtered by status.
-func (s *Service) List(ctx context.Context, status *string, page, limit int) (PacketListResponse, error) {
+// List returns one page of owner's packets (without items), newest first,
+// optionally filtered by status.
+func (s *Service) List(ctx context.Context, owner string, status *string, page, limit int) (PacketListResponse, error) {
+	return s.list(ctx, &owner, status, page, limit)
+}
+
+// ListAll is List over every app's packets: the ION console sees them all.
+func (s *Service) ListAll(ctx context.Context, status *string, page, limit int) (PacketListResponse, error) {
+	return s.list(ctx, nil, status, page, limit)
+}
+
+// AppOf returns the app that created packet id (ErrNotFound if none).
+func (s *Service) AppOf(ctx context.Context, id string) (string, error) {
+	p, err := sqlc.New(s.pool).GetPacketByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return p.TenantID, nil
+}
+
+func (s *Service) list(ctx context.Context, owner *string, status *string, page, limit int) (PacketListResponse, error) {
 	q := sqlc.New(s.pool)
-	total, err := q.CountPackets(ctx, sqlc.CountPacketsParams{TenantID: s.cfg.TenantID, Status: status})
+	total, err := q.CountPackets(ctx, sqlc.CountPacketsParams{TenantID: owner, Status: status})
 	if err != nil {
 		return PacketListResponse{}, err
 	}
 	rows, err := q.ListPackets(ctx, sqlc.ListPacketsParams{
-		TenantID:  s.cfg.TenantID,
+		TenantID:  owner,
 		Status:    status,
 		RowLimit:  int32(limit),
 		RowOffset: int32((page - 1) * limit),
@@ -220,17 +292,26 @@ func (s *Service) List(ctx context.Context, status *string, page, limit int) (Pa
 // Changing the items of an ACTIVE packet moves it back to DRAFT so it must
 // be re-validated; other edits (title, label, radius, minimum order, ...)
 // keep it live.
-func (s *Service) Update(ctx context.Context, subject, id string, version int32, in PacketInput) (PacketWriteResponse, error) {
+func (s *Service) Update(ctx context.Context, owner, subject, id string, version int32, in PacketInput) (PacketWriteResponse, error) {
+	return s.update(ctx, owner, subject, id, version, in, true)
+}
+
+// UpdateForSeller replaces a seller app's packet if version still matches.
+// It keeps the status (an ACTIVE packet stays ACTIVE) and runs no coverage
+// check: the seller changes its own products, and buyer apps read prices
+// and stock live.
+func (s *Service) UpdateForSeller(ctx context.Context, owner, id string, version int32, in PacketInput) (PacketWriteResponse, error) {
+	return s.update(ctx, owner, owner, id, version, in, false)
+}
+
+func (s *Service) update(ctx context.Context, owner, subject, id string, version int32, in PacketInput, checkCoverage bool) (PacketWriteResponse, error) {
 	n, err := normalize(in)
 	if err != nil {
 		return PacketWriteResponse{}, err
 	}
 
 	q := sqlc.New(s.pool)
-	current, err := q.GetPacket(ctx, sqlc.GetPacketParams{ID: id, TenantID: s.cfg.TenantID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PacketWriteResponse{}, ErrNotFound
-	}
+	current, err := OwnedPacket(ctx, q, id, owner)
 	if err != nil {
 		return PacketWriteResponse{}, err
 	}
@@ -250,7 +331,7 @@ func (s *Service) Update(ctx context.Context, subject, id string, version int32,
 		warnings = []string{}
 	)
 	newStatus := current.Status
-	if coverageChanged(current, currentItems, n) {
+	if checkCoverage && coverageChanged(current, currentItems, n) {
 		cov, warnings = s.previewCoverage(ctx, n)
 		if current.Status == StatusActive {
 			newStatus = StatusDraft
@@ -274,7 +355,7 @@ func (s *Service) Update(ctx context.Context, subject, id string, version int32,
 			MerchantName:        name,
 			Status:              newStatus,
 			ID:                  id,
-			TenantID:            s.cfg.TenantID,
+			TenantID:            owner,
 			ExpectedVersion:     version,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -307,17 +388,24 @@ func coverageChanged(p sqlc.Packet, items []sqlc.PacketItem, n normalized) bool 
 	if !sameMerchant(packetMerchant(p), n.merchant) || len(items) != len(n.items) {
 		return true
 	}
-	type key struct{ matchType, matchValue string }
+	type key struct{ matchType, matchValue, catalogID string }
 	old := make(map[key]bool, len(items))
 	for _, it := range items {
-		old[key{it.MatchType, it.MatchValue}] = true
+		old[key{it.MatchType, it.MatchValue, deref(it.CatalogID)}] = true
 	}
 	for _, it := range n.items {
-		if !old[key{it.MatchType, it.MatchValue}] {
+		if !old[key{it.MatchType, it.MatchValue, deref(it.CatalogID)}] {
 			return true
 		}
 	}
 	return false
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // ---------------------------------------------------------------------------
@@ -328,12 +416,9 @@ func coverageChanged(p sqlc.Packet, items []sqlc.PacketItem, n normalized) bool 
 // ACTIVE. Without a working coverage check it fails with
 // CoverageUnavailableError, unless REQUIRE_COVERAGE_FOR_ACTIVATION=false, in
 // which case it activates with a warning.
-func (s *Service) Validate(ctx context.Context, subject, id string, version int32) (PacketWriteResponse, error) {
+func (s *Service) Validate(ctx context.Context, owner, subject, id string, version int32) (PacketWriteResponse, error) {
 	q := sqlc.New(s.pool)
-	p, err := q.GetPacket(ctx, sqlc.GetPacketParams{ID: id, TenantID: s.cfg.TenantID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PacketWriteResponse{}, ErrNotFound
-	}
+	p, err := OwnedPacket(ctx, q, id, owner)
 	if err != nil {
 		return PacketWriteResponse{}, err
 	}
@@ -363,7 +448,7 @@ func (s *Service) Validate(ctx context.Context, subject, id string, version int3
 		warnings = append(warnings, coverageWarning(err)+" Activated WITHOUT a merchant coverage check (REQUIRE_COVERAGE_FOR_ACTIVATION=false).")
 	}
 
-	updated, err := s.transition(ctx, id, version, StatusActive, StatusDraft, StatusPaused)
+	updated, err := s.transition(ctx, owner, id, version, StatusActive, StatusDraft, StatusPaused)
 	if err != nil {
 		return PacketWriteResponse{}, err
 	}
@@ -373,26 +458,32 @@ func (s *Service) Validate(ctx context.Context, subject, id string, version int3
 	return s.writeResponse(ctx, updated, checked, warnings)
 }
 
+// Publish moves a seller app's DRAFT or PAUSED packet to ACTIVE at once,
+// without a coverage check: the seller vouches for its own catalog.
+func (s *Service) Publish(ctx context.Context, owner, subject, id string, version int32) (PacketWriteResponse, error) {
+	return s.simpleTransition(ctx, owner, subject, id, version, StatusActive, StatusDraft, StatusPaused)
+}
+
 // Pause takes an ACTIVE packet offline (scans show the inactive page).
-func (s *Service) Pause(ctx context.Context, subject, id string, version int32) (PacketWriteResponse, error) {
-	return s.simpleTransition(ctx, subject, id, version, StatusPaused, StatusActive)
+func (s *Service) Pause(ctx context.Context, owner, subject, id string, version int32) (PacketWriteResponse, error) {
+	return s.simpleTransition(ctx, owner, subject, id, version, StatusPaused, StatusActive)
 }
 
 // Retire permanently retires a packet; retired packets can't be edited or
 // re-activated.
-func (s *Service) Retire(ctx context.Context, subject, id string, version int32) (PacketWriteResponse, error) {
-	return s.simpleTransition(ctx, subject, id, version, StatusRetired, StatusDraft, StatusActive, StatusPaused)
+func (s *Service) Retire(ctx context.Context, owner, subject, id string, version int32) (PacketWriteResponse, error) {
+	return s.simpleTransition(ctx, owner, subject, id, version, StatusRetired, StatusDraft, StatusActive, StatusPaused)
 }
 
 // Delete removes a packet with its items and scan history. A live (ACTIVE)
 // packet must be paused or retired first, so a printed QR can't vanish by
 // accident. Orders placed from it stay in the BAP (they copy the packet id).
-func (s *Service) Delete(ctx context.Context, subject, id string, version int32) error {
+func (s *Service) Delete(ctx context.Context, owner, subject, id string, version int32) error {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := sqlc.New(tx)
-		p, err := q.GetPacketForUpdate(ctx, sqlc.GetPacketForUpdateParams{ID: id, TenantID: s.cfg.TenantID})
+		p, err := q.GetPacketForUpdate(ctx, sqlc.GetPacketForUpdateParams{ID: id, TenantID: owner})
 		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
+			return missingPacket(ctx, q, id)
 		}
 		if err != nil {
 			return err
@@ -403,7 +494,7 @@ func (s *Service) Delete(ctx context.Context, subject, id string, version int32)
 		if err := q.DeletePacketScans(ctx, id); err != nil {
 			return err
 		}
-		n, err := q.DeletePacket(ctx, sqlc.DeletePacketParams{ID: id, TenantID: s.cfg.TenantID, ExpectedVersion: version})
+		n, err := q.DeletePacket(ctx, sqlc.DeletePacketParams{ID: id, TenantID: owner, ExpectedVersion: version})
 		if err != nil {
 			return err
 		}
@@ -431,8 +522,8 @@ func checkDeletable(p sqlc.Packet, version int32) error {
 	return nil
 }
 
-func (s *Service) simpleTransition(ctx context.Context, subject, id string, version int32, to string, from ...string) (PacketWriteResponse, error) {
-	updated, err := s.transition(ctx, id, version, to, from...)
+func (s *Service) simpleTransition(ctx context.Context, owner, subject, id string, version int32, to string, from ...string) (PacketWriteResponse, error) {
+	updated, err := s.transition(ctx, owner, id, version, to, from...)
 	if err != nil {
 		return PacketWriteResponse{}, err
 	}
@@ -444,12 +535,12 @@ func (s *Service) simpleTransition(ctx context.Context, subject, id string, vers
 
 // transition applies a guarded, version-checked status change, explaining
 // a no-op update as not-found / retired / version conflict / bad transition.
-func (s *Service) transition(ctx context.Context, id string, version int32, to string, from ...string) (sqlc.Packet, error) {
+func (s *Service) transition(ctx context.Context, owner, id string, version int32, to string, from ...string) (sqlc.Packet, error) {
 	q := sqlc.New(s.pool)
 	updated, err := q.TransitionPacketStatus(ctx, sqlc.TransitionPacketStatusParams{
 		NewStatus:       to,
 		ID:              id,
-		TenantID:        s.cfg.TenantID,
+		TenantID:        owner,
 		ExpectedVersion: version,
 		FromStatuses:    from,
 	})
@@ -459,10 +550,7 @@ func (s *Service) transition(ctx context.Context, id string, version int32, to s
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return sqlc.Packet{}, err
 	}
-	p, err := q.GetPacket(ctx, sqlc.GetPacketParams{ID: id, TenantID: s.cfg.TenantID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return sqlc.Packet{}, ErrNotFound
-	}
+	p, err := OwnedPacket(ctx, q, id, owner)
 	if err != nil {
 		return sqlc.Packet{}, err
 	}
@@ -618,7 +706,7 @@ func normalize(in PacketInput) (normalized, error) {
 		}
 	}
 
-	type itemKey struct{ matchType, matchValue string }
+	type itemKey struct{ matchType, matchValue, catalogID string }
 	seen := make(map[itemKey]bool, len(in.Items))
 	for i, it := range in.Items {
 		value := strings.TrimSpace(it.MatchValue)
@@ -632,9 +720,22 @@ func normalize(in PacketInput) (normalized, error) {
 		if it.MatchType == "GTIN" && !validGTIN(value) {
 			return normalized{}, &InputError{Code: errInvalidGTIN, Field: field, Vals: []string{value}}
 		}
-		k := itemKey{it.MatchType, value}
+		var catalogID *string
+		if it.CatalogID != nil {
+			if id := strings.TrimSpace(*it.CatalogID); id != "" {
+				catalogID = &id
+			}
+		}
+		k := itemKey{it.MatchType, value, ""}
+		if catalogID != nil {
+			k.catalogID = *catalogID
+		}
 		if seen[k] {
-			return normalized{}, &InputError{Code: errDuplicateItem, Field: field, Vals: []string{it.MatchType, value}}
+			vals := []string{it.MatchType, value}
+			if catalogID != nil {
+				vals = append(vals, *catalogID)
+			}
+			return normalized{}, &InputError{Code: errDuplicateItem, Field: field, Vals: vals}
 		}
 		seen[k] = true
 		item := sqlc.InsertPacketItemParams{
@@ -642,6 +743,7 @@ func normalize(in PacketInput) (normalized, error) {
 			MatchValue:  value,
 			DisplayName: strings.TrimSpace(it.DisplayName),
 			SortOrder:   it.SortOrder,
+			CatalogID:   catalogID,
 		}
 		if it.ImageURL != nil {
 			if u := strings.TrimSpace(*it.ImageURL); u != "" {
@@ -715,7 +817,7 @@ func (s *Service) withItems(ctx context.Context, q *sqlc.Queries, p sqlc.Packet)
 	for _, it := range items {
 		r := PacketItemResponse{
 			ID: it.ID, MatchType: it.MatchType, MatchValue: it.MatchValue, DisplayName: it.DisplayName,
-			SortOrder: it.SortOrder, ImageURL: it.ImageUrl,
+			SortOrder: it.SortOrder, ImageURL: it.ImageUrl, CatalogID: it.CatalogID,
 		}
 		if f, err := it.Price.Float64Value(); err == nil && f.Valid {
 			r.Price = &f.Float64

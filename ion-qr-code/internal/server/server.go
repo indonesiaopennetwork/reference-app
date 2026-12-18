@@ -9,17 +9,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/alya/service"
 	"github.com/remiges-tech/alya/wscutils"
+	"github.com/remiges-tech/logharbour/logharbour"
 
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/apierr"
+	"github.com/indonesiaopennetwork/ion-qr-code/internal/appsvc"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/auth"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/config"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/coverage"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/iphash"
+	"github.com/indonesiaopennetwork/ion-qr-code/internal/netapi"
+	"github.com/indonesiaopennetwork/ion-qr-code/internal/ordersvc"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/packetsvc"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/qrimage"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/ratelimit"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/redirectsvc"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/scansvc"
+	"github.com/indonesiaopennetwork/ion-qr-code/spec"
 )
 
 // Rate limits (spec §4.1). /p/:id never rejects -- over the limit it still
@@ -50,20 +55,28 @@ func (l Limiters) All() []*ratelimit.Limiter {
 //
 // Public:
 //
-//	GET  /p/:id                                   → scan log + 302 to the web app (raw gin)
+//	GET  /p/:id                                   → scan log + the scan page: products and buyer apps (raw gin)
+//	GET  /p/:id/open?app=..&scan=..               → 302 to the picked app's QR page (raw gin)
 //	GET  /.well-known/apple-app-site-association  → iOS Universal Links (raw gin)
 //	GET  /.well-known/assetlinks.json             → Android App Links (raw gin)
+//	GET  /spec/ion-qr.yaml                        → the QR network spec, for apps' ONIX adapters
 //	POST /api/v1/scans                            → idempotent, bot-filtered scan log
 //
-// Service-to-service (X-Service-Key, or an admin token):
+// Packet reads, any app's packet (X-Service-Key or an admin token):
 //
 //	GET  /api/v1/packets/:id
 //
-// Admin (Zitadel JWT with the ion_admin role):
+// The ION console (admin only: Zitadel JWT with the ion_admin role, or
+// ADMIN_DEV_TOKEN). It sees every app's packets and changes their status,
+// and creates and edits the default app's (TENANT_ID):
 //
 //	POST /api/v1/packets, GET /api/v1/packets, PUT/DELETE /api/v1/packets/:id
 //	POST /api/v1/packets/:id/{validate,pause,retire}
 //	GET  /api/v1/packets/:id/qr.{png,svg}          (raw gin: binary body)
+//	GET  /api/v1/orders                            → every buyer app's reported QR orders
+//	GET/POST /api/v1/apps, PUT /api/v1/apps/:id   → apps: scan page listing, blocking
+//
+// Seller and buyer apps use the network API instead (NetworkRouter, on NETWORK_PORT).
 func RegisterRoutes(svc *service.Service, cfg *config.Config, authn *auth.Authenticator) Limiters {
 	pool := svc.Database.(*pgxpool.Pool)
 	lh := svc.LogHarbour
@@ -90,21 +103,76 @@ func RegisterRoutes(svc *service.Service, cfg *config.Config, authn *auth.Authen
 	svc.RegisterRoute(http.MethodGet, "/health", handleHealth)
 	svc.RegisterRoute(http.MethodGet, "/ready", handleReady)
 
-	registerDeepLinkRoutes(svc.Router, cfg, scans, svc, limiters)
+	registerDeepLinkRoutes(svc.Router, cfg, pool, scans, svc, limiters)
+	svc.Router.GET("/spec/ion-qr.yaml", handleSpec)
 
 	v1 := svc.Router.Group("/api/v1")
 	registerScanRoutes(svc, v1, cfg, scans, limiters)
 	registerPacketRoutes(svc, v1, pool, cfg, authn, cov)
+	registerAppRoutes(svc, v1, pool, cfg, authn)
+	registerOrderRoutes(svc, v1, pool, authn)
 	return limiters
 }
 
 // ---------------------------------------------------------------------------
-// Deep links  (GET /p/:id, /.well-known/*)
+// Network API  (NETWORK_PORT: POST /qr/*)
 // ---------------------------------------------------------------------------
 
-func registerDeepLinkRoutes(r *gin.Engine, cfg *config.Config, scans *scansvc.Service, svc *service.Service, limiters Limiters) {
-	h := redirectsvc.NewHandler(cfg, scans, svc.LogHarbour, limiters.RedirectIP)
+// NetworkRouter serves the network API: the qr/* messages seller and buyer apps send
+// through their own ONIX adapter to qr-service's (onix-qr), which verifies
+// each signature against the network registry before forwarding it here.
+// It runs on its own listener (NETWORK_PORT) so only the adapter reaches
+// it; see internal/netapi.
+//
+//	POST /qr/{create,update,publish,pause,retire,delete}_packet
+//	POST /qr/get_packet, /qr/list_packets, /qr/get_qr_image
+//	POST /qr/report_scan, /qr/report_order
+func NetworkRouter(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger, scanPacketLimiter *ratelimit.Limiter) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery())
+	r.NoRoute(func(c *gin.Context) {
+		apierr.Send(c, http.StatusNotFound, apierr.MsgNotFound, apierr.ErrRouteNotFound, c.Request.Method+" "+c.Request.URL.Path)
+	})
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, wscutils.NewSuccessResponse(gin.H{"status": "ok"}))
+	})
+	cov := coverage.NewClient(cfg.CoverageURL, cfg.CoverageKey, cfg.CoverageTimeout)
+	h := netapi.NewHandler(pool, cfg, lh,
+		packetsvc.NewService(pool, cfg, lh, cov),
+		scansvc.NewService(pool, lh, iphash.New(cfg.IPHashSecret)),
+		ordersvc.NewService(pool, lh),
+		scanPacketLimiter)
+	h.Register(r)
+	return r
+}
+
+// handleSpec serves the QR network spec (spec/ion-qr.yaml). Buyer apps
+// load it into their ONIX adapter as an auxiliary spec, next to ION's
+// ion-additional.yaml, so it validates the qr/* messages they send.
+func handleSpec(c *gin.Context) {
+	c.Header("Cache-Control", "public, max-age=300")
+	c.Data(http.StatusOK, "application/yaml; charset=utf-8", spec.IonQR)
+}
+
+// ---------------------------------------------------------------------------
+// Orders  (GET /api/v1/orders)
+// ---------------------------------------------------------------------------
+
+func registerOrderRoutes(svc *service.Service, v1 *gin.RouterGroup, pool *pgxpool.Pool, authn *auth.Authenticator) {
+	h := ordersvc.NewHandler(ordersvc.NewService(pool, svc.LogHarbour), svc.LogHarbour)
+	g := v1.Group("/orders")
+	g.Use(authn.RequireAdmin())
+	svc.RegisterRouteWithGroup(g, http.MethodGet, "", h.HandleList)
+}
+
+// ---------------------------------------------------------------------------
+// Deep links  (GET /p/:id, /p/:id/open, /.well-known/*)
+// ---------------------------------------------------------------------------
+
+func registerDeepLinkRoutes(r *gin.Engine, cfg *config.Config, pool *pgxpool.Pool, scans *scansvc.Service, svc *service.Service, limiters Limiters) {
+	h := redirectsvc.NewHandler(cfg, pool, scans, svc.LogHarbour, limiters.RedirectIP)
 	r.GET("/p/:id", h.HandleDeepLink)
+	r.GET("/p/:id/open", h.HandleOpen)
 	r.GET("/.well-known/apple-app-site-association", h.HandleAppleAppSiteAssociation)
 	r.GET("/.well-known/assetlinks.json", h.HandleAssetLinks)
 }
@@ -130,12 +198,13 @@ func registerScanRoutes(svc *service.Service, v1 *gin.RouterGroup, cfg *config.C
 func registerPacketRoutes(svc *service.Service, v1 *gin.RouterGroup, pool *pgxpool.Pool, cfg *config.Config, authn *auth.Authenticator, cov *coverage.Client) {
 	h := packetsvc.NewHandler(pool, cfg, svc.LogHarbour, cov)
 
-	// Service-to-service read: X-Service-Key (or an admin token).
+	// Read any app's packet: X-Service-Key or an admin token.
 	read := v1.Group("/packets")
 	read.Use(authn.RequireServiceKeyOrAdmin())
 	svc.RegisterRouteWithGroup(read, http.MethodGet, "/:id", h.HandleGet)
 
-	// Admin CRUD.
+	// The console sees every app's packets and changes their status; it
+	// creates and edits only its own app's (TENANT_ID).
 	admin := v1.Group("/packets")
 	admin.Use(authn.RequireAdmin())
 	svc.RegisterRouteWithGroup(admin, http.MethodPost, "", h.HandleCreate)
@@ -150,6 +219,19 @@ func registerPacketRoutes(svc *service.Service, v1 *gin.RouterGroup, pool *pgxpo
 	qr := qrimage.NewHandler(pool, cfg, svc.LogHarbour)
 	admin.GET("/:id/qr.png", qr.HandlePNG)
 	admin.GET("/:id/qr.svg", qr.HandleSVG)
+}
+
+// ---------------------------------------------------------------------------
+// Apps  (/api/v1/apps: the console's Apps page)
+// ---------------------------------------------------------------------------
+
+func registerAppRoutes(svc *service.Service, v1 *gin.RouterGroup, pool *pgxpool.Pool, cfg *config.Config, authn *auth.Authenticator) {
+	h := appsvc.NewHandler(pool, svc.LogHarbour, cfg.TenantID)
+	g := v1.Group("/apps")
+	g.Use(authn.RequireAdmin())
+	svc.RegisterRouteWithGroup(g, http.MethodGet, "", h.HandleList)
+	svc.RegisterRouteWithGroup(g, http.MethodPost, "", h.HandleCreate)
+	svc.RegisterRouteWithGroup(g, http.MethodPut, "/:id", h.HandleUpdate)
 }
 
 // ---------------------------------------------------------------------------

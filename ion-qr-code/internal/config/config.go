@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -13,6 +14,14 @@ import (
 type Config struct {
 	AppPort string
 	AppEnv  string
+
+	// NetworkPort, when set, opens a second listener for the network API:
+	// the qr/* Beckn messages seller and buyer apps send, which reach qr-service only
+	// through its ONIX adapter (onix-qr). The adapter checks each message's
+	// signature against the network registry before forwarding it here, so
+	// this port must be reachable by the adapter alone -- never publish it.
+	// Blank turns the network API off. Env: NETWORK_PORT
+	NetworkPort string
 
 	DBHost     string
 	DBPort     string
@@ -25,10 +34,14 @@ type Config struct {
 	// Accepted values: debug2 | debug1 | debug0 | info | warn | err | crit | sec
 	LogLevel string
 
-	// Tenant* seed the single Phase 0 bap_tenants row at startup (multi-
-	// tenancy is not implemented until Phase 2; tenant_id on packet is only a
-	// forward-compatible partition key). TenantWebBaseURL is where GET /p/:id
-	// sends web-fallback scans ({web_base_url}/?packet_id=..&scan_id=..).
+	// Tenant* seed the default app's bap_tenants row at startup: the ION QR
+	// console's (qr.ion.id), which admin tokens act as. Buyer apps need no
+	// setup here: each is added the first time it sends a signed network
+	// message (see NetworkPort). TenantWebBaseURL is the default app's web
+	// address: the scan page (GET /p/:id) offers it, under TenantName, next
+	// to the buyer apps the console lists, and opens it as
+	// {TenantWebBaseURL}?packet_id=..&scan_id=.. The default app is Oleh-oleh,
+	// ION QR's own checkout: the ION QR app's /order page.
 	// Env: TENANT_ID, TENANT_NAME, TENANT_APP_SCHEME_URL, TENANT_WEB_BASE_URL
 	TenantID           string
 	TenantName         string
@@ -118,6 +131,8 @@ func Load() (*Config, error) {
 		AppPort: getEnv("APP_PORT", "8088"),
 		AppEnv:  getEnv("APP_ENV", "development"),
 
+		NetworkPort: os.Getenv("NETWORK_PORT"),
+
 		DBHost:     getEnv("DB_HOST", "localhost"),
 		DBPort:     getEnv("DB_PORT", "5442"),
 		DBName:     getEnv("DB_NAME", "qr_db"),
@@ -128,9 +143,9 @@ func Load() (*Config, error) {
 		LogLevel: getEnv("LOG_LEVEL", "info"),
 
 		TenantID:           getEnv("TENANT_ID", "ion-ref-bap"),
-		TenantName:         getEnv("TENANT_NAME", "ION Reference BAP"),
+		TenantName:         getEnv("TENANT_NAME", "Oleh-oleh"),
 		TenantAppSchemeURL: getEnv("TENANT_APP_SCHEME_URL", "ion://"),
-		TenantWebBaseURL:   strings.TrimRight(getEnv("TENANT_WEB_BASE_URL", "http://localhost:3000"), "/"),
+		TenantWebBaseURL:   strings.TrimRight(getEnv("TENANT_WEB_BASE_URL", "http://localhost:3005/order"), "/"),
 
 		PublicBaseURL: strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8088"), "/"),
 
@@ -211,6 +226,11 @@ func (c *Config) validate() error {
 	}
 	if c.TenantID == "" {
 		return fmt.Errorf("TENANT_ID is required")
+	}
+	if c.NetworkPort != "" {
+		if port, err := strconv.Atoi(c.NetworkPort); err != nil || port < 1 || port > 65535 || c.NetworkPort == c.AppPort {
+			return fmt.Errorf("NETWORK_PORT must be a port number other than APP_PORT, got %q", c.NetworkPort)
+		}
 	}
 	for name, raw := range map[string]string{
 		"TENANT_WEB_BASE_URL": c.TenantWebBaseURL,

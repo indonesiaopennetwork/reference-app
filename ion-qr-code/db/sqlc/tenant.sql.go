@@ -9,8 +9,49 @@ import (
 	"context"
 )
 
+const ensureNetworkApp = `-- name: EnsureNetworkApp :one
+INSERT INTO bap_tenants (id, name, is_active)
+VALUES ($1, $1, TRUE)
+ON CONFLICT (id) DO UPDATE SET id = EXCLUDED.id
+RETURNING is_active
+`
+
+// Adds a buyer app the first time it sends a signed message (id = its
+// network subscriber ID) and says whether it may use qr-service.
+func (q *Queries) EnsureNetworkApp(ctx context.Context, id string) (bool, error) {
+	row := q.db.QueryRow(ctx, ensureNetworkApp, id)
+	var is_active bool
+	err := row.Scan(&is_active)
+	return is_active, err
+}
+
+const getScanPageApp = `-- name: GetScanPageApp :one
+SELECT id, name, web_base_url, logo_url FROM bap_tenants
+WHERE id = $1 AND is_active AND COALESCE(web_base_url, '') <> ''
+`
+
+type GetScanPageAppRow struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	WebBaseUrl *string `json:"web_base_url"`
+	LogoUrl    *string `json:"logo_url"`
+}
+
+// One app the scan page offers (no row when it isn't offered).
+func (q *Queries) GetScanPageApp(ctx context.Context, id string) (GetScanPageAppRow, error) {
+	row := q.db.QueryRow(ctx, getScanPageApp, id)
+	var i GetScanPageAppRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.WebBaseUrl,
+		&i.LogoUrl,
+	)
+	return i, err
+}
+
 const getTenant = `-- name: GetTenant :one
-SELECT id, name, app_scheme_url, web_base_url, is_active, created_at FROM bap_tenants WHERE id = $1
+SELECT id, name, app_scheme_url, web_base_url, is_active, created_at, logo_url FROM bap_tenants WHERE id = $1
 `
 
 func (q *Queries) GetTenant(ctx context.Context, id string) (BapTenant, error) {
@@ -23,6 +64,152 @@ func (q *Queries) GetTenant(ctx context.Context, id string) (BapTenant, error) {
 		&i.WebBaseUrl,
 		&i.IsActive,
 		&i.CreatedAt,
+		&i.LogoUrl,
+	)
+	return i, err
+}
+
+const insertApp = `-- name: InsertApp :one
+INSERT INTO bap_tenants (id, name, web_base_url, logo_url, is_active)
+VALUES ($1, $2, $3, $4, TRUE)
+ON CONFLICT (id) DO NOTHING
+RETURNING id, name, app_scheme_url, web_base_url, is_active, created_at, logo_url
+`
+
+type InsertAppParams struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	WebBaseUrl *string `json:"web_base_url"`
+	LogoUrl    *string `json:"logo_url"`
+}
+
+// An app the ION console adds before it has sent any message. Returns no
+// row when the id exists already.
+func (q *Queries) InsertApp(ctx context.Context, arg InsertAppParams) (BapTenant, error) {
+	row := q.db.QueryRow(ctx, insertApp,
+		arg.ID,
+		arg.Name,
+		arg.WebBaseUrl,
+		arg.LogoUrl,
+	)
+	var i BapTenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.AppSchemeUrl,
+		&i.WebBaseUrl,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.LogoUrl,
+	)
+	return i, err
+}
+
+const listApps = `-- name: ListApps :many
+SELECT id, name, app_scheme_url, web_base_url, is_active, created_at, logo_url FROM bap_tenants ORDER BY created_at, id
+`
+
+// Every app, for the ION console's Apps page: the default app, buyer apps
+// and seller apps, oldest first.
+func (q *Queries) ListApps(ctx context.Context) ([]BapTenant, error) {
+	rows, err := q.db.Query(ctx, listApps)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BapTenant{}
+	for rows.Next() {
+		var i BapTenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.AppSchemeUrl,
+			&i.WebBaseUrl,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.LogoUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listScanPageApps = `-- name: ListScanPageApps :many
+SELECT id, name, web_base_url, logo_url FROM bap_tenants
+WHERE is_active AND COALESCE(web_base_url, '') <> ''
+ORDER BY lower(name), id
+`
+
+type ListScanPageAppsRow struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	WebBaseUrl *string `json:"web_base_url"`
+	LogoUrl    *string `json:"logo_url"`
+}
+
+// The buyer apps a scan page offers: active, with a web address.
+func (q *Queries) ListScanPageApps(ctx context.Context) ([]ListScanPageAppsRow, error) {
+	rows, err := q.db.Query(ctx, listScanPageApps)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListScanPageAppsRow{}
+	for rows.Next() {
+		var i ListScanPageAppsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.WebBaseUrl,
+			&i.LogoUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateApp = `-- name: UpdateApp :one
+UPDATE bap_tenants
+SET name = $2, web_base_url = $3, logo_url = $4, is_active = $5
+WHERE id = $1
+RETURNING id, name, app_scheme_url, web_base_url, is_active, created_at, logo_url
+`
+
+type UpdateAppParams struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	WebBaseUrl *string `json:"web_base_url"`
+	LogoUrl    *string `json:"logo_url"`
+	IsActive   bool    `json:"is_active"`
+}
+
+func (q *Queries) UpdateApp(ctx context.Context, arg UpdateAppParams) (BapTenant, error) {
+	row := q.db.QueryRow(ctx, updateApp,
+		arg.ID,
+		arg.Name,
+		arg.WebBaseUrl,
+		arg.LogoUrl,
+		arg.IsActive,
+	)
+	var i BapTenant
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.AppSchemeUrl,
+		&i.WebBaseUrl,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.LogoUrl,
 	)
 	return i, err
 }
@@ -37,13 +224,13 @@ SET name           = EXCLUDED.name,
 `
 
 type UpsertTenantParams struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	AppSchemeUrl string `json:"app_scheme_url"`
-	WebBaseUrl   string `json:"web_base_url"`
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	AppSchemeUrl *string `json:"app_scheme_url"`
+	WebBaseUrl   *string `json:"web_base_url"`
 }
 
-// Phase 0 single-tenant seed, run at startup from config.
+// Seeds the default app (TENANT_ID) at startup from config.
 func (q *Queries) UpsertTenant(ctx context.Context, arg UpsertTenantParams) error {
 	_, err := q.db.Exec(ctx, upsertTenant,
 		arg.ID,

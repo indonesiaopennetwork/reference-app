@@ -5,8 +5,12 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\phone-ip.ps1
 #
 # It finds the IPv4 address of the network adapter that carries the default
-# route, writes TENANT_WEB_BASE_URL and PUBLIC_BASE_URL in .env, and restarts
-# qr-service only when the address changed. Pass -Ip 192.168.x.y to force one.
+# route, writes TENANT_WEB_BASE_URL (Oleh-oleh, the ION QR app's /order page
+# on port 3005) and PUBLIC_BASE_URL in .env, and restarts qr-service only when
+# they changed. Apps listed on the scan page with a LAN web address on this PC
+# (http://<ip>:3000/... or :3005/..., set on the console's Apps page) are
+# moved to the new address too. Pass -Ip 192.168.x.y to force one.
+# reference-app's scripts\lan-login.ps1 runs this too (and sets up phone login).
 param([string]$Ip)
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +29,7 @@ if (-not $Ip) {
 }
 
 $want = @{
-    'TENANT_WEB_BASE_URL' = "http://${Ip}:3000"
+    'TENANT_WEB_BASE_URL' = "http://${Ip}:3005/order"
     'PUBLIC_BASE_URL'     = "http://${Ip}:8088"
 }
 
@@ -41,6 +45,15 @@ foreach ($key in $want.Keys) {
         $lines += $line; $changed = $true
     }
 }
+
+# Apps on the scan page whose web address is one of this PC's apps on an old
+# LAN IP (qr-postgres must be running; skipped quietly when it isn't).
+$sql = "UPDATE bap_tenants SET web_base_url = regexp_replace(web_base_url, '^http://[0-9.]+:', 'http://${Ip}:') WHERE web_base_url ~ '^http://[0-9.]+:(3000|3005)([/?]|$)' AND web_base_url !~ '^http://${Ip}:'"
+Push-Location $root
+try {
+    $moved = docker compose exec -T qr-postgres psql -U postgres -d qr_db -tAc $sql 2>$null
+    if ($LASTEXITCODE -eq 0 -and ($moved -join " ") -match 'UPDATE ([1-9][0-9]*)') { Write-Host "Moved $($Matches[1]) app web address(es) to $Ip." }
+} catch { } finally { Pop-Location }
 
 if (-not $changed) {
     Write-Host "LAN IP is still $Ip; nothing to change."

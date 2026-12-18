@@ -1,5 +1,7 @@
 # Local stack for qr-service: its own PostgreSQL (qr_db), a one-shot
-# migration job, and the service on :8088.
+# migration job, the service on :8088, and its ONIX adapter (onix-qr, built
+# from reference-app/onix-qr) on :8089, which seller and buyer apps send their
+# signed qr/* network messages to.
 #
 #   task up        # or: docker compose up --build -d
 #
@@ -51,6 +53,9 @@ services:
       - "8088:8088"
     environment:
       APP_PORT: "8088"
+      # The network API (qr/* messages from buyer apps). Only onix-qr calls
+      # it, over this compose network: the port is deliberately NOT published.
+      NETWORK_PORT: "8099"
       APP_ENV: development
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DB_HOST: qr-postgres
@@ -59,9 +64,12 @@ services:
       DB_USER: postgres
       DB_PASSWORD: postgres
       TENANT_ID: ion-ref-bap
-      TENANT_NAME: ION Reference BAP
+      # The default app: Oleh-oleh, ION QR's own checkout (no login), offered
+      # on the scan page under this name. Its page is the ION QR app's /order
+      # (reference-app's qr-console service, oleh-oleh-frontend).
+      TENANT_NAME: Oleh-oleh
       TENANT_APP_SCHEME_URL: ion://
-      TENANT_WEB_BASE_URL: ${TENANT_WEB_BASE_URL:-http://localhost:3000}
+      TENANT_WEB_BASE_URL: ${TENANT_WEB_BASE_URL:-http://localhost:3005/order}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8088}
       ZITADEL_ISSUER: ${ZITADEL_ISSUER:-}
       ZITADEL_INTERNAL_URL: ${ZITADEL_INTERNAL_URL:-}
@@ -85,6 +93,45 @@ services:
     depends_on:
       qr-migrate:
         condition: service_completed_successfully
+
+  # Cache for onix-qr (registry key lookups), like redis-bap/redis-bpp in
+  # reference-app.
+  qr-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # qr-service's ONIX adapter (reference-app/onix-qr): seller apps' onix-bpp
+  # sends qr/* messages to http://<host>:8089/qr/seller/, buyer apps' onix-bap
+  # to http://<host>:8089/qr/buyer/. It verifies each signature against the
+  # live network registry (DeDi, needs internet), validates the message
+  # against spec/ion-qr.yaml and forwards it to qr-service:8099. Its answers
+  # aren't signed: qr-service has no network identity of its own.
+  onix-qr:
+    build:
+      context: ..
+      dockerfile: onix-qr/Dockerfile
+    platform: linux/amd64
+    restart: unless-stopped
+    # Same Alpine/Docker embedded-DNS flakiness workaround as reference-app's
+    # onix-bap (schema.ion.id and registry lookups).
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    ports:
+      - "8089:8089"
+    environment:
+      REDIS_ADDR: qr-redis:6379
+      QR_SERVICE_NETWORK_URL: http://qr-service:8099
+    depends_on:
+      qr-redis:
+        condition: service_healthy
+      qr-service:
+        condition: service_started
 
 volumes:
   qr-pgdata:

@@ -81,7 +81,8 @@ func main() {
 	lh.WithModule("main").Log("database connected")
 
 	// --- Tenant seed -------------------------------------------------------
-	// Phase 0 is single-tenant: every packet.tenant_id references this row.
+	// The default app (TENANT_ID): the ION QR console's, which admin tokens
+	// act as. Buyer apps are added on their first signed network message.
 	if err := registerTenant(ctx, pool, cfg); err != nil {
 		lh.WithModule("main").Crit().Error(err).Log("failed to register tenant")
 		os.Exit(1)
@@ -145,14 +146,36 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	serverErr := make(chan error, 1)
+	serverErr := make(chan error, 2)
 	go func() {
 		lh.WithModule("main").Log("server listening on " + srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
-		close(serverErr)
 	}()
+
+	// The network API: buyer apps' qr/* messages, forwarded by qr-service's
+	// ONIX adapter (onix-qr) once it has verified their signatures. Its own
+	// port, reachable by the adapter alone.
+	var netSrv *http.Server
+	if cfg.NetworkPort != "" {
+		netSrv = &http.Server{
+			Addr:              ":" + cfg.NetworkPort,
+			Handler:           server.NetworkRouter(pool, cfg, lh, limiters.ScanPacket),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      90 * time.Second, // publish waits for the coverage check
+			IdleTimeout:       120 * time.Second,
+		}
+		go func() {
+			lh.WithModule("main").Log("network API listening on " + netSrv.Addr)
+			if err := netSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serverErr <- err
+			}
+		}()
+	} else {
+		lh.WithModule("main").Warn().Log("NETWORK_PORT unset: buyer apps can't reach qr-service over the network")
+	}
 
 	// --- Graceful shutdown -----------------------------------------------
 	select {
@@ -169,18 +192,23 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		lh.WithModule("main").Err().Error(err).Log("graceful shutdown incomplete")
 	}
+	if netSrv != nil {
+		if err := netSrv.Shutdown(shutdownCtx); err != nil {
+			lh.WithModule("main").Err().Error(err).Log("network API shutdown incomplete")
+		}
+	}
 	stopJanitor()
 	<-janitorDone
 	lh.WithModule("main").Log("qr-service stopped")
 }
 
-// registerTenant upserts the Phase 0 tenant row from config.
+// registerTenant upserts the default app's row from config.
 func registerTenant(ctx context.Context, pool *pgxpool.Pool, cfg *config.Config) error {
 	return dbsqlc.New(pool).UpsertTenant(ctx, dbsqlc.UpsertTenantParams{
 		ID:           cfg.TenantID,
 		Name:         cfg.TenantName,
-		AppSchemeUrl: cfg.TenantAppSchemeURL,
-		WebBaseUrl:   cfg.TenantWebBaseURL,
+		AppSchemeUrl: &cfg.TenantAppSchemeURL,
+		WebBaseUrl:   &cfg.TenantWebBaseURL,
 	})
 }
 

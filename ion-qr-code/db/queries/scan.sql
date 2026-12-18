@@ -13,3 +13,8 @@ SELECT id, packet_id FROM packet_scan WHERE client_scan_key = $1;
 -- 90-day retention for client_ip_hash (spec §3.1).
 UPDATE packet_scan SET client_ip_hash = NULL
 WHERE client_ip_hash IS NOT NULL AND scanned_at < sqlc.arg(cutoff);
+
+-- name: SetScanApp :exec
+-- Records the app the buyer picked on the scan page (the first pick only).
+UPDATE packet_scan SET app_id = sqlc.arg(app_id)
+WHERE id = sqlc.arg(id) AND packet_id = sqlc.arg(packet_id) AND app_id IS NULL;

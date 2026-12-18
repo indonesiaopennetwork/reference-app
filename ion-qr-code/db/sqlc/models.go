@@ -14,10 +14,27 @@ import (
 type BapTenant struct {
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
-	AppSchemeUrl string    `json:"app_scheme_url"`
-	WebBaseUrl   string    `json:"web_base_url"`
+	AppSchemeUrl *string   `json:"app_scheme_url"`
+	WebBaseUrl   *string   `json:"web_base_url"`
 	IsActive     bool      `json:"is_active"`
 	CreatedAt    time.Time `json:"created_at"`
+	LogoUrl      *string   `json:"logo_url"`
+}
+
+type OrderReport struct {
+	AppID        string         `json:"app_id"`
+	OrderID      string         `json:"order_id"`
+	PacketID     string         `json:"packet_id"`
+	ScanID       pgtype.UUID    `json:"scan_id"`
+	BppID        *string        `json:"bpp_id"`
+	ProviderID   *string        `json:"provider_id"`
+	ProviderName *string        `json:"provider_name"`
+	Status       string         `json:"status"`
+	Total        pgtype.Numeric `json:"total"`
+	Currency     string         `json:"currency"`
+	OrderedAt    time.Time      `json:"ordered_at"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
 }
 
 type Packet struct {
@@ -47,6 +64,7 @@ type PacketItem struct {
 	SortOrder   int32          `json:"sort_order"`
 	ImageUrl    *string        `json:"image_url"`
 	Price       pgtype.Numeric `json:"price"`
+	CatalogID   *string        `json:"catalog_id"`
 }
 
 type PacketScan struct {
@@ -58,4 +76,5 @@ type PacketScan struct {
 	UserAgent      *string   `json:"user_agent"`
 	ClientIpHash   *string   `json:"client_ip_hash"`
 	RedirectTarget string    `json:"redirect_target"`
+	AppID          *string   `json:"app_id"`
 }

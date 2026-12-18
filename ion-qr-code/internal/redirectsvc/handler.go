@@ -1,13 +1,16 @@
 // Package redirectsvc serves the public deep-link surface:
 //
-//   - GET /p/:id -- the URL every QR code encodes. With the ION app
-//     installed, iOS Universal Links / Android App Links open the app before
-//     this request is ever made; anything that reaches here is a web
-//     fallback: log a REDIRECT scan with a server-generated client_scan_key
-//     and 302 to {web_base_url}/?packet_id={id}&scan_id={scan_id}.
+//   - GET /p/:id -- the URL every QR code encodes: the scan page. It logs a
+//     REDIRECT scan (server-generated client_scan_key, target SCAN_PAGE)
+//     and shows the packet's title and merchant and one button per buyer
+//     app: every active app with a web address (bap_tenants, managed in
+//     the ION console, internal/appsvc), the buyer's last pick first.
+//   - GET /p/:id/open?app=..&scan=.. -- the buyer picked an app: note it on
+//     the scan, remember it in a cookie, and 302 to the app's QR page,
+//     {web_url}?packet_id={id}&scan_id={scan_id}.
 //   - GET /.well-known/apple-app-site-association and
 //     /.well-known/assetlinks.json -- the domain-verification files that
-//     let the apps claim /p/* links.
+//     let mobile apps claim /p/* links (which skips the scan page).
 //
 // These are raw gin handlers (302/HTML/raw JSON), not alya envelopes.
 package redirectsvc
@@ -21,8 +24,11 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/logharbour/logharbour"
 
+	"github.com/indonesiaopennetwork/ion-qr-code/db/sqlc"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/botfilter"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/config"
 	"github.com/indonesiaopennetwork/ion-qr-code/internal/packetsvc"
@@ -32,6 +38,7 @@ import (
 
 // Handler serves /p/:id and /.well-known/*.
 type Handler struct {
+	pool    *pgxpool.Pool
 	scans   *scansvc.Service
 	lh      *logharbour.Logger
 	limiter *ratelimit.Limiter // scan-logging limit per IP
@@ -40,8 +47,8 @@ type Handler struct {
 	assetLinks []byte // nil when not configured
 }
 
-func NewHandler(cfg *config.Config, scans *scansvc.Service, lh *logharbour.Logger, limiter *ratelimit.Limiter) *Handler {
-	h := &Handler{scans: scans, lh: lh, limiter: limiter}
+func NewHandler(cfg *config.Config, pool *pgxpool.Pool, scans *scansvc.Service, lh *logharbour.Logger, limiter *ratelimit.Limiter) *Handler {
+	h := &Handler{pool: pool, scans: scans, lh: lh, limiter: limiter}
 	if len(cfg.AppleAppIDs) > 0 {
 		h.appleAASA = mustJSON(appleAppSiteAssociation(cfg.AppleAppIDs))
 	}
@@ -55,16 +62,15 @@ func NewHandler(cfg *config.Config, scans *scansvc.Service, lh *logharbour.Logge
 // GET /p/:id
 // ---------------------------------------------------------------------------
 
-// HandleDeepLink resolves a scanned QR code.
+// HandleDeepLink shows a scanned QR code's scan page.
 //
-//	@Summary		QR deep link (web fallback)
+//	@Summary		QR scan page
 //	@ID			qrDeepLink
-//	@Description	Public. ACTIVE packet: records a REDIRECT scan (server-generated client_scan_key, redirect_target WEB_FALLBACK) and 302s to {web_base_url}/?packet_id={id}&scan_id={scan_id}. Bot/preview User-Agents and IPs over 60 scans/min still get the redirect, without scan_id and without a stored scan (the frontend registers one via POST /api/v1/scans if needed). DRAFT/PAUSED packets: 200 HTML "temporarily unavailable"; RETIRED: 410 HTML; unknown: 404 HTML (inactive views are logged as INACTIVE_PAGE scans).
+//	@Description	Public. ACTIVE packet: records a REDIRECT scan (server-generated client_scan_key, redirect_target SCAN_PAGE) and answers an HTML page with the packet's merchant, title and number of products and one button per buyer app (active apps with a web address), the buyer's last pick first; each button links to /p/{id}/open. Bot/preview User-Agents and IPs over 60 scans/min get the page without a stored scan. DRAFT/PAUSED packets: 200 HTML "temporarily unavailable"; RETIRED: 410 HTML; unknown: 404 HTML (inactive views are logged as INACTIVE_PAGE scans).
 //	@Tags			deep links
 //	@Produce		html
 //	@Param			id	path	string	true	"Packet id"
-//	@Success		302	"Redirect to the web app"
-//	@Success		200	{string}	string	"Inactive packet page"
+//	@Success		200	{string}	string	"Scan page, or the inactive packet page"
 //	@Failure		404	{string}	string	"Unknown packet page"
 //	@Failure		410	{string}	string	"Retired packet page"
 //	@Security
@@ -111,9 +117,93 @@ func (h *Handler) HandleDeepLink(c *gin.Context) {
 
 	var scanID string
 	if logScan {
-		scanID = h.record(c, id, scansvc.TargetWebFallback, userAgent)
+		scanID = h.record(c, id, scansvc.TargetScanPage, userAgent)
 	}
-	c.Redirect(http.StatusFound, webFallbackURL(packet.WebBaseURL, id, scanID))
+	lastApp, _ := c.Cookie(lastAppCookie)
+	view, err := h.scanPage(ctx, id, scanID, lastApp)
+	if err != nil {
+		h.lh.WithModule("redirectsvc").Err().Error(err).Log("scan page failed")
+		renderPage(c, http.StatusServiceUnavailable, pageError)
+		return
+	}
+	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Status(http.StatusOK)
+	_ = scanTemplate.Execute(c.Writer, view)
+}
+
+// ---------------------------------------------------------------------------
+// GET /p/:id/open
+// ---------------------------------------------------------------------------
+
+// HandleOpen opens the app the buyer picked on the scan page.
+//
+//	@Summary		Open an app from the scan page
+//	@ID			qrOpenApp
+//	@Description	Public. Notes app on the scan (the first pick only), remembers it in a cookie for the next scan page, and 302s to the app's QR page, {web_url}?packet_id={id}&scan_id={scan}. When the packet is no longer active or the app is no longer offered, 302s back to the scan page, which shows why.
+//	@Tags			deep links
+//	@Produce		html
+//	@Param			id		path	string	true	"Packet id"
+//	@Param			app		query	string	true	"App id, from the scan page"
+//	@Param			scan	query	string	false	"Scan id, from the scan page"
+//	@Success		302	"To the app's QR page, or back to the scan page"
+//	@Failure		404	{string}	string	"Unknown packet page"
+//	@Security
+//	@Router			/p/{id}/open [get]
+func (h *Handler) HandleOpen(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Header("X-Robots-Tag", "noindex")
+
+	id := c.Param("id")
+	if !packetsvc.ValidPacketID(id) {
+		renderPage(c, http.StatusNotFound, pageNotFound)
+		return
+	}
+	ctx := c.Request.Context()
+	// Relative to /p/{id}/open, wherever the service is mounted.
+	back := "../" + id
+	packet, err := h.scans.LookupPacket(ctx, id)
+	if errors.Is(err, scansvc.ErrPacketNotFound) {
+		renderPage(c, http.StatusNotFound, pageNotFound)
+		return
+	}
+	if err != nil {
+		h.lh.WithModule("redirectsvc").Err().Error(err).Log("packet lookup failed")
+		renderPage(c, http.StatusServiceUnavailable, pageError)
+		return
+	}
+	if !packet.Scannable() {
+		c.Redirect(http.StatusFound, back)
+		return
+	}
+	q := sqlc.New(h.pool)
+	app, err := q.GetScanPageApp(ctx, c.Query("app"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.Redirect(http.StatusFound, back)
+		return
+	}
+	if err != nil {
+		h.lh.WithModule("redirectsvc").Err().Error(err).Log("app lookup failed")
+		renderPage(c, http.StatusServiceUnavailable, pageError)
+		return
+	}
+	target, err := openURL(deref(app.WebBaseUrl), id, "")
+	if err != nil {
+		h.lh.WithModule("redirectsvc").Warn().Error(err).Log("app web address unusable: app " + app.ID)
+		c.Redirect(http.StatusFound, back)
+		return
+	}
+	// Remember the pick for this phone's next scan page.
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(lastAppCookie, app.ID, 365*24*60*60, "/", "", secureRequest(c), true)
+	if scanID, err := uuid.Parse(c.Query("scan")); err == nil {
+		// Telemetry only: the buyer goes on even if it fails.
+		if err := q.SetScanApp(ctx, sqlc.SetScanAppParams{AppID: &app.ID, ID: scanID, PacketID: id}); err != nil {
+			h.lh.WithModule("redirectsvc").Err().Error(err).Log("scan app update failed")
+		}
+		target, _ = openURL(deref(app.WebBaseUrl), id, scanID.String())
+	}
+	c.Redirect(http.StatusFound, target)
 }
 
 // record stores a REDIRECT scan, returning its id ("" on failure: the
@@ -134,13 +224,41 @@ func (h *Handler) record(c *gin.Context, packetID, target, userAgent string) str
 	return scanID.String()
 }
 
-// webFallbackURL is {webBase}/?packet_id={id}[&scan_id={scanID}].
-func webFallbackURL(webBase, packetID, scanID string) string {
-	q := url.Values{"packet_id": {packetID}}
+// openURL is an app's QR page for one packet: webURL with packet_id and,
+// when known, scan_id added to its query ("/" when it has no path).
+func openURL(webURL, packetID, scanID string) (string, error) {
+	u, err := url.Parse(webURL)
+	if err != nil {
+		return "", err
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", errors.New("not an http(s) URL: " + webURL)
+	}
+	q := u.Query()
+	q.Set("packet_id", packetID)
+	q.Del("scan_id")
 	if scanID != "" {
 		q.Set("scan_id", scanID)
 	}
-	return webBase + "/?" + q.Encode()
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	u.RawQuery = q.Encode()
+	u.Fragment = ""
+	return u.String(), nil
+}
+
+// secureRequest reports whether the buyer reached qr-service over https
+// (directly, or through a proxy that says so).
+func secureRequest(c *gin.Context) bool {
+	return c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https"
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 // ---------------------------------------------------------------------------

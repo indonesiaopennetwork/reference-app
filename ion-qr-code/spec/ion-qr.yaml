@@ -1,0 +1,750 @@
+openapi: 3.1.1
+info:
+  title: ION QR API
+  version: 2.0.0
+  description: >
+    The network messages seller apps (Provider Nodes, BPPs) and buyer apps
+    (Consumer Nodes, BAPs) send to ION's qr-service: QR packets (create,
+    change, publish, read, QR image) and the scans and orders that come from
+    them.
+
+
+    These are ION endpoints that Beckn Protocol v2.0.0 does not define. Like
+    `/reconcile` in ion-additional.yaml, they extend Beckn without copying
+    it: the context is the Beckn `Context`, referenced from the Release 1
+    ION-maintained Beckn contract at
+    https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml.
+    Load this file into an ONIX adapter as an auxiliary spec (schemav2validator
+    `auxiliaryTypes`/`auxiliaryLocations`) next to ion-additional.yaml.
+
+
+    ## Who sends what
+
+
+    * Seller apps create packets for their own merchants, publish, pause,
+      retire and delete them, list them and get their QR images. They send
+      through their onix-bpp, signed as `context.bppId`, to onix-qr's seller
+      entry (`/qr/seller`).
+
+    * Buyer apps read any packet and report scans and orders. They send
+      through their onix-bap, signed as `context.bapId`, to onix-qr's buyer
+      entry (`/qr/buyer`).
+
+
+    onix-qr verifies the signature against the network registry, checks the
+    signer is the app the context names, validates the message against this
+    file and forwards it to qr-service. There are no API keys: an app is its
+    network subscriber ID.
+
+
+    ## Packets
+
+
+    A packet lists one merchant's products, by their place in the seller's
+    published catalog (`catalog_id` + `resource_id`), with each product's
+    name and picture. Prices are never stored: buyer apps get them live with
+    a Beckn `discover`. A packet belongs to the seller app that created it
+    (`context.bppId`); only that app can change it. Any buyer app can read
+    any packet with `qr/get_packet`.
+
+
+    ## Responses
+
+
+    Unlike asynchronous Beckn actions, these answer synchronously, with
+    qr-service's JSON envelope: `{"status": "success", "data": {...},
+    "messages": null}` or, on failure, `{"status": "error", "data": null,
+    "messages": [{"msgid", "errcode", "field", "vals"}]}`, with a 4xx/5xx
+    HTTP status. A message the adapter rejects (bad signature, schema) gets
+    the adapter's Beckn NACK instead.
+
+
+    Every request and response body is UTF-8 JSON. Money is IDR.
+  contact:
+    name: ION Network
+    url: https://schema.ion.id
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: https://qr.ion.id/qr/seller
+    description: onix-qr seller entry (seller apps, signed as context.bppId).
+  - url: https://qr.ion.id/qr/buyer
+    description: onix-qr buyer entry (buyer apps, signed as context.bapId).
+
+# As in the ION Beckn contract: requests are authenticated by the signed
+# Authorization header parameter, not an OpenAPI security scheme.
+security: []
+
+tags:
+  - name: Seller apps
+    description: Sent by a seller app through its onix-bpp, signed as context.bppId.
+  - name: Buyer apps
+    description: Sent by a buyer app through its onix-bap, signed as context.bapId.
+
+paths:
+
+  /qr/create_packet:
+    post:
+      summary: Create a packet for one of your merchants (always DRAFT)
+      operationId: qr_create_packet
+      tags: [Seller apps]
+      description: >
+        Creates a packet owned by the calling seller app, always as DRAFT, with
+        a fresh 12-character id. merchant.bpp_id may be left out: qr-service fills
+        it in from context.bppId (403 MERCHANT_MISMATCH if it differs). The same
+        catalog_id + resource_id may appear only once (DUPLICATE_ITEM). Answers
+        PacketWrite. Publish it with qr/publish_packet.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/create_packet
+                message:
+                  $ref: '#/components/schemas/PacketInput'
+      responses:
+        '201':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/update_packet:
+    post:
+      summary: Replace a packet (whole packet, items included)
+      operationId: qr_update_packet
+      tags: [Seller apps]
+      description: >
+        Replaces one of the calling seller app's packets if version is still the
+        current one (409 VERSION_CONFLICT otherwise). Changes apply at once and
+        keep the status: an ACTIVE packet stays ACTIVE. Answers PacketWrite.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/update_packet
+                message:
+                  allOf:
+                    - $ref: '#/components/schemas/VersionedPacketRef'
+                    - $ref: '#/components/schemas/PacketInput'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/publish_packet:
+    post:
+      summary: Publish a packet (DRAFT or PAUSED to ACTIVE)
+      operationId: qr_publish_packet
+      tags: [Seller apps]
+      description: >
+        Makes one of the calling seller app's packets ACTIVE at once, so scans
+        of its QR reach checkout. qr-service doesn't check the catalog: publish
+        the products to the network first. Answers PacketWrite.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/publish_packet
+                message:
+                  $ref: '#/components/schemas/VersionedPacketRef'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/pause_packet:
+    post:
+      summary: Pause an ACTIVE packet
+      operationId: qr_pause_packet
+      tags: [Seller apps]
+      description: >
+        Takes one of the calling seller app's ACTIVE packets offline. Restart it
+        with qr/publish_packet. Answers PacketWrite.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/pause_packet
+                message:
+                  $ref: '#/components/schemas/VersionedPacketRef'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/retire_packet:
+    post:
+      summary: Retire a packet for good
+      operationId: qr_retire_packet
+      tags: [Seller apps]
+      description: >
+        Permanently withdraws one of the calling seller app's packets; its QR
+        then shows "no longer in use". Answers PacketWrite.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/retire_packet
+                message:
+                  $ref: '#/components/schemas/VersionedPacketRef'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/delete_packet:
+    post:
+      summary: Delete a packet that is not ACTIVE
+      operationId: qr_delete_packet
+      tags: [Seller apps]
+      description: >
+        Deletes one of the calling seller app's packets with its scans (409
+        PACKET_ACTIVE while ACTIVE: pause or retire it first). Answers
+        {"id", "deleted"}.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/delete_packet
+                message:
+                  $ref: '#/components/schemas/VersionedPacketRef'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/get_packet:
+    post:
+      summary: Read a packet
+      operationId: qr_get_packet
+      tags: [Buyer apps, Seller apps]
+      description: >
+        Returns a packet with its items, whatever its status. A buyer app
+        (context.bapId) reads any packet: any buyer app may open any QR. A seller
+        app (context.bppId) reads only its own (403 NOT_PACKET_OWNER). Answers
+        Packet.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - anyOf:
+                        - $ref: '#/components/schemas/BuyerContext'
+                        - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/get_packet
+                message:
+                  $ref: '#/components/schemas/PacketRef'
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/list_packets:
+    post:
+      summary: List the calling seller app's packets
+      operationId: qr_list_packets
+      tags: [Seller apps]
+      description: >
+        Newest first, without items. Answers {"packets", "total", "page",
+        "limit"}.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/list_packets
+                message:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    status:
+                      $ref: '#/components/schemas/PacketStatus'
+                    page:
+                      type: integer
+                      minimum: 1
+                      default: 1
+                    limit:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                      default: 20
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/get_qr_image:
+    post:
+      summary: Get one of the calling seller app's packets' QR code
+      operationId: qr_get_qr_image
+      tags: [Seller apps]
+      description: >
+        Renders the QR code of deep_link_url as PNG (default 512 px) or SVG.
+        Answers {"packet_id", "deep_link_url", "format", "content_type",
+        "image_base64"}.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/SellerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/get_qr_image
+                message:
+                  type: object
+                  additionalProperties: false
+                  required: [packet_id]
+                  properties:
+                    packet_id:
+                      $ref: '#/components/schemas/PacketID'
+                    format:
+                      type: string
+                      enum: [png, svg]
+                      default: png
+                    size:
+                      description: PNG width and height in pixels. Ignored for SVG.
+                      type: integer
+                      minimum: 128
+                      maximum: 2048
+                      default: 512
+      responses:
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/report_scan:
+    post:
+      summary: Report a scan that has no scan_id
+      operationId: qr_report_scan
+      tags: [Buyer apps]
+      description: >
+        A buyer app that got a packet id without a scan_id (its own scanner, a
+        shared link) reports the scan once, before checkout; repeats with the
+        same client_scan_key return the first scan_id (duplicate: true). Send
+        the scan_id back in qr/report_order. Answers {"scan_id", "recorded",
+        "duplicate"}; recorded is false (and scan_id null) for bot and
+        link-preview User-Agents. 409 PACKET_NOT_ACTIVE when the packet isn't
+        ACTIVE.
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/BuyerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/report_scan
+                message:
+                  type: object
+                  additionalProperties: false
+                  required: [packet_id, scan_source, client_scan_key]
+                  properties:
+                    packet_id:
+                      $ref: '#/components/schemas/PacketID'
+                    scan_source:
+                      description: Always DIRECT_RESOLVE, a scan the app got without a scan_id.
+                      type: string
+                      enum: [DIRECT_RESOLVE]
+                    client_scan_key:
+                      description: A new UUID for each physical scan, reused when retrying the same scan.
+                      type: string
+                      minLength: 8
+                      maxLength: 128
+                    user_agent:
+                      description: The buyer's User-Agent, when known.
+                      type: string
+                      maxLength: 1000
+                    client_ip:
+                      description: The buyer's IP, when known; stored only as a salted hash.
+                      type: string
+                      maxLength: 45
+      responses:
+        '201':
+          $ref: '#/components/responses/Success'
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+  /qr/report_order:
+    post:
+      summary: Report an order placed from a QR
+      operationId: qr_report_order
+      tags: [Buyer apps]
+      description: >
+        qr-service takes no part in an order: the buyer app runs Beckn select,
+        init and confirm with the merchant itself. So that the ION console can
+        show the orders of every app, report each QR order when it is placed
+        (PLACED) and again when its status changes (CONFIRMED, COMPLETED,
+        CANCELLED, FAILED), with the same order_id. Answers {"order_id",
+        "packet_id", "status", "created"} (201 for a new order, 200 for an
+        update).
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [context, message]
+              properties:
+                context:
+                  allOf:
+                    - $ref: '#/components/schemas/BuyerContext'
+                    - type: object
+                      properties:
+                        action:
+                          type: string
+                          const: qr/report_order
+                message:
+                  type: object
+                  additionalProperties: false
+                  required: [order_id, packet_id, status]
+                  properties:
+                    order_id:
+                      description: The app's own id for the order (e.g. its Beckn transactionId).
+                      type: string
+                      minLength: 1
+                      maxLength: 200
+                    packet_id:
+                      $ref: '#/components/schemas/PacketID'
+                    scan_id:
+                      description: The scan the order came from, when there is one.
+                      type: string
+                      format: uuid
+                    bpp_id:
+                      description: The seller app the order went to (the order's context.bppId).
+                      type: string
+                      maxLength: 200
+                    provider_id:
+                      type: string
+                      maxLength: 200
+                    provider_name:
+                      type: string
+                      maxLength: 200
+                    status:
+                      type: string
+                      enum: [PLACED, CONFIRMED, COMPLETED, CANCELLED, FAILED]
+                    total:
+                      description: What the buyer pays, delivery included.
+                      type: number
+                      minimum: 0
+                    currency:
+                      type: string
+                      pattern: '^[A-Z]{3}$'
+                      default: IDR
+                    ordered_at:
+                      description: When the buyer placed the order; default the time of the first report.
+                      type: string
+                      format: date-time
+      responses:
+        '201':
+          $ref: '#/components/responses/Success'
+        '200':
+          $ref: '#/components/responses/Success'
+        default:
+          $ref: '#/components/responses/Error'
+
+components:
+  parameters:
+    Authorization:
+      $ref: 'https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml#/components/parameters/AuthorizationHeader'
+
+  responses:
+    Success:
+      description: qr-service's success envelope; data is described on each endpoint.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/SuccessEnvelope'
+    Error:
+      description: >
+        qr-service's error envelope (e.g. 400 invalid_request/INVALID_CONTEXT,
+        401 SIGNER_MISMATCH, 403 ACTION_NOT_ALLOWED/MERCHANT_MISMATCH/
+        NOT_PACKET_OWNER/APP_BLOCKED, 404 PACKET_NOT_FOUND, 409
+        VERSION_CONFLICT/PACKET_ACTIVE/PACKET_NOT_ACTIVE), or the adapter's
+        Beckn NACK.
+      content:
+        application/json:
+          schema:
+            type: object
+
+  schemas:
+    SellerContext:
+      description: >
+        The Beckn context of a seller app's message. bppId is the calling
+        seller app and must be the signer of the Authorization header; it owns
+        the packets it creates.
+      allOf:
+        - $ref: 'https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml#/components/schemas/Context'
+        - type: object
+          required: [version, action, bppId, bppUri, transactionId, messageId, timestamp]
+
+    BuyerContext:
+      description: >
+        The Beckn context of a buyer app's message. bapId is the calling buyer
+        app and must be the signer of the Authorization header.
+      allOf:
+        - $ref: 'https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml#/components/schemas/Context'
+        - type: object
+          required: [version, action, bapId, bapUri, transactionId, messageId, timestamp]
+
+    PacketID:
+      type: string
+      pattern: '^[a-z0-9]{12,16}$'
+
+    PacketStatus:
+      type: string
+      enum: [DRAFT, ACTIVE, PAUSED, RETIRED]
+
+    PacketRef:
+      type: object
+      additionalProperties: false
+      required: [packet_id]
+      properties:
+        packet_id:
+          $ref: '#/components/schemas/PacketID'
+
+    VersionedPacketRef:
+      description: A packet at the version the app last read (optimistic locking).
+      type: object
+      required: [packet_id, version]
+      properties:
+        packet_id:
+          $ref: '#/components/schemas/PacketID'
+        version:
+          type: integer
+          minimum: 1
+
+    PacketInput:
+      description: >
+        What a seller app sends to create or replace a packet. A packet has no
+        location: the same QR works anywhere, and the buyer app checks the
+        merchant's locations against the buyer.
+      type: object
+      required: [title, merchant, items]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        format_type:
+          description: A label for the kind of spot; changes no behaviour.
+          type: string
+          enum: [GENERAL, KOS_KOSAN, CAFE_TO_HOME, APARTMENT_LOBBY, WARUNG_B2B, CATALOG_WALL]
+          default: GENERAL
+        allow_node_as_delivery:
+          description: Whether delivery to the buyer is offered (self pickup always is).
+          type: boolean
+          default: true
+        radius_meters:
+          description: The maximum distance between the buyer and the merchant's nearest location.
+          type: integer
+          minimum: 100
+          maximum: 25000
+          default: 3000
+        min_basket_value:
+          description: The minimum product subtotal (IDR, before delivery) of an order; 0 for none.
+          type: number
+          minimum: 0
+          maximum: 9999999999.99
+          default: 0
+        merchant:
+          $ref: '#/components/schemas/Merchant'
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/PacketItem'
+
+    Merchant:
+      description: >
+        The merchant whose products the packet lists: one provider of the
+        seller app that made the packet.
+      type: object
+      required: [provider_id, name]
+      properties:
+        bpp_id:
+          description: The seller app; may be left out (qr-service fills it in from context.bppId).
+          type: string
+          minLength: 1
+          maxLength: 200
+        provider_id:
+          description: The merchant's provider id in the seller's published catalog.
+          type: string
+          minLength: 1
+          maxLength: 200
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+
+    PacketItem:
+      description: >
+        One product, by its place in the seller's published catalog. With the
+        packet's merchant.bpp_id, catalog_id and resource_id name exactly one
+        product on the network. Prices are never stored.
+      type: object
+      additionalProperties: false
+      required: [catalog_id, resource_id, name]
+      properties:
+        catalog_id:
+          type: string
+          minLength: 1
+          maxLength: 200
+        resource_id:
+          description: The product's Beckn resource id in that catalog.
+          type: string
+          minLength: 1
+          maxLength: 200
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        image_url:
+          description: A link to the product's picture, as in the catalog.
+          type: string
+          format: uri
+          maxLength: 2000
+
+    SuccessEnvelope:
+      type: object
+      required: [status, data]
+      properties:
+        status:
+          type: string
+          const: success
+        data: {}
+        messages:
+          type: [array, 'null']
