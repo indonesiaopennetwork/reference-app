@@ -567,6 +567,7 @@ FROM beckn_message_log m
 WHERE m.bpp_id = $1::text
   AND (
     $2::text IS NULL
+    OR m.provider_id = $2::text
     OR m.transaction_id IN (
         SELECT c.transaction_id FROM contracts c
          WHERE c.bpp_id = $1::text AND c.provider_id = $2::text)
@@ -628,8 +629,9 @@ type ListRecentMessagesRow struct {
 // its order (contracts.transaction_id, from select onwards), its
 // reconciliation exchange (context.transactionId; message.reconciliationId
 // before that was dropped -- one the seller sent, or one
-// a buyer app sent that covers the seller's contracts), or the catalog it
-// publishes (message.catalogs[].id, "<bppId>/<catalogId>").
+// a buyer app sent that covers the seller's contracts), the catalog it
+// publishes (message.catalogs[].id, "<bppId>/<catalogId>"), or, for an ION QR
+// packet message (qr/*), the seller named on the row (provider_id).
 func (q *Queries) ListRecentMessages(ctx context.Context, arg ListRecentMessagesParams) ([]ListRecentMessagesRow, error) {
 	rows, err := q.db.Query(ctx, listRecentMessages, arg.BppID, arg.ProviderID, arg.RowLimit)
 	if err != nil {

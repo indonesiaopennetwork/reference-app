@@ -38,3 +38,29 @@ INSERT INTO beckn_message_log (
     $14, $15,
     $16
 );
+
+-- name: InsertQRMessageLog :exec
+-- Appends one qr/* message (a seller creating or changing an ION QR packet)
+-- to beckn_message_log, with the seller it was sent for. Failures are
+-- warnings and must never abort the request.
+INSERT INTO beckn_message_log (
+    transaction_id, message_id,
+    action, direction,
+    url,
+    bpp_id, bpp_uri, network_id,
+    ack_status,
+    request_payload, response_payload,
+    error_code, error_message,
+    processing_duration_ms,
+    provider_id
+) VALUES (
+    $1, $2,
+    $3, 'OUTBOUND',
+    $4,
+    $5, $6, $7,
+    $8,
+    $9, $10,
+    $11, $12,
+    $13,
+    $14
+);

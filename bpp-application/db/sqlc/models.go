@@ -85,6 +85,12 @@ const (
 	BecknActionReconcile           BecknAction = "reconcile"
 	BecknActionOnReconcile         BecknAction = "on_reconcile"
 	BecknActionCatalogRetire       BecknAction = "catalog_retire"
+	BecknActionQrCreatePacket      BecknAction = "qr/create_packet"
+	BecknActionQrUpdatePacket      BecknAction = "qr/update_packet"
+	BecknActionQrPublishPacket     BecknAction = "qr/publish_packet"
+	BecknActionQrPausePacket       BecknAction = "qr/pause_packet"
+	BecknActionQrRetirePacket      BecknAction = "qr/retire_packet"
+	BecknActionQrDeletePacket      BecknAction = "qr/delete_packet"
 )
 
 func (e *BecknAction) Scan(src interface{}) error {
@@ -576,6 +582,7 @@ type BecknMessageLog struct {
 	RequestSignature *string            `json:"request_signature"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	Url              *string            `json:"url"`
+	ProviderID       *string            `json:"provider_id"`
 }
 
 type BecknMessageLogDefault struct {
@@ -973,6 +980,7 @@ type Reconciliation struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 	Direction        string             `json:"direction"`
+	TransactionID    *string            `json:"transaction_id"`
 }
 
 // Beckn Resource entities. Domain-neutral unit of value discoverable and committable on the network.

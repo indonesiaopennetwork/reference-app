@@ -39,6 +39,26 @@ const (
 	actionImage   = "qr/get_qr_image"
 )
 
+// logged: the actions that create or change a packet. Each one is written to
+// the seller app's message log (beckn_message_log); reads (get, list, QR
+// image) run on every screen and are not.
+var logged = map[string]bool{
+	actionCreate: true, actionUpdate: true, actionPublish: true,
+	actionPause: true, actionRetire: true, actionDelete: true,
+}
+
+// sent is one qr/* message and what came back, for the message log.
+type sent struct {
+	Action        string
+	URL           string
+	TransactionID uuid.UUID
+	MessageID     uuid.UUID
+	Request       []byte
+	Response      []byte // nil when nothing readable came back
+	Err           error  // nil when the QR service accepted it
+	Duration      time.Duration
+}
+
 // maxAnswer caps the QR service's answer (a QR image is the largest).
 const maxAnswer = 8 << 20
 
@@ -53,6 +73,8 @@ type client struct {
 	bppID     string
 	bppURI    string
 	http      *http.Client
+	// record, when set, is given every logged message (see logged).
+	record func(ctx context.Context, m sent)
 }
 
 func newClient(callerURL, bppID, bppURI string) *client {
@@ -104,14 +126,15 @@ func (c *client) call(ctx context.Context, action string, message, out any) erro
 	if c.callerURL == "" {
 		return &callError{Status: http.StatusServiceUnavailable, Code: "QR_NOT_CONFIGURED", Message: errNotConfigured.Error()}
 	}
+	txID, msgID := uuid.New(), uuid.New()
 	body, err := json.Marshal(map[string]any{
 		"context": map[string]any{
 			"version":       "2.0.0",
 			"action":        action,
 			"bppId":         c.bppID,
 			"bppUri":        c.bppURI,
-			"transactionId": uuid.NewString(),
-			"messageId":     uuid.NewString(),
+			"transactionId": txID.String(),
+			"messageId":     msgID.String(),
 			"timestamp":     time.Now().UTC().Format(time.RFC3339),
 		},
 		"message": message,
@@ -119,7 +142,20 @@ func (c *client) call(ctx context.Context, action string, message, out any) erro
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.callerURL+"/"+action, bytes.NewReader(body))
+	m := sent{Action: action, URL: c.callerURL + "/" + action, TransactionID: txID, MessageID: msgID, Request: body}
+	start := time.Now()
+	err = c.send(ctx, &m, out)
+	if c.record != nil && logged[action] {
+		m.Err, m.Duration = err, time.Since(start)
+		c.record(ctx, m)
+	}
+	return err
+}
+
+// send posts m.Request, keeps the answer in m.Response and decodes its data
+// into out (when out isn't nil).
+func (c *client) send(ctx context.Context, m *sent, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.URL, bytes.NewReader(m.Request))
 	if err != nil {
 		return err
 	}
@@ -130,10 +166,15 @@ func (c *client) call(ctx context.Context, action string, message, out any) erro
 		return &callError{Status: http.StatusBadGateway, Code: "QR_SERVICE_UNREACHABLE", Message: err.Error()}
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+	if err != nil {
+		return &callError{Status: http.StatusBadGateway, Code: "QR_SERVICE_UNREACHABLE", Message: err.Error()}
+	}
 	var a answer
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&a); err != nil {
+	if err := json.Unmarshal(raw, &a); err != nil {
 		return &callError{Status: http.StatusBadGateway, Code: "QR_SERVICE_UNREACHABLE", Message: fmt.Sprintf("HTTP %d, unreadable answer", resp.StatusCode)}
 	}
+	m.Response = raw
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && a.Status == "success" {
 		if out == nil {
 			return nil

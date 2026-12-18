@@ -213,8 +213,9 @@ WHERE offer_id = $1
 -- its order (contracts.transaction_id, from select onwards), its
 -- reconciliation exchange (context.transactionId; message.reconciliationId
 -- before that was dropped -- one the seller sent, or one
--- a buyer app sent that covers the seller's contracts), or the catalog it
--- publishes (message.catalogs[].id, "<bppId>/<catalogId>").
+-- a buyer app sent that covers the seller's contracts), the catalog it
+-- publishes (message.catalogs[].id, "<bppId>/<catalogId>"), or, for an ION QR
+-- packet message (qr/*), the seller named on the row (provider_id).
 SELECT
     m.id,
     m.message_id,
@@ -231,6 +232,7 @@ FROM beckn_message_log m
 WHERE m.bpp_id = sqlc.arg(bpp_id)::text
   AND (
     sqlc.narg(provider_id)::text IS NULL
+    OR m.provider_id = sqlc.narg(provider_id)::text
     OR m.transaction_id IN (
         SELECT c.transaction_id FROM contracts c
          WHERE c.bpp_id = sqlc.arg(bpp_id)::text AND c.provider_id = sqlc.narg(provider_id)::text)

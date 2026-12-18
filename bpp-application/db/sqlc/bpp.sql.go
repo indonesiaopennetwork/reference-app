@@ -86,6 +86,70 @@ func (q *Queries) InsertMessageLog(ctx context.Context, arg InsertMessageLogPara
 	return err
 }
 
+const insertQRMessageLog = `-- name: InsertQRMessageLog :exec
+INSERT INTO beckn_message_log (
+    transaction_id, message_id,
+    action, direction,
+    url,
+    bpp_id, bpp_uri, network_id,
+    ack_status,
+    request_payload, response_payload,
+    error_code, error_message,
+    processing_duration_ms,
+    provider_id
+) VALUES (
+    $1, $2,
+    $3, 'OUTBOUND',
+    $4,
+    $5, $6, $7,
+    $8,
+    $9, $10,
+    $11, $12,
+    $13,
+    $14
+)
+`
+
+type InsertQRMessageLogParams struct {
+	TransactionID        pgtype.UUID     `json:"transaction_id"`
+	MessageID            uuid.UUID       `json:"message_id"`
+	Action               BecknAction     `json:"action"`
+	Url                  *string         `json:"url"`
+	BppID                *string         `json:"bpp_id"`
+	BppUri               *string         `json:"bpp_uri"`
+	NetworkID            *string         `json:"network_id"`
+	AckStatus            NullAckStatus   `json:"ack_status"`
+	RequestPayload       json.RawMessage `json:"request_payload"`
+	ResponsePayload      json.RawMessage `json:"response_payload"`
+	ErrorCode            *string         `json:"error_code"`
+	ErrorMessage         *string         `json:"error_message"`
+	ProcessingDurationMs *int32          `json:"processing_duration_ms"`
+	ProviderID           *string         `json:"provider_id"`
+}
+
+// Appends one qr/* message (a seller creating or changing an ION QR packet)
+// to beckn_message_log, with the seller it was sent for. Failures are
+// warnings and must never abort the request.
+func (q *Queries) InsertQRMessageLog(ctx context.Context, arg InsertQRMessageLogParams) error {
+	_, err := q.db.Exec(ctx, insertQRMessageLog,
+		arg.TransactionID,
+		arg.MessageID,
+		arg.Action,
+		arg.Url,
+		arg.BppID,
+		arg.BppUri,
+		arg.NetworkID,
+		arg.AckStatus,
+		arg.RequestPayload,
+		arg.ResponsePayload,
+		arg.ErrorCode,
+		arg.ErrorMessage,
+		arg.ProcessingDurationMs,
+		arg.ProviderID,
+	)
+	return err
+}
+
 const upsertBPPIdentity = `-- name: UpsertBPPIdentity :exec
 
 INSERT INTO bpp_identities (bpp_id, bpp_uri, network_ids, is_active)

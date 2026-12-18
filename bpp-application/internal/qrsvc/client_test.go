@@ -97,3 +97,50 @@ func TestWebURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRecordsChangesOnly(t *testing.T) {
+	var got map[string]any
+	var path string
+	srv := fakeOnixBpp(t, http.StatusOK, `{"status":"success","data":{"packet":{"id":"abcdefabcdef","version":1}},"messages":null}`, &got, &path)
+	defer srv.Close()
+
+	c := newClient(srv.URL+"/bpp/caller", "pn.example", "")
+	var rec []sent
+	c.record = func(_ context.Context, m sent) { rec = append(rec, m) }
+
+	if err := c.call(context.Background(), actionGet, map[string]any{"packet_id": "abcdefabcdef"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec) != 0 {
+		t.Fatalf("a read was recorded: %+v", rec)
+	}
+	if err := c.call(context.Background(), actionCreate, map[string]any{"title": "x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec) != 1 {
+		t.Fatalf("recorded %d messages, want 1", len(rec))
+	}
+	m := rec[0]
+	ctx, _ := got["context"].(map[string]any)
+	if m.Action != actionCreate || m.Err != nil || m.URL != srv.URL+"/bpp/caller/qr/create_packet" ||
+		m.TransactionID.String() != ctx["transactionId"] || m.MessageID.String() != ctx["messageId"] ||
+		!json.Valid(m.Request) || !json.Valid(m.Response) {
+		t.Errorf("recorded %+v", m)
+	}
+}
+
+func TestCallRecordsRefusal(t *testing.T) {
+	var got map[string]any
+	var path string
+	srv := fakeOnixBpp(t, http.StatusConflict, `{"status":"error","data":null,"messages":[{"msgid":1004,"errcode":"VERSION_CONFLICT"}]}`, &got, &path)
+	defer srv.Close()
+
+	c := newClient(srv.URL, "pn.example", "")
+	var rec []sent
+	c.record = func(_ context.Context, m sent) { rec = append(rec, m) }
+	err := c.call(context.Background(), actionPublish, map[string]any{"packet_id": "abcdefabcdef", "version": 1}, nil)
+	var ce *callError
+	if !errors.As(err, &ce) || len(rec) != 1 || !errors.As(rec[0].Err, &ce) || ce.Code != "VERSION_CONFLICT" {
+		t.Errorf("err = %v, recorded %+v", err, rec)
+	}
+}

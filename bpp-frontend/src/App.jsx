@@ -2696,6 +2696,9 @@ const ACTION_META = {
   on_confirm: { color: '#6ee7b7', bg: 'rgba(110,231,183,0.1)', label: 'ON_CONFIRM' },
   cancel: { color: '#f87171', bg: 'rgba(248,113,113,0.12)', label: 'CANCEL' },
   on_cancel: { color: '#fca5a5', bg: 'rgba(252,165,165,0.1)', label: 'ON_CANCEL' },
+  // ION QR packets (QR Packets tab), sent to ION's QR service
+  ...Object.fromEntries(['create', 'update', 'publish', 'pause', 'retire', 'delete'].map(a =>
+    [`qr/${a}_packet`, { color: '#fbbf24', bg: 'rgba(251,191,36,0.12)', label: `QR ${a.toUpperCase()}_PACKET` }])),
 }
 
 function MessagesPage() {

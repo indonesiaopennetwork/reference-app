@@ -29,7 +29,11 @@ type Handler struct {
 }
 
 func NewHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *Handler {
-	return &Handler{pool: pool, cfg: cfg, lh: lh, client: newClient(cfg.BppCallerURL, cfg.BppID, cfg.BppURI)}
+	h := &Handler{pool: pool, cfg: cfg, lh: lh, client: newClient(cfg.BppCallerURL, cfg.BppID, cfg.BppURI)}
+	if pool != nil {
+		h.client.record = h.recordMessage
+	}
+	return h
 }
 
 // Register mounts the routes on g (already behind auth.RequireSeller).
@@ -426,7 +430,8 @@ func (h *Handler) local(p Packet) Packet {
 
 // call sends one qr/* message, writing the error answer itself on failure.
 func (h *Handler) call(c *gin.Context, action string, message, out any) bool {
-	if err := h.client.call(c.Request.Context(), action, message, out); err != nil {
+	ctx := withProvider(c.Request.Context(), auth.ProviderIDFromContext(c))
+	if err := h.client.call(ctx, action, message, out); err != nil {
 		h.writeError(c, err)
 		return false
 	}
