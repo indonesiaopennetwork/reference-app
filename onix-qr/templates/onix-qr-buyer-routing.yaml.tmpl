@@ -1,0 +1,12 @@
+# qrBuyer: the actions buyer apps may send. Every verified message goes to the
+# QR service's network API (its NETWORK_PORT, never published). Any other
+# action is refused here, before the QR service sees it.
+routingRules:
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${QR_SERVICE_NETWORK_URL}"
+    endpoints:
+      - qr/get_packet
+      - qr/report_scan
+      - qr/report_order

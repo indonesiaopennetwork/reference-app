@@ -1,0 +1,156 @@
+# onix-qr: the ION QR service's ONIX adapter. Seller and buyer apps send
+# their signed qr/* messages here, through their own adapter, the same way
+# they send every other message on the network.
+#
+# Two entries, because an ONIX entry checks the signer against either
+# context.bapId or context.bppId, never both:
+#   qrSeller  /qr/seller/  seller apps (BPPs): the signer must be context.bppId
+#   qrBuyer   /qr/buyer/   buyer apps (BAPs):  the signer must be context.bapId
+#
+# Each entry runs the same steps:
+#   validateSign   - look the signer up in the network registry (DeDi), verify
+#                    the signature, and check the signer is the app named in
+#                    the context
+#   addRoute       - forward to the QR service's network API (its routing file
+#                    lists only that side's actions)
+#   validateSchema - the message must match ion-qr.yaml
+# The QR service's answer goes back to the caller as it is: the router proxies
+# the request and returns the response. The answer isn't signed: the QR
+# service has no DeDi entry of its own, so callers' adapters only log a
+# warning about it.
+appName: "onix-qr"
+log:
+  level: info
+  destinations:
+    - type: stdout
+  contextKeys:
+    - transaction_id
+    - message_id
+    - subscriber_id
+    - module_id
+http:
+  port: 8089
+  timeout:
+    read: 30
+    write: 30
+    idle: 30
+pluginManager:
+  root: ./plugins
+
+modules:
+  - name: qrSeller
+    path: /qr/seller/
+    handler:
+      type: std
+      # role bap: messages come from the other side (a BPP), so the signer is
+      # checked against context.bppId.
+      role: bap
+      httpClientConfig:
+        maxIdleConns: 100
+        maxIdleConnsPerHost: 50
+        idleConnTimeout: 300s
+        responseHeaderTimeout: 30s
+      plugins:
+        registry:
+          id: dediregistry
+          config:
+            url: https://fabric.nfh.global/registry/dedi
+            timeout: 10
+            retry_max: 3
+            retry_wait_min: 100ms
+            retry_wait_max: 500ms
+        # Required by onix to start; see entrypoint.sh. Never used to sign.
+        keyManager:
+          id: simplekeymanager
+          config:
+            subscriberId: onix-qr.local
+            keyId: onix-qr-throwaway
+            signingPrivateKey: ${QR_ONIX_SIGNING_PRIVATE_KEY}
+            signingPublicKey: ${QR_ONIX_SIGNING_PUBLIC_KEY}
+            encrPrivateKey: ${QR_ONIX_ENCR_PRIVATE_KEY}
+            encrPublicKey: ${QR_ONIX_ENCR_PUBLIC_KEY}
+        # Only the QR actions: ion-qr.yaml (ion-qr-code/spec), baked into the
+        # image. Its context type comes from ION's Beckn contract on
+        # schema.ion.id.
+        schemaValidator:
+          id: schemav2validator
+          config:
+            cacheTTL: "3600"
+            auxiliaryTypes: "file"
+            auxiliaryLocations: "/app/config/ion-qr.yaml"
+        cache:
+          id: cache
+          config:
+            addr: ${REDIS_ADDR}
+        signValidator:
+          id: signvalidator
+        router:
+          id: router
+          config:
+            routingConfig: ./config/onix-qr-seller-routing.yaml
+        middleware:
+          - id: reqpreprocessor
+            config:
+              contextKeys: transactionId,messageId
+              role: bap
+      steps:
+        - validateSign
+        - addRoute
+        - validateSchema
+
+  - name: qrBuyer
+    path: /qr/buyer/
+    handler:
+      type: std
+      # role bpp: messages come from a BAP, so the signer is checked against
+      # context.bapId.
+      role: bpp
+      httpClientConfig:
+        maxIdleConns: 100
+        maxIdleConnsPerHost: 50
+        idleConnTimeout: 300s
+        responseHeaderTimeout: 30s
+      plugins:
+        registry:
+          id: dediregistry
+          config:
+            url: https://fabric.nfh.global/registry/dedi
+            timeout: 10
+            retry_max: 3
+            retry_wait_min: 100ms
+            retry_wait_max: 500ms
+        # Required by onix to start; see entrypoint.sh. Never used to sign.
+        keyManager:
+          id: simplekeymanager
+          config:
+            subscriberId: onix-qr.local
+            keyId: onix-qr-throwaway
+            signingPrivateKey: ${QR_ONIX_SIGNING_PRIVATE_KEY}
+            signingPublicKey: ${QR_ONIX_SIGNING_PUBLIC_KEY}
+            encrPrivateKey: ${QR_ONIX_ENCR_PRIVATE_KEY}
+            encrPublicKey: ${QR_ONIX_ENCR_PUBLIC_KEY}
+        schemaValidator:
+          id: schemav2validator
+          config:
+            cacheTTL: "3600"
+            auxiliaryTypes: "file"
+            auxiliaryLocations: "/app/config/ion-qr.yaml"
+        cache:
+          id: cache
+          config:
+            addr: ${REDIS_ADDR}
+        signValidator:
+          id: signvalidator
+        router:
+          id: router
+          config:
+            routingConfig: ./config/onix-qr-buyer-routing.yaml
+        middleware:
+          - id: reqpreprocessor
+            config:
+              contextKeys: transactionId,messageId
+              role: bpp
+      steps:
+        - validateSign
+        - addRoute
+        - validateSchema

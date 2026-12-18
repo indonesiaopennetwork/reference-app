@@ -19,3 +19,23 @@ routingRules:
       url: "https://fabric.nfh.global/beckn/catalog"
     endpoints:
       - publish
+  # ION QR network API, seller side: the seller app's QR packets go to the
+  # seller entry of qr-service's ONIX adapter (onix-qr, published on the
+  # host's :8089), signed with this BPP's key like every other message. Its
+  # spec (http://host.docker.internal:8088/spec/ion-qr.yaml) is loaded as an
+  # auxiliary spec in local-simple-bpp.yaml's bppTxnCaller. Local only: the
+  # cloud onix-bpp templates don't have this rule yet.
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "http://host.docker.internal:8089/qr/seller"
+    endpoints:
+      - qr/create_packet
+      - qr/update_packet
+      - qr/publish_packet
+      - qr/pause_packet
+      - qr/retire_packet
+      - qr/delete_packet
+      - qr/get_packet
+      - qr/list_packets
+      - qr/get_qr_image

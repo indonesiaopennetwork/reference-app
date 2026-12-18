@@ -25,3 +25,18 @@ routingRules:
       url: "http://mock-cds:8086"
     endpoints:
       - discover
+  # ION QR network API, buyer side: reading a scanned packet and reporting
+  # scans and orders go to the buyer entry of qr-service's ONIX adapter
+  # (onix-qr, published on the host's :8089), signed with this BAP's key like
+  # every other message. Its spec
+  # (http://host.docker.internal:8088/spec/ion-qr.yaml) is loaded as an
+  # auxiliary spec in local-simple-bap.yaml's bapTxnCaller. Local only: the
+  # cloud onix-bap templates don't have this rule yet.
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "http://host.docker.internal:8089/qr/buyer"
+    endpoints:
+      - qr/get_packet
+      - qr/report_scan
+      - qr/report_order

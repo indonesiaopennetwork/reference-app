@@ -165,8 +165,10 @@ modules:
             extendedSchema_allowedDomains: "raw.githubusercontent.com,schema.ion.id,schema.beckn.io"
             # ION endpoints Beckn does not define (/reconcile, /on_reconcile), merged
             # into the action index.
-            auxiliaryTypes: "url"
-            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml"
+            # ...and ION QR (qr/*, sent to qr-service; see local-simple-routing-BPPCaller.yaml).
+            # A spec that fails to load is skipped: only its actions are missing.
+            auxiliaryTypes: "url,url"
+            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml,http://host.docker.internal:8088/spec/ion-qr.yaml"
         cache:
           id: cache
           config:
