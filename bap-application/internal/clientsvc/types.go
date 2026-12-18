@@ -134,6 +134,11 @@ type ClientDiscoverRequest struct {
 	// S_DWITHIN around a QR packet's node), sent as intent.spatial. Never
 	// set by the browser-facing GET /api/v1/discover.
 	Spatial []map[string]any
+	// ResourceIDs, when set, asks only for these resources (a QR packet's
+	// products): sent as a JSONPath intent.filters on their ids, the way
+	// ION QR's partner guide finds a packet's live prices in one discover.
+	// HandleDiscover checks them with parseResourceIDs.
+	ResourceIDs []string
 	// BuyerSubject is the logged-in buyer, recorded against the discover's
 	// transactionId for their message log; nil for an anonymous search.
 	BuyerSubject *string

@@ -290,8 +290,19 @@ func (h *Handler) HandleOrder(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// adminPath reports whether path is under one of qr-service's console APIs.
+func adminPath(path string) bool {
+	for _, api := range []string{"packets", "apps"} {
+		if path == api || strings.HasPrefix(path, api+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 // HandleAdmin forwards the packet console's calls to qr-service's admin API:
-// /api/v1/qr/admin/packets[/...] → {QR_SERVICE_URL}/api/v1/packets[/...].
+// /api/v1/qr/admin/packets[/...] → {QR_SERVICE_URL}/api/v1/packets[/...], and
+// /api/v1/qr/admin/apps[/...] → {QR_SERVICE_URL}/api/v1/apps[/...].
 // The caller must be logged in, or send the shared access key
 // (X-QR-Console-Key = QR_CONSOLE_KEY). qr-service is called with
 // QR_ADMIN_TOKEN when set, else with the caller's own bearer token (which
@@ -302,7 +313,7 @@ func (h *Handler) HandleOrder(c *gin.Context) {
 //	@ID				qrAdmin
 //	@Description	Any method. Responses are qr-service's own (alya envelope, or raw PNG/SVG for qr.png / qr.svg).
 //	@Tags			qr
-//	@Param			path	path	string	true	"packets, packets/{id}, packets/{id}/validate, ..."
+//	@Param			path	path	string	true	"packets, packets/{id}, packets/{id}/validate, ..., apps, apps/{id}"
 //	@Param			X-QR-Console-Key	header	string	false	"Shared access key (QR_CONSOLE_KEY), in place of a login"
 //	@Success		200
 //	@Failure		401	{object}	ErrorResponse
@@ -323,8 +334,9 @@ func (h *Handler) HandleAdmin(c *gin.Context) {
 		return
 	}
 	path := strings.TrimPrefix(c.Param("path"), "/")
-	// Only qr-service's packet API, and no ".." that would step outside it.
-	if (path != "packets" && !strings.HasPrefix(path, "packets/")) || strings.Contains(path, "..") {
+	// Only qr-service's packet and app APIs, and no ".." that would step
+	// outside them.
+	if !adminPath(path) || strings.Contains(path, "..") {
 		fail(c, svc, newErr(404, "ROUTE_NOT_FOUND", "Unknown QR admin route"))
 		return
 	}

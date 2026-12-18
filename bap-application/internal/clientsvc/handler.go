@@ -222,11 +222,13 @@ func (h *ClientHandler) HandleStatus(c *gin.Context) {
 //
 //	@Summary		Search the network (Beckn discover)
 //	@ID				discover
-//	@Description	Sends a Beckn discover with intent.textSearch = q (plus " provider_name" when given) and returns the result synchronously. DISCOVER_METHOD picks the path: GET (default) calls the discovery service's sync GET /discover directly and returns its body as-is (or {"message":{"catalogs":[]}} when no discovery URL is configured); POST sends discover through onix-bap and waits up to 60s for the on_discover webhook, returning that callback's body. A logged-in buyer's search is recorded in their message log. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Description	Sends a Beckn discover with intent.textSearch = q (plus " provider_name" when given), and with intent.filters matching resource ids when resource_id is given, and returns the result synchronously. DISCOVER_METHOD picks the path: GET (default) calls the discovery service's sync GET /discover directly and returns its body as-is (or {"message":{"catalogs":[]}} when no discovery URL is configured); POST sends discover through onix-bap and waits up to 60s for the on_discover webhook, returning that callback's body. A logged-in buyer's search is recorded in their message log. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
 //	@Tags			discover & catalog
 //	@Produce		json
 //	@Param			q query string false "Free-text search term. When both q and provider_name are empty, coffee is used."
 //	@Param			provider_name query string false "Provider name; appended to the text search (<q> <provider_name>)."
+//	@Param			resource_id query []string false "A resource id; repeat for more (at most 50). Only these resources are returned: sent as intent.filters, a JSONPath match on their ids. Used to show a scanned QR packet's products." collectionFormat(multi)
+//	@Failure		400 {object} ErrorResponse "A resource_id is empty, too long or has control characters, or there are more than 50."
 //	@Success		200 {object} DiscoverResponse "Discover result as returned by the discovery service, or the on_discover callback body (context + message.catalogs). POST mode adds warnings[] (DiscoverWarning) when a seller's catalog was left out because onix-bap rejected its data."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Failure		500 {object} ErrorResponse "Discovery call failed or returned a non-200."
@@ -237,13 +239,19 @@ func (h *ClientHandler) HandleStatus(c *gin.Context) {
 func (h *ClientHandler) HandleDiscover(c *gin.Context) {
 	q := c.Query("q")
 	providerName := c.Query("provider_name")
-	if q == "" && providerName == "" {
+	ids, msg := parseResourceIDs(c.QueryArray("resource_id"))
+	if msg != "" {
+		c.JSON(http.StatusBadRequest, ErrorResponse{Error: msg})
+		return
+	}
+	if q == "" && providerName == "" && len(ids) == 0 {
 		q = "coffee"
 	}
 
 	req := ClientDiscoverRequest{
 		TextSearch:   q,
 		ProviderName: providerName,
+		ResourceIDs:  ids,
 	}
 	if sub, ok := auth.SubjectFromContext(c); ok {
 		req.BuyerSubject = &sub

@@ -99,6 +99,7 @@ func (s *Service) Cancel(ctx context.Context, txnID, guestToken string, req Canc
 		}
 		return nil, s.becknErr("cancel", err)
 	}
+	s.reportOrder(o.txnID, reportCancelled)
 	return s.Order(ctx, txnID, guestToken)
 }
 

@@ -61,11 +61,16 @@ type Service struct {
 
 // NewService builds the QR checkout service.
 func NewService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger, registry *discoverwait.Registry) *Service {
+	qr := newQRClient(cfg.QRServiceURL, cfg.QRServiceKey)
+	if cfg.QRViaAdapter {
+		// Like every buyer app: signed qr/* messages through onix-bap.
+		qr.viaNetwork(cfg.BapCallerURL, cfg.BapID, cfg.BapURI)
+	}
 	return &Service{
 		pool:  pool,
 		cfg:   cfg,
 		lh:    lh,
-		qr:    newQRClient(cfg.QRServiceURL, cfg.QRServiceKey),
+		qr:    qr,
 		beckn: clientsvc.NewClientService(pool, cfg, lh, registry),
 	}
 }
@@ -695,7 +700,10 @@ func (s *Service) sendConfirm(ctx context.Context, txnID uuid.UUID, demoScenario
 			txnID, StateFailed, "confirm failed: "+err.Error()); err != nil {
 			s.log().Warn().Error(err).Log("update QR order after confirm failed")
 		}
+		s.reportOrder(txnID, reportFailed)
+		return
 	}
+	s.reportOrder(txnID, reportPlaced)
 }
 
 // ---------------------------------------------------------------------------
@@ -730,10 +738,13 @@ func (s *Service) Order(ctx context.Context, txnID, guestToken string) (*OrderVi
 	}
 
 	if o.state == StateConfirmSent && txnStatus != "" && txnStatus != "CONFIRM_SENT" {
-		if _, err := s.pool.Exec(ctx,
+		if tag, err := s.pool.Exec(ctx,
 			`UPDATE qr_orders SET state = $2, updated_at = now() WHERE transaction_id = $1 AND state = $3`,
 			o.txnID, StateConfirmed, StateConfirmSent); err == nil {
 			o.state = StateConfirmed
+			if tag.RowsAffected() == 1 {
+				s.reportOrder(o.txnID, reportConfirmed)
+			}
 		}
 	}
 

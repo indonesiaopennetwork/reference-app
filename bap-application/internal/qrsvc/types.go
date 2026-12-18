@@ -108,6 +108,33 @@ type PacketItem struct {
 	// The product's picture and price when it was picked (merchant packets).
 	ImageURL *string  `json:"image_url"`
 	Price    *float64 `json:"price"`
+	// The seller's catalog that holds the product (packets seller apps
+	// made; read through the network API).
+	CatalogID *string `json:"catalog_id,omitempty"`
+	// The network API's names for match_value and display_name
+	// (resource_id, name); fromNetwork moves them over.
+	ResourceID string `json:"resource_id,omitempty"`
+	Name       string `json:"name,omitempty"`
+}
+
+// fromNetwork turns a packet read through the network API (qr/get_packet),
+// whose items are {catalog_id, resource_id, name, image_url}, into the shape
+// the rest of this package reads: each item becomes the merchant's own
+// product (ION_SKU, match_value = resource_id). Network items have no id,
+// so catalog_id|resource_id (unique within a packet) stands in for it.
+func (p *Packet) fromNetwork() {
+	for i := range p.Items {
+		it := &p.Items[i]
+		if it.ResourceID == "" {
+			continue
+		}
+		it.MatchType, it.MatchValue, it.DisplayName, it.SortOrder = "ION_SKU", it.ResourceID, it.Name, i
+		it.ID = it.ResourceID
+		if it.CatalogID != nil {
+			it.ID = *it.CatalogID + "|" + it.ResourceID
+		}
+		it.ResourceID, it.Name = "", ""
+	}
 }
 
 // PacketView is the public view of a packet the buyer page shows.
