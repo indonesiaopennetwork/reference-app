@@ -1,0 +1,37 @@
+routingRules:
+  - version: "2.0.0"
+    targetType: "bap"
+    endpoints:
+      - on_select
+      - on_init
+      - on_confirm
+      - on_status
+      - on_cancel
+      - on_update
+      - on_rate
+      - on_support
+      - reconcile
+      - on_reconcile
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "https://fabric.nfh.global/beckn/catalog"
+    endpoints:
+      - publish
+  # ION QR, seller side: the seller app's QR packets go to the QR service's
+  # ONIX adapter (onix-qr, behind qr-service's /qr/seller/), signed with this
+  # BPP's key like every other message.
+  - version: "2.0.0"
+    targetType: "url"
+    target:
+      url: "${QR_SERVICE_URL}/qr/seller"
+    endpoints:
+      - qr/create_packet
+      - qr/update_packet
+      - qr/publish_packet
+      - qr/pause_packet
+      - qr/retire_packet
+      - qr/delete_packet
+      - qr/get_packet
+      - qr/list_packets
+      - qr/get_qr_image

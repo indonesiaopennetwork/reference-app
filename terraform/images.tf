@@ -16,6 +16,7 @@ locals {
     otel_collector       = "${local.registry}/otel-collector:${var.image_tag}"
     qr_service           = "${local.registry}/qr-service:${var.image_tag}"
     qr_service_migrate   = "${local.registry}/qr-service-migrate:${var.image_tag}"
+    onix_qr              = "${local.registry}/onix-qr:${var.image_tag}"
   }
 
   # Mirrored into this project's own Artifact Registry (local.registry),

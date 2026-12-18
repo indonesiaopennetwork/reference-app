@@ -133,6 +133,14 @@ resource "google_cloud_run_v2_service" "onix_bap" {
         name  = "DISCOVERY_SERVICE_URL"
         value = var.cds_discover_url != "" ? trimsuffix(var.cds_discover_url, "/discover") : google_cloud_run_v2_service.discovery_service.uri
       }
+      env {
+        # The QR service (qr-service, cloud-run-qr-service.tf): qr/* messages
+        # go to its onix-qr entry, and its QR spec is loaded as an auxiliary
+        # spec. Cloud Run's deterministic URL, not the resource's .uri, so
+        # there is no dependency on qr-service.
+        name  = "QR_SERVICE_URL"
+        value = local.qr_service_run_url
+      }
     }
 
     # otel-collector sidecar — onix-bap's otelsetup plugin ships telemetry to

@@ -23,8 +23,9 @@ routingRules:
   # seller entry of qr-service's ONIX adapter (onix-qr, published on the
   # host's :8089), signed with this BPP's key like every other message. Its
   # spec (http://host.docker.internal:8088/spec/ion-qr.yaml) is loaded as an
-  # auxiliary spec in local-simple-bpp.yaml's bppTxnCaller. Local only: the
-  # cloud onix-bpp templates don't have this rule yet.
+  # auxiliary spec in local-simple-bpp.yaml's bppTxnCaller. The cloud
+  # has the same rule (onix-bpp/templates/local-simple-routing-BPPCaller.yaml.tmpl), sent to
+  # qr-service's /qr/seller/ instead.
   - version: "2.0.0"
     targetType: "url"
     target:
