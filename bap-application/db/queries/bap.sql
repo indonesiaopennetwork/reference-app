@@ -35,3 +35,18 @@ INSERT INTO beckn_message_log (
 SELECT * FROM beckn_message_log
 WHERE message_id = $1
 ORDER BY created_at DESC;
+
+-- name: GetLatestAckedOutboundInit :one
+-- The init request this BAP last sent for a transaction and the seller
+-- ACKed: its contract carries the buyer's billing details (name, email,
+-- phone, address) as Init set them, read back for the payment gateway's
+-- customer. Bounded to recent rows: the table is partitioned by created_at
+-- and has no transaction_id index.
+SELECT request_payload FROM beckn_message_log
+WHERE transaction_id = $1
+  AND action = 'init'
+  AND direction = 'OUTBOUND'
+  AND ack_status = 'ACK'
+  AND created_at > NOW() - INTERVAL '7 days'
+ORDER BY created_at DESC
+LIMIT 1;

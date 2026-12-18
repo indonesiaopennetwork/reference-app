@@ -1019,6 +1019,7 @@ func (s *ClientService) StartDokuCheckout(ctx context.Context, txnID uuid.UUID, 
 		CallbackURL:           backURL,
 		CallbackURLResult:     returnURL,
 		PaymentDueDateMinutes: 60,
+		Customer:              s.dokuCustomer(ctx, q, txnID),
 		HoldSettlement:        s.cfg.DokuHoldSettlement,
 	})
 	if errors.Is(err, dokusvc.ErrInvoiceAlreadyUsed) {
@@ -1053,6 +1054,27 @@ func (s *ClientService) StartDokuCheckout(ctx context.Context, txnID uuid.UUID, 
 	}
 
 	return &InitiatePaymentResult{Mode: config.PaymentModeDoku, PaymentURL: resp.PaymentURL, ExpiredAt: resp.ExpiredDate}, nil
+}
+
+// dokuCustomer is the buyer for DOKU Checkout's customer object, read from
+// the init request this BAP last sent for the order (see customerFromInit).
+// Best effort: with no such init on record, or none readable, the checkout
+// goes ahead without a customer, as it did before.
+func (s *ClientService) dokuCustomer(ctx context.Context, q *dbsqlc.Queries, txnID uuid.UUID) *dokusvc.Customer {
+	payload, err := q.GetLatestAckedOutboundInit(ctx, pgtype.UUID{Bytes: txnID, Valid: true})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			s.lh.WithModule("doku").Warn().Error(err).Log(fmt.Sprintf("look up init for txn %s; DOKU checkout without customer", txnID))
+		} else {
+			s.lh.WithModule("doku").Warn().Log(fmt.Sprintf("no ACKed init on record for txn %s; DOKU checkout without customer", txnID))
+		}
+		return nil
+	}
+	c := customerFromInit(payload, s.cfg.BapID)
+	if c == nil {
+		s.lh.WithModule("doku").Warn().Log(fmt.Sprintf("init for txn %s has no buyer details; DOKU checkout without customer", txnID))
+	}
+	return c
 }
 
 // mockGatewayName identifies the stand-in payment gateway used in direct

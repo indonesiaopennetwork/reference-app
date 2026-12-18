@@ -85,12 +85,11 @@ type CheckoutRequest struct {
 	// PaymentDueDateMinutes: how long the session stays open. DOKU defaults
 	// to 60 when omitted (0 here).
 	PaymentDueDateMinutes int
-	// Customer fields are best-effort: DOKU only hard-requires them for
-	// specific payment methods (Akulaku/Kredivo/Indodana/Jenius), not sent
-	// if unknown.
-	CustomerName  string
-	CustomerEmail string
-	CustomerPhone string
+	// Customer is the buyer, sent as DOKU's customer object: it pre-fills
+	// DOKU's payment page, shows on the order in the Back Office, and is
+	// required by some methods (Akulaku/Kredivo/Indodana/Jenius). Best
+	// effort: nil (or empty) sends no customer.
+	Customer *Customer
 	// HoldSettlement asks DOKU to hold this payment's settlement until it
 	// is explicitly released (additional_info.hold_settlement). Requires
 	// the feature to be enabled on the DOKU merchant account. Omitted from
@@ -127,11 +126,7 @@ type checkoutRequestBody struct {
 	Payment struct {
 		PaymentDueDate int `json:"payment_due_date,omitempty"`
 	} `json:"payment"`
-	Customer *struct {
-		Name  string `json:"name,omitempty"`
-		Email string `json:"email,omitempty"`
-		Phone string `json:"phone,omitempty"`
-	} `json:"customer,omitempty"`
+	Customer       *customerBody `json:"customer,omitempty"`
 	AdditionalInfo *struct {
 		HoldSettlement bool `json:"hold_settlement"`
 	} `json:"additional_info,omitempty"`
@@ -168,13 +163,7 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 	body.Order.CallbackURLResult = req.CallbackURLResult
 	body.Order.AutoRedirect = true
 	body.Payment.PaymentDueDate = req.PaymentDueDateMinutes
-	if req.CustomerName != "" || req.CustomerEmail != "" || req.CustomerPhone != "" {
-		body.Customer = &struct {
-			Name  string `json:"name,omitempty"`
-			Email string `json:"email,omitempty"`
-			Phone string `json:"phone,omitempty"`
-		}{Name: req.CustomerName, Email: req.CustomerEmail, Phone: req.CustomerPhone}
-	}
+	body.Customer = req.Customer.body()
 	if req.HoldSettlement {
 		body.AdditionalInfo = &struct {
 			HoldSettlement bool `json:"hold_settlement"`
@@ -196,7 +185,7 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 		httpReq.Header.Set(k, v)
 	}
 
-	prettyLog(fmt.Sprintf("→ OUT  CHECKOUT | POST %s", c.baseURL+checkoutPath), body)
+	prettyLog(fmt.Sprintf("→ OUT  CHECKOUT | POST %s", c.baseURL+checkoutPath), body.masked())
 
 	start := time.Now()
 	resp, err := c.http.Do(httpReq)
@@ -212,6 +201,7 @@ func (c *Client) CreateCheckout(ctx context.Context, req CheckoutRequest) (*Chec
 	if jsonErr := json.Unmarshal(respBody, &respForLog); jsonErr != nil {
 		respForLog = string(respBody)
 	}
+	maskResponseCustomer(respForLog)
 	prettyLog(fmt.Sprintf("← ACK  CHECKOUT | http=%d | dur=%dms", resp.StatusCode, dur.Milliseconds()), respForLog)
 
 	if resp.StatusCode != http.StatusOK {

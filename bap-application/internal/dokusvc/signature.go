@@ -4,6 +4,12 @@
 // order: this app creates a checkout session for an amount, DOKU returns a
 // URL to redirect the buyer to, and DOKU later POSTs a signed async
 // notification once the buyer pays (or fails to).
+//
+// The checkout carries the buyer as DOKU's customer object (customer.go):
+// clientsvc reads it back from the init request it sent for the order (the
+// billing form, as logged in beckn_message_log), and sends none when there
+// is no such init. With DOKU_HOLD_SETTLEMENT on (the default) it also sends
+// additional_info.hold_settlement=true; nothing here releases held funds.
 package dokusvc
 
 import (

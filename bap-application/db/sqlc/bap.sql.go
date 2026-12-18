@@ -13,6 +13,29 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getLatestAckedOutboundInit = `-- name: GetLatestAckedOutboundInit :one
+SELECT request_payload FROM beckn_message_log
+WHERE transaction_id = $1
+  AND action = 'init'
+  AND direction = 'OUTBOUND'
+  AND ack_status = 'ACK'
+  AND created_at > NOW() - INTERVAL '7 days'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+// The init request this BAP last sent for a transaction and the seller
+// ACKed: its contract carries the buyer's billing details (name, email,
+// phone, address) as Init set them, read back for the payment gateway's
+// customer. Bounded to recent rows: the table is partitioned by created_at
+// and has no transaction_id index.
+func (q *Queries) GetLatestAckedOutboundInit(ctx context.Context, transactionID pgtype.UUID) (json.RawMessage, error) {
+	row := q.db.QueryRow(ctx, getLatestAckedOutboundInit, transactionID)
+	var request_payload json.RawMessage
+	err := row.Scan(&request_payload)
+	return request_payload, err
+}
+
 const getMessageLogsByMessageID = `-- name: GetMessageLogsByMessageID :many
 SELECT id, transaction_id, message_id, action, direction, bap_id, bap_uri, bpp_id, bpp_uri, network_id, url, ack_status, request_payload, response_payload, error_message, processing_duration_ms, created_at FROM beckn_message_log
 WHERE message_id = $1
