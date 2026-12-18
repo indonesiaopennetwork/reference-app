@@ -19,6 +19,7 @@ import (
 	"github.com/ion/winroom/bpp/internal/confirmsvc"
 	"github.com/ion/winroom/bpp/internal/dashboardsvc"
 	"github.com/ion/winroom/bpp/internal/initsvc"
+	"github.com/ion/winroom/bpp/internal/qrsvc"
 	"github.com/ion/winroom/bpp/internal/ratesvc"
 	"github.com/ion/winroom/bpp/internal/reconsvc"
 	"github.com/ion/winroom/bpp/internal/selectsvc"
@@ -233,6 +234,10 @@ func registerDashboardRoutes(v1 *gin.RouterGroup, pool *pgxpool.Pool, cfg *confi
 	rh := reconsvc.NewHandler(pool, cfg, lh)
 	dash.GET("/reconciliation", rh.HandleOverview)
 	dash.POST("/reconciliation/send", rh.HandleSend)
+
+	// ION QR packets: printed QR codes that open a short list of the
+	// seller's products in any buyer app (see internal/qrsvc).
+	qrsvc.NewHandler(pool, cfg, lh).Register(dash)
 }
 
 // ---------------------------------------------------------------------------
