@@ -6,27 +6,32 @@
 // dev-fallback convention in this repo.
 const env = typeof window !== 'undefined' ? window.__env__ || {} : {}
 
-// Oleh-oleh's address when QR_URL isn't set: locally its own port; in the
-// cloud it sits next to this app (ion-landing-page serves it at
-// <this app's path>oleh-oleh), so a deployment whose landing-page service
-// never got QR_URL still links there instead of to localhost. No trailing
-// slash: the card adds /?token=…. The URL goes through a variable for the
-// reason given on basePath below.
-function defaultQrUrl() {
-  if (typeof window === 'undefined') return 'http://localhost:3004'
-  const { hostname, origin } = window.location
-  if (hostname === 'localhost' || hostname === '127.0.0.1') return 'http://localhost:3004'
-  const here = import.meta.url
-  return `${origin}${new URL('..', here).pathname}oleh-oleh`
+// Local phone login (LAN_LOGIN_PORT, set by scripts/lan-login.ps1): when this
+// page is opened on the PC's LAN address (a phone on the same Wi-Fi), the
+// localhost addresses below mean the phone itself, so they are moved to the
+// address the page was opened on, and Zitadel is reached through the
+// zitadel-lan proxy on LAN_LOGIN_PORT. Cloud addresses are never localhost.
+const isLocal = (host) => host === 'localhost' || host === '127.0.0.1'
+const lanHost =
+  env.LAN_LOGIN_PORT && typeof window !== 'undefined' && !isLocal(window.location.hostname)
+    ? window.location.hostname
+    : ''
+function onLan(address) {
+  const url = new URL(address)
+  if (!lanHost || !isLocal(url.hostname)) return address
+  url.hostname = lanHost
+  return address.endsWith('/') ? url.href : url.href.replace(/\/$/, '')
 }
+const zitadelIssuer = env.ZITADEL_ISSUER || 'http://localhost:8090'
 
 export const config = {
-  bapUrl: env.BAP_URL || 'http://localhost:3000',
-  bppUrl: env.BPP_URL || 'http://localhost:3001',
-  // Oleh-oleh: the QR packet console (oleh-oleh-frontend).
-  qrUrl: env.QR_URL || defaultQrUrl(),
-  bppApiUrl: env.BPP_API_URL || 'http://localhost:8080',
-  zitadelIssuer: env.ZITADEL_ISSUER || 'http://localhost:8090',
+  bapUrl: onLan(env.BAP_URL || 'http://localhost:3000'),
+  bppUrl: onLan(env.BPP_URL || 'http://localhost:3001'),
+  bppApiUrl: onLan(env.BPP_API_URL || 'http://localhost:8080'),
+  zitadelIssuer:
+    lanHost && isLocal(new URL(zitadelIssuer).hostname)
+      ? `http://${lanHost}:${env.LAN_LOGIN_PORT}`
+      : zitadelIssuer,
   zitadelClientId: env.ZITADEL_CLIENT_ID || '',
 }
 

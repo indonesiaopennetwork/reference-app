@@ -6,9 +6,9 @@ cat > /usr/share/nginx/html/env-config.js <<EOF
 window.__env__ = {
   BAP_URL: "${BAP_URL:-}",
   BPP_URL: "${BPP_URL:-}",
-  QR_URL: "${QR_URL:-}",
   BPP_API_URL: "${BPP_API_URL:-}",
   ZITADEL_ISSUER: "${ZITADEL_ISSUER:-}",
-  ZITADEL_CLIENT_ID: "${ZITADEL_CLIENT_ID:-}"
+  ZITADEL_CLIENT_ID: "${ZITADEL_CLIENT_ID:-}",
+  LAN_LOGIN_PORT: "${LAN_LOGIN_PORT:-}"
 };
 EOF
