@@ -21,20 +21,18 @@ EOF
 # docker-compose). Their static files come from the frontends GCS bucket,
 # but this file stays local so runtime URLs remain owned by Terraform (see
 # terraform/cloud-run-ion-landing-page.tf) rather than baked into an upload.
-# Served by nginx.conf.template's /tsp/remiges/{cn,pn,oleh-oleh}/env-config.js
-# blocks. oleh-oleh/ is the QR packet console (oleh-oleh-frontend/env.sh);
-# qr-console/ is the same console in access-key mode, without the Zitadel
-# login (nginx.conf.template's /qr-console/ blocks).
-QR_FRONTEND_URL="${QR_FRONTEND_URL:-/tsp/remiges/oleh-oleh/}"
-QR_KEY_CONSOLE_URL="${QR_KEY_CONSOLE_URL:-/qr-console/}"
-mkdir -p /usr/share/nginx/env-config-out/cn /usr/share/nginx/env-config-out/pn /usr/share/nginx/env-config-out/oleh-oleh /usr/share/nginx/env-config-out/qr-console
+# Served by nginx.conf.template's /tsp/remiges/{cn,pn}/env-config.js and
+# /qr-console/env-config.js blocks. qr-console/ is the ION QR app
+# (oleh-oleh-frontend/env.sh): the access-key console, and Oleh-oleh at
+# order. QR_FRONTEND_URL is its address (terraform: the QR domain once live).
+QR_FRONTEND_URL="${QR_FRONTEND_URL:-/qr-console/}"
+mkdir -p /usr/share/nginx/env-config-out/cn /usr/share/nginx/env-config-out/pn /usr/share/nginx/env-config-out/qr-console
 cat > /usr/share/nginx/env-config-out/cn/env-config.js <<EOF
 window.__env__ = {
   API_BASE: "${API_BASE:-/api/v1}",
   BPP_ADMIN_URL: "${BPP_FRONTEND_URL:-}",
   LANDING_PAGE_URL: "${LANDING_PAGE_URL:-}",
-  QR_CONSOLE_URL: "${QR_FRONTEND_URL}",
-  QR_KEY_CONSOLE_URL: "${QR_KEY_CONSOLE_URL}"
+  QR_CONSOLE_URL: "${QR_FRONTEND_URL}"
 };
 EOF
 cat > /usr/share/nginx/env-config-out/pn/env-config.js <<EOF
@@ -44,16 +42,8 @@ window.__env__ = {
   LANDING_PAGE_URL: "${LANDING_PAGE_URL:-}"
 };
 EOF
-cat > /usr/share/nginx/env-config-out/oleh-oleh/env-config.js <<EOF
-window.__env__ = {
-  BUYER_APP_URL: "${BAP_FRONTEND_URL:-}",
-  LANDING_PAGE_URL: "${LANDING_PAGE_URL:-}"
-};
-EOF
 cat > /usr/share/nginx/env-config-out/qr-console/env-config.js <<EOF
 window.__env__ = {
-  BUYER_APP_URL: "${BAP_FRONTEND_URL:-}",
-  LANDING_PAGE_URL: "${LANDING_PAGE_URL:-}",
-  ACCESS_MODE: "key"
+  COLLECTION_MERCHANT: "${COLLECTION_MERCHANT:-}"
 };
 EOF

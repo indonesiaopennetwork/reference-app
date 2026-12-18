@@ -10,8 +10,9 @@
 # and their env-config.js is generated here at startup (env.sh).
 #
 # And, once var.qr_domain is set, the QR domain's server (e.g. qr.ion.id):
-# the Oleh-oleh console at its root and the QR codes' scan links (/p/<id>,
-# sent on to qr-service) -- see ion-landing-page/qr-domain.conf.template.
+# the ION QR app at its root and the QR codes' scan links (/p/<id>, sent on
+# to qr-service, like apps' signed /qr/seller/ and /qr/buyer/ messages) --
+# see ion-landing-page/qr-domain.conf.template.
 
 resource "google_cloud_run_v2_service" "ion_landing_page" {
   name                = "ion-landing-page"
@@ -82,10 +83,11 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
         value = local.bpp_frontend_url
       }
       env {
-        # The QR console (oleh-oleh/): the buyer app's QR page trusts the
-        # scan simulator's frame from here (QR_CONSOLE_URL there).
+        # The ION QR app (/qr-console/, or the QR domain once live): the
+        # buyer app sends its old QR links to its order page
+        # (QR_CONSOLE_URL in cn/env-config.js).
         name  = "QR_FRONTEND_URL"
-        value = "${local.qr_frontend_url}/"
+        value = local.qr_console_url
       }
 
       # nginx.conf.template proxy_pass's to this bucket's public URL
@@ -103,7 +105,8 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
         value = var.qr_domain
       }
       env {
-        # Where its /p/<id> scan links go: qr-service's own host.
+        # Where its /p/<id> scan links and apps' /qr/seller/, /qr/buyer/
+        # messages go: qr-service's own host.
         name  = "QR_UPSTREAM"
         value = trimprefix(google_cloud_run_v2_service.qr_service.uri, "https://")
       }
@@ -111,12 +114,6 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
         # "1" once var.qr_domain_live: /qr-console/ redirects to the domain.
         name  = "QR_DOMAIN_LIVE"
         value = local.qr_domain_live ? "1" : ""
-      }
-      env {
-        # The access-key console's address, for the buyer app's env-config.js
-        # (which console may run it in the scan simulator's frame).
-        name  = "QR_KEY_CONSOLE_URL"
-        value = local.qr_domain_live ? "https://${var.qr_domain}/" : "/qr-console/"
       }
 
       ports {
