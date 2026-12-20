@@ -10,7 +10,9 @@
 #     spec ion-qr-code/spec/ baked into it) are both containers of the
 #     qr-service Cloud Run service. A container terraform hasn't added yet is
 #     skipped with a warning.
-#   - A change to ion-landing-page/index.html uploads it to its GCS bucket.
+#   - A change to ion-landing-page/index.html, learn/ or experience/ uploads it
+#     to its GCS bucket. experience-sync/ is the ION Experience sync server
+#     (a Cloud Run service; ion-landing-page forwards /experience/api/ to it).
 #   - A change under bap-frontend/, bpp-frontend/ or oleh-oleh-frontend/
 #     builds that app and uploads it to the frontends GCS bucket (cn/, pn/
 #     or oleh-oleh/) -- they have no Cloud Run service of their own;
@@ -120,6 +122,7 @@ jobs:
           dedi-static-server|dedi-static-server|Dockerfile|dedi-static-server|dedi-static-server:dedi-static-server
           landing-page|landing-page|Dockerfile|landing-page|landing-page:landing-page
           ion-landing-page|ion-landing-page|Dockerfile.cloud|ion-landing-page|ion-landing-page:ion-landing-page
+          experience-sync|experience-sync|Dockerfile|experience-sync|experience-sync:experience-sync
           discovery-service|discovery-service|Dockerfile|discovery-service|discovery-service:discovery-service
           qr-service|ion-qr-code|Dockerfile|qr-service|qr-service:qr-service
           onix-qr|.|onix-qr/Dockerfile|onix-qr|qr-service:onix-qr
@@ -163,7 +166,7 @@ jobs:
           done
 
           landing_files=false
-          touched '^ion-landing-page/(index\.html$|learn/)' && landing_files=true
+          touched '^ion-landing-page/(index\.html$|learn/|experience/)' && landing_files=true
 
           # The SPAs: source dir -> folder in the frontends bucket.
           frontends="[]"
@@ -278,6 +281,9 @@ jobs:
       # removed from learn/ stay in the bucket until deleted by hand.
       - name: Upload Learn ION
         run: gcloud storage cp -r --cache-control=no-cache ion-landing-page/learn "gs://$PROJECT_ID-ion-landing-page-static/"
+      # The ION Experience pages and assets (demo.ion.id/experience).
+      - name: Upload ION Experience
+        run: gcloud storage cp -r --cache-control=no-cache ion-landing-page/experience "gs://$PROJECT_ID-ion-landing-page-static/"
 
   frontend-files:
     name: Upload ${{ matrix.app.dir }} files

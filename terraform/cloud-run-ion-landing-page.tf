@@ -65,6 +65,13 @@ resource "google_cloud_run_v2_service" "ion_landing_page" {
         value = trimprefix(google_cloud_run_v2_service.bpp.uri, "https://")
       }
 
+      # nginx.conf.template forwards /experience/api/ to this host (the ION
+      # Experience sync server -- see cloud-run-experience-sync.tf).
+      env {
+        name  = "EXPERIENCE_UPSTREAM"
+        value = trimprefix(google_cloud_run_v2_service.experience_sync.uri, "https://")
+      }
+
       # nginx.conf.template serves the cn/ and pn/ apps' static files from
       # this bucket's public URL -- see gcs-frontends.tf.
       env {

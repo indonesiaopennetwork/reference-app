@@ -212,6 +212,55 @@ server {
         error_page 404 = /__oleh_oleh_index_fallback;
     }
 
+    # ---- ION Experience (ion-landing-page/experience/, bucket folder experience/) ----
+    # The two-screen exhibition: /experience/display on the TV, and
+    # /experience/controller on a tablet or phone (the TV's QR opens it, with a
+    # ?room=<code>). /experience/ itself opens the controller, so a bare link
+    # scanned from a poster works. The pages are extensionless, so each needs
+    # its object fetched explicitly; every other file (css, js, images, fonts)
+    # is served by the general location below. Query strings are dropped before
+    # the storage request (the page reads ?room= from the address bar itself).
+    location = /experience {
+        absolute_redirect off;
+        return 301 /experience/;
+    }
+
+    location = /experience/ {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${ION_LANDING_PAGE_BUCKET}/experience/controller.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
+    location = /experience/controller {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${ION_LANDING_PAGE_BUCKET}/experience/controller.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
+    location = /experience/display {
+        set $args "";
+        proxy_pass https://storage.googleapis.com/${ION_LANDING_PAGE_BUCKET}/experience/display.html;
+        proxy_ssl_server_name on;
+        proxy_set_header Host storage.googleapis.com;
+    }
+
+    # The sync API: long-polls (up to 20s) and small posts, forwarded to the
+    # experience-sync service. The trailing /api/ strips /experience.
+    location /experience/api/ {
+        proxy_pass https://${EXPERIENCE_UPSTREAM}/api/;
+        proxy_ssl_server_name on;
+        proxy_http_version 1.1;
+        proxy_set_header Host              ${EXPERIENCE_UPSTREAM};
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        # A held long-poll must reach the browser as soon as it is answered.
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+    }
+
     # Learn ION (ion-landing-page/learn/, uploaded to the bucket as learn/).
     # Its index.html needs the same explicit fetch as the root; without these,
     # /learn/ would 404 in GCS and fall back to the demo page. Everything

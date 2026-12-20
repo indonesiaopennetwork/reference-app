@@ -86,6 +86,14 @@ resource "google_cloud_run_v2_service_iam_member" "discovery_service_public_invo
   member   = "allUsers"
 }
 
+resource "google_cloud_run_v2_service_iam_member" "experience_sync_public_invoker" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.experience_sync.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
 resource "google_cloud_run_v2_service_iam_member" "ion_landing_page_public_invoker" {
   project  = var.project_id
   location = var.region
