@@ -62,6 +62,11 @@ output "ion_landing_page_url" {
   description = "Public URL — the ion-landing-page front page."
 }
 
+output "experience_sync_url" {
+  value       = google_cloud_run_v2_service.experience_sync.uri
+  description = "Internal address of the ION Experience sync server. Reached by users only through ion-landing-page at /experience/api/."
+}
+
 output "landing_page_url" {
   value       = google_cloud_run_v2_service.landing_page.uri
   description = "Public URL — the entry-point page with buttons to the buyer and seller apps."

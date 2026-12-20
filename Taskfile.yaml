@@ -68,13 +68,14 @@ tasks:
 
   deploy-ion-landing-page-files:
     desc: >-
-      Upload ion-landing-page's static index.html to its GCS bucket.
+      Upload ion-landing-page's static files (index.html, learn/, experience/) to its GCS bucket.
     vars:
       ION_LANDING_PAGE_BUCKET:
         sh: cd terraform && terraform output -raw ion_landing_page_bucket
     cmds:
       - gsutil cp ion-landing-page/index.html "gs://{{.ION_LANDING_PAGE_BUCKET}}/index.html"
       - gsutil -h "Cache-Control:no-cache" cp -r ion-landing-page/learn "gs://{{.ION_LANDING_PAGE_BUCKET}}/"
+      - gsutil -h "Cache-Control:no-cache" cp -r ion-landing-page/experience "gs://{{.ION_LANDING_PAGE_BUCKET}}/"
 
   deploy-frontend-files:
     desc: >-
@@ -733,6 +734,14 @@ tasks:
       - task: _redeploy-service
         vars: {CONTEXT_DIR: ion-landing-page, IMAGE: ion-landing-page, SERVICE: ion-landing-page, CONTAINER: ion-landing-page, DOCKERFILE: Dockerfile.cloud}
 
+  redeploy:experience-sync:
+    desc: >-
+      Rebuild, push, and redeploy ONLY experience-sync (the ION Experience sync
+      server). Single instance: state is in memory, so a redeploy resets every room.
+    cmds:
+      - task: _redeploy-service
+        vars: {CONTEXT_DIR: experience-sync, IMAGE: experience-sync, SERVICE: experience-sync, CONTAINER: experience-sync}
+
   redeploy:discovery-service:
     desc: Rebuild, push, and redeploy ONLY discovery-service.
     cmds:
@@ -782,6 +791,7 @@ tasks:
       - task: redeploy:dedi-static-server
       - task: redeploy:landing-page
       - task: redeploy:ion-landing-page
+      - task: redeploy:experience-sync
       - task: redeploy:discovery-service
       - task: redeploy:qr-service
       - task: redeploy:onix-qr

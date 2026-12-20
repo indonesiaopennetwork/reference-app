@@ -778,8 +778,22 @@ services:
     restart: unless-stopped
     environment:
       LANDING_PAGE_URL: http://localhost:3002
+    depends_on:
+      - experience-sync
     ports:
       - "3003:80"
+    networks:
+      - beckn
+
+  # ION Experience sync (ion-landing-page/experience): keeps the TV and the
+  # phones driving it in step, one small state per room. In-memory, one
+  # instance. ion-landing-page proxies /experience/api/ to it.
+  # TV: http://localhost:3003/experience/display
+  # Phone/tablet: http://localhost:3003/experience/controller
+  experience-sync:
+    build:
+      context: ./experience-sync
+    restart: unless-stopped
     networks:
       - beckn
 
