@@ -49,18 +49,20 @@ import (
 )
 
 const (
-	Context = "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld"
+	Context = "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld"
 	Type    = "ion:IONSettlementReconciliation"
 
 	// contextKey is the JSON-LD @context key of the settlement object.
 	contextKey = "@context"
 )
 
-// legacyContexts are earlier @context URLs of the settlement object, no
-// longer served (ion-specs moved the pack from core/reconcile/v1 to
-// common/Settlement/v1). A validator that fetches one fails the message.
+// legacyContexts are earlier @context URLs of the settlement object: the
+// Release 1 pack, and its first location (ion-specs moved it from
+// core/reconcile/v1 to common/Settlement/v1), no longer served. An order
+// stored with one is sent on with Context.
 var legacyContexts = map[string]bool{
-	"https://schema.ion.id/release1/schema/core/reconcile/v1/context.jsonld": true,
+	"https://schema.ion.id/release1/schema/core/reconcile/v1/context.jsonld":    true,
+	"https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld": true,
 }
 
 // CurrentContext points every settlement object of the contract that still

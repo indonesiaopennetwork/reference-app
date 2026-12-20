@@ -827,7 +827,7 @@ What the system needs from outside this repo at runtime:
 | Dependency | Used by | Configured in |
 |---|---|---|
 | DeDi registry `https://fabric.nfh.global/registry/dedi` | onix adapters (look up senders' public keys) | `config/*.yaml`, `onix-*/templates/` |
-| ION schemas `https://schema.ion.id/release1/...` | onix adapters (validate every message) | same |
+| ION schemas `https://schema.ion.id/release2/...` | onix adapters (validate every message) | same |
 | Network collector `https://netcol.staging.ion.id` | OTel collectors | `NETWORK_COLLECTOR_ENDPOINT` |
 | Network registry administrator | issues the BAP/BPP identities and keys | — (manual) |
 | Vendor images: `fidedocker/onix-adapter:1.9.0`, `fidedocker/catalog-publisher`, `otel/opentelemetry-collector-contrib`, Zitadel, Cloud SQL proxy | the onix, telemetry and identity services | `docker-compose.yml`, `terraform/images.tf` |

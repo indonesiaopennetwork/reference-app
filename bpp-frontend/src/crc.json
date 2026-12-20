@@ -1,6 +1,6 @@
 {
  "source": {
-  "resource": "releases/release1/schema/extension/trade/TradeResource/v1/attributes.yaml",
+  "resource": "releases/release2/schema/extension/trade/TradeResource/v1/attributes.yaml",
   "categories": "docs/ION_Resource_Categories.md"
  },
  "crcField": "crc",
@@ -483,12 +483,12 @@
    "code": "TRC-food-bev",
    "name": "Food, Beverages & Tobacco",
    "status": "ACTIVE",
-   "description": "Packaged food, beverages (non-alcoholic and alcoholic), snacks, condiments, coffee, tea, cooking ingredients, tobacco products. Fresh produce is included but carries additional freshness attributes. Tobacco and alcohol require specific regulatory declarations. **Does not cover restaurant meals or food delivery — those are Hospitality (`HSC-restaurant-ordering`).**",
+   "description": "Packaged food, beverages (non-alcoholic and alcoholic), snacks, condiments, coffee, tea, cooking ingredients, tobacco products. Fresh produce is included but carries additional freshness attributes. Tobacco and alcohol require specific regulatory declarations. **Does not cover prepared restaurant meals — those use Trade (`TRC-restaurant-ordering`) in R2.**",
    "sections": [
     {
      "key": "food",
      "label": "Food",
-     "help": "Packaged food product attributes for filtering and regulatory compliance. Use for FMCG packaged food, grocery products, bottled beverages, packaged meal kits, snacks, and confectionery sold from warehouse stock. Do not use for restaurant or cloud kitchen menu items — those use MenuItem in the Hospitality sector (hospitality/menu-item/v1). Detailed nutritional information and ingredient lists belong in Descriptor.longDesc for agent readability.",
+     "help": "Packaged food product attributes for filtering and regulatory compliance. Use for FMCG packaged food, grocery products, bottled beverages, packaged meal kits, snacks, and confectionery sold from warehouse stock. Prepared restaurant and cloud-kitchen menu items use this Trade resource model under the Online Food Delivery profile. Detailed nutritional information and ingredient lists belong in Descriptor.longDesc for agent readability.",
      "fields": [
       {
        "key": "classification",
@@ -624,6 +624,13 @@
      ]
     }
    ]
+  },
+  {
+   "code": "TRC-restaurant-ordering",
+   "name": "Prepared Restaurant Food",
+   "status": "R2",
+   "description": "Prepared meals for delivery or self pickup, including cloud kitchens.",
+   "sections": []
   },
   {
    "code": "TRC-health-beauty",

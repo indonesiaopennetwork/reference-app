@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -14,11 +15,21 @@ import (
 // (context.transactionId) with a BPP. ID is this BAP's own name for it, not
 // sent on the wire.
 type BatchView struct {
-	ID              string          `json:"id"`
-	TransactionID   string          `json:"transaction_id"`
-	Direction       string          `json:"direction"`
-	SettlementDate  string          `json:"settlement_date"`
-	Status          string          `json:"status"`
+	ID             string `json:"id"`
+	TransactionID  string `json:"transaction_id"`
+	Direction      string `json:"direction"`
+	SettlementDate string `json:"settlement_date"`
+	OrderDate      string `json:"order_date,omitempty"`
+	Status         string `json:"status"`
+	Phase          string `json:"phase,omitempty"`
+	InitiatedBy    string `json:"initiated_by,omitempty"`
+	// Step is where the exchange stands, in words; WaitingForFinal: this BAP
+	// answered accord true on some settlements and waits for the BPP's FINAL;
+	// Undelivered: this BAP's last message was not delivered and is resent
+	// with the same identity by the next send.
+	Step            string          `json:"step"`
+	WaitingForFinal bool            `json:"waiting_for_final"`
+	Undelivered     bool            `json:"undelivered"`
 	ClaimedSummary  json.RawMessage `json:"claimed_summary"`
 	ComputedSummary json.RawMessage `json:"computed_summary"`
 	Contracts       json.RawMessage `json:"contracts"`
@@ -160,27 +171,34 @@ func (s *Service) overview(ctx context.Context) ([]*bppView, error) {
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, COALESCE(transaction_id, ''), direction, bpp_id, settlement_date::text, status, claimed_summary, computed_summary, contracts,
-		       request_payload, response_payload, error_message, created_at
-		  FROM reconciliations ORDER BY created_at DESC LIMIT 200`)
+		SELECT r.id, COALESCE(r.transaction_id, ''), r.direction, r.bpp_id, r.settlement_date::text,
+		       COALESCE(r.order_date::text, ''), r.status, COALESCE(r.phase, ''), COALESCE(r.initiated_by, ''),
+		       r.claimed_summary, r.computed_summary, r.contracts, r.request_payload, r.response_payload, r.error_message, r.created_at,
+		       COALESCE((SELECT m.delivery_status FROM reconciliation_messages m
+		                  WHERE m.reconciliation_id = r.id AND m.direction = 'OUTBOUND'
+		                  ORDER BY m.created_at DESC LIMIT 1), '')
+		  FROM reconciliations r ORDER BY r.created_at DESC LIMIT 200`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var b BatchView
-		var bppID string
-		if err := rows.Scan(&b.ID, &b.TransactionID, &b.Direction, &bppID, &b.SettlementDate, &b.Status, &b.ClaimedSummary, &b.ComputedSummary,
-			&b.Contracts, &b.RequestPayload, &b.ResponsePayload, &b.ErrorMessage, &b.CreatedAt); err != nil {
+		var bppID, lastDelivery string
+		if err := rows.Scan(&b.ID, &b.TransactionID, &b.Direction, &bppID, &b.SettlementDate, &b.OrderDate, &b.Status, &b.Phase,
+			&b.InitiatedBy, &b.ClaimedSummary, &b.ComputedSummary, &b.Contracts, &b.RequestPayload, &b.ResponsePayload,
+			&b.ErrorMessage, &b.CreatedAt, &lastDelivery); err != nil {
 			return nil, err
 		}
+		b.Undelivered = lastDelivery == deliveryFailed
+		b.Step, b.WaitingForFinal = describe(b, lastDelivery)
 		v := view(bppID)
 		v.Batches = append(v.Batches, b)
 		if b.Status == "DISPUTED" || b.Status == "PARTIALLY_AGREED" {
 			v.Disputed++
 		}
-		// Agreement is per settlement: every accord true counts, in any
-		// answered batch.
+		// Agreement is per settlement, and only FINAL agrees: a verdict's
+		// accord is true once its settlement is final.
 		var verdicts []Verdict
 		if json.Unmarshal(b.Contracts, &verdicts) == nil {
 			for _, vd := range verdicts {
@@ -215,4 +233,33 @@ func unwrap(raw json.RawMessage) json.RawMessage {
 		return env.Message.Contract
 	}
 	return raw
+}
+
+// describe is an exchange's step in words, and whether this participant is
+// waiting for the counterparty's FINAL.
+func describe(b BatchView, lastDelivery string) (step string, waiting bool) {
+	started := b.Direction == directionOutbound
+	switch {
+	case b.Phase == "":
+		return "Release 1 exchange", false
+	case lastDelivery == deliveryFailed:
+		return strings.ToLower(b.Phase) + " not delivered: sent again with the next send", false
+	case b.Phase == PhaseFinal:
+		if started {
+			return "final sent: agreed", false
+		}
+		return "final received: agreed", false
+	case b.Phase == PhaseRespond && started:
+		return "response received: nothing agreed", false
+	case b.Phase == PhaseRespond:
+		var respond Message
+		_ = json.Unmarshal(b.ResponsePayload, &respond)
+		if agreed, _ := split(entries(respond.Message.Contracts)); len(agreed) > 0 {
+			return "waiting for final", true
+		}
+		return "answered: nothing matched", false
+	case started:
+		return "proposed: waiting for response", false
+	}
+	return "proposal received", false
 }

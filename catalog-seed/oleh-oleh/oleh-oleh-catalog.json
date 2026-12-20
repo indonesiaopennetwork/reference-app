@@ -28,7 +28,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -68,7 +68,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -108,7 +108,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -148,7 +148,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -188,7 +188,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -228,7 +228,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -268,7 +268,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -308,7 +308,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -348,7 +348,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -388,7 +388,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -428,7 +428,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -468,7 +468,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -508,7 +508,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -548,7 +548,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -588,7 +588,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -628,7 +628,7 @@
           "resourceAttributes": {
             "crc": "TRC-fashion",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -668,7 +668,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -708,7 +708,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -748,7 +748,7 @@
           "resourceAttributes": {
             "crc": "TRC-food-bev",
             "@type": "ion:IONTradeResource",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
             "identity": {
               "originCountry": "IDN"
             },
@@ -812,7 +812,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 49950.0,
                 "buyerFinderFee": {
@@ -830,7 +830,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -901,7 +901,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 44400.0,
                 "buyerFinderFee": {
@@ -919,7 +919,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -990,7 +990,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 166500.0,
                 "buyerFinderFee": {
@@ -1008,7 +1008,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1079,7 +1079,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 61050.0,
                 "buyerFinderFee": {
@@ -1097,7 +1097,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1168,7 +1168,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 38850.0,
                 "buyerFinderFee": {
@@ -1186,7 +1186,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1257,7 +1257,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 94350.0,
                 "buyerFinderFee": {
@@ -1275,7 +1275,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1346,7 +1346,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 133200.0,
                 "buyerFinderFee": {
@@ -1364,7 +1364,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1435,7 +1435,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 133200.0,
                 "buyerFinderFee": {
@@ -1453,7 +1453,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1524,7 +1524,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 99900.0,
                 "buyerFinderFee": {
@@ -1542,7 +1542,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1613,7 +1613,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 83250.0,
                 "buyerFinderFee": {
@@ -1631,7 +1631,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1702,7 +1702,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 55500.0,
                 "buyerFinderFee": {
@@ -1720,7 +1720,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1791,7 +1791,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 105450.0,
                 "buyerFinderFee": {
@@ -1809,7 +1809,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1880,7 +1880,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 99900.0,
                 "buyerFinderFee": {
@@ -1898,7 +1898,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -1969,7 +1969,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 166500.0,
                 "buyerFinderFee": {
@@ -1987,7 +1987,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -2058,7 +2058,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 94350.0,
                 "buyerFinderFee": {
@@ -2076,7 +2076,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -2147,7 +2147,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 133200.0,
                 "buyerFinderFee": {
@@ -2165,7 +2165,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -2236,7 +2236,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 388500.0,
                 "buyerFinderFee": {
@@ -2254,7 +2254,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -2325,7 +2325,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 444000.0,
                 "buyerFinderFee": {
@@ -2343,7 +2343,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",
@@ -2414,7 +2414,7 @@
                     }
                   }
                 ],
-                "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
                 "currency": "IDR",
                 "totalAmount": 33300.0,
                 "buyerFinderFee": {
@@ -2432,7 +2432,7 @@
           ],
           "offerAttributes": {
             "@type": "ion:IONTradeOffer",
-            "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
             "policies": {
               "returns": {
                 "method": "SELLER_PICKUP",

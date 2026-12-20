@@ -5,7 +5,7 @@ The BPP's Create Catalog page lists the Trade Catalogue Resource Categories
 (CRCs) from ion-specs docs/ION_Resource_Categories.md, and its Add Product page
 shows, for the catalog's CRC, the fields of the matching sub-object of
 resourceAttributes in IONTradeResource
-(releases/release1/schema/extension/trade/TradeResource/v1/attributes.yaml).
+(releases/release2/schema/extension/trade/TradeResource/v1/attributes.yaml).
 Re-run this after attributes are added to that schema.
 
 $refs into other ion-specs files (vendored Beckn schemas, ...) are resolved
@@ -22,8 +22,8 @@ import sys
 
 import yaml
 
-BASE = "https://schema.ion.id/release1/"
-RESOURCE = "releases/release1/schema/extension/trade/TradeResource/v1/attributes.yaml"
+BASE = "https://schema.ion.id/release2/"
+RESOURCE = "releases/release2/schema/extension/trade/TradeResource/v1/attributes.yaml"
 CATEGORIES = "docs/ION_Resource_Categories.md"
 
 # CRC -> the IONTradeResource sub-objects whose fields it shows. From
@@ -53,7 +53,7 @@ class Resolver:
     def deref(self, ref, origin):
         target, _, frag = ref.partition("#")
         if target.startswith(BASE):
-            path = "releases/release1/" + target[len(BASE):]
+            path = "releases/release2/" + target[len(BASE):]
         elif target:
             path = target
         else:

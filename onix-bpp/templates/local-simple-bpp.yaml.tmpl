@@ -72,9 +72,9 @@ modules:
           id: schemav2validator
           config:
             type: url
-            # Release 1's Beckn core contract (ion-specs vendored/beckn, identical to
+            # Release 2's Beckn core contract (ion-specs vendored/beckn, identical to
             # upstream core-v2.0.0-lts), as ion-additional.yaml references it.
-            location: https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml
+            location: https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-beckn.yaml
             cacheTTL: "3600"
             extendedSchema_enabled: "true"
             extendedSchema_cacheTTL: "86400"
@@ -82,10 +82,10 @@ modules:
             extendedSchema_downloadTimeout: "30"
             extendedSchema_allowedDomains: "raw.githubusercontent.com,schema.ion.id,schema.beckn.io"
             # ION endpoints Beckn does not define (/reconcile, /on_reconcile),
-            # merged into the action index from the published Release 1. Their ION @context
+            # merged into the action index from the published Release 2. Their ION @context
             # types (IONSettlementReconciliation, ...) are fetched from schema.ion.id.
             auxiliaryTypes: "url"
-            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml"
+            auxiliaryLocations: "https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-additional.yaml"
         cache:
           id: cache
           config:
@@ -147,9 +147,9 @@ modules:
           id: schemav2validator
           config:
             type: url
-            # Release 1's Beckn core contract (ion-specs vendored/beckn, identical to
+            # Release 2's Beckn core contract (ion-specs vendored/beckn, identical to
             # upstream core-v2.0.0-lts), as ion-additional.yaml references it.
-            location: https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml
+            location: https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-beckn.yaml
             cacheTTL: "3600"
             extendedSchema_enabled: "true"
             extendedSchema_cacheTTL: "86400"
@@ -157,13 +157,13 @@ modules:
             extendedSchema_downloadTimeout: "30"
             extendedSchema_allowedDomains: "raw.githubusercontent.com,schema.ion.id,schema.beckn.io"
             # ION endpoints Beckn does not define (/reconcile, /on_reconcile),
-            # merged into the action index from the published Release 1. Their ION @context
+            # merged into the action index from the published Release 2. Their ION @context
             # types (IONSettlementReconciliation, ...) are fetched from schema.ion.id.
             # ...and ION QR (qr/*, the seller side, routed to the QR service: see
             # local-simple-routing-BPPCaller.yaml.tmpl). The QR service serves the spec;
             # a spec that fails to load is skipped, and only its actions are missing.
             auxiliaryTypes: "url,url"
-            auxiliaryLocations: "https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml,${QR_SERVICE_URL}/spec/ion-qr.yaml"
+            auxiliaryLocations: "https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-additional.yaml,${QR_SERVICE_URL}/spec/ion-qr.yaml"
         cache:
           id: cache
           config:

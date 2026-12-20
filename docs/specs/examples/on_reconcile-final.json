@@ -1,0 +1,312 @@
+{
+  "context": {
+    "action": "on_reconcile",
+    "bapId": "onix-bap.example",
+    "bapUri": "https://onix-bap.example/bap/receiver",
+    "bppId": "onix-bpp.example",
+    "bppUri": "https://onix-bpp.example/bpp/receiver",
+    "messageId": "8e0a2c4f-6b8d-4f1a-9c3e-5a7b9d1f3c5e",
+    "networkId": "ion.id",
+    "receiverId": "onix-bap.example",
+    "senderId": "onix-bpp.example",
+    "timestamp": "2026-09-30T17:00:06Z",
+    "transactionId": "e2a9c4b7-3d1f-4a6e-8c5b-9f0d1e2a3b4c",
+    "ttl": "PT30S",
+    "version": "2.0.0"
+  },
+  "message": {
+    "settlementDate": "2026-09-30",
+    "orderDate": "2026-09-28",
+    "phase": "FINAL",
+    "initiatedBy": "BPP",
+    "inReplyToMessageId": "5a7c9e1b-2d4f-4b6a-8c0e-1f3a5c7e9b2d",
+    "reconciliationStatus": "AGREED",
+    "contracts": [
+      {
+        "commitments": [
+          {
+            "id": "commitment-1",
+            "offer": {
+              "id": "offer-kopi-susu",
+              "resourceIds": [
+                "kopi-susu-1l"
+              ]
+            },
+            "resources": [
+              {
+                "id": "kopi-susu-1l",
+                "quantity": {
+                  "count": 2
+                }
+              }
+            ],
+            "status": {
+              "descriptor": {
+                "code": "ACTIVE"
+              }
+            }
+          }
+        ],
+        "id": "3f6c1d2e-8a4b-4c5d-9e6f-7a8b9c0d1e2f",
+        "settlements": [
+          {
+            "considerationId": "price-1",
+            "id": "settlement-3f6c1d2e",
+            "settlementAttributes": {
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
+              "@type": "ion:IONSettlementReconciliation",
+              "collectedBy": "BAP",
+              "commission": {
+                "value": 2400
+              },
+              "currency": "IDR",
+              "orderDate": "2026-09-28",
+              "netPayable": {
+                "value": 87600
+              },
+              "orderAmount": {
+                "value": 90000
+              },
+              "refundAmount": {
+                "value": 0
+              },
+              "settlementAccounts": [
+                {
+                  "accountName": "onix-bap.example",
+                  "accountNumber": "1370000000001",
+                  "bankCode": "MANDIRI",
+                  "holderRole": "BAP"
+                },
+                {
+                  "accountName": "onix-bpp.example",
+                  "accountNumber": "8730000000001",
+                  "bankCode": "BCA",
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 87600
+                }
+              ],
+              "withholdingAmount": {
+                "value": 0
+              },
+              "dueDate": "2026-09-30",
+              "collections": [
+                {
+                  "method": "PREPAID",
+                  "status": "COLLECTED",
+                  "collectorRole": "PJP",
+                  "reportedCollectedAmount": 90000
+                }
+              ],
+              "accord": true
+            }
+          }
+        ]
+      },
+      {
+        "commitments": [
+          {
+            "id": "commitment-1",
+            "offer": {
+              "id": "offer-kopi-susu",
+              "resourceIds": [
+                "kopi-susu-1l"
+              ]
+            },
+            "resources": [
+              {
+                "id": "kopi-susu-1l",
+                "quantity": {
+                  "count": 2
+                }
+              }
+            ],
+            "status": {
+              "descriptor": {
+                "code": "ACTIVE"
+              }
+            }
+          }
+        ],
+        "id": "7b2e4f6a-1c3d-4e5f-8a9b-0c1d2e3f4a5b",
+        "settlements": [
+          {
+            "considerationId": "price-1",
+            "id": "settlement-7b2e4f6a",
+            "settlementAttributes": {
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
+              "@type": "ion:IONSettlementReconciliation",
+              "collectedBy": "BAP",
+              "commission": {
+                "value": 1200
+              },
+              "currency": "IDR",
+              "orderDate": "2026-09-28",
+              "netPayable": {
+                "value": 43800
+              },
+              "orderAmount": {
+                "value": 90000
+              },
+              "refundAmount": {
+                "value": 45000
+              },
+              "settlementAccounts": [
+                {
+                  "accountName": "onix-bap.example",
+                  "accountNumber": "1370000000001",
+                  "bankCode": "MANDIRI",
+                  "holderRole": "BAP"
+                },
+                {
+                  "accountName": "onix-bpp.example",
+                  "accountNumber": "8730000000001",
+                  "bankCode": "BCA",
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 43800
+                }
+              ],
+              "withholdingAmount": {
+                "value": 0
+              },
+              "dueDate": "2026-09-30",
+              "collections": [
+                {
+                  "method": "PREPAID",
+                  "status": "COLLECTED",
+                  "collectorRole": "PJP",
+                  "reportedCollectedAmount": 90000
+                }
+              ],
+              "breakup": [
+                {
+                  "code": "CANCELLATION",
+                  "includedIn": "REFUND",
+                  "amount": 45000,
+                  "referenceId": "refund-7b2e4f6a-c1"
+                }
+              ],
+              "accord": true
+            }
+          }
+        ]
+      },
+      {
+        "commitments": [
+          {
+            "id": "commitment-1",
+            "offer": {
+              "id": "offer-kopi-susu",
+              "resourceIds": [
+                "kopi-susu-1l"
+              ]
+            },
+            "resources": [
+              {
+                "id": "kopi-susu-1l",
+                "quantity": {
+                  "count": 2
+                }
+              }
+            ],
+            "status": {
+              "descriptor": {
+                "code": "ACTIVE"
+              }
+            }
+          }
+        ],
+        "id": "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a",
+        "settlements": [
+          {
+            "considerationId": "price-1",
+            "id": "settlement-9d8c7b6a",
+            "settlementAttributes": {
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
+              "@type": "ion:IONSettlementReconciliation",
+              "collectedBy": "BAP",
+              "commission": {
+                "value": 0
+              },
+              "currency": "IDR",
+              "orderDate": "2026-09-28",
+              "netPayable": {
+                "value": 200
+              },
+              "orderAmount": {
+                "value": 90000
+              },
+              "refundAmount": {
+                "value": 89800
+              },
+              "settlementAccounts": [
+                {
+                  "accountName": "onix-bap.example",
+                  "accountNumber": "1370000000001",
+                  "bankCode": "MANDIRI",
+                  "holderRole": "BAP"
+                },
+                {
+                  "accountName": "onix-bpp.example",
+                  "accountNumber": "8730000000001",
+                  "bankCode": "BCA",
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 200
+                }
+              ],
+              "withholdingAmount": {
+                "value": 0
+              },
+              "dueDate": "2026-09-30",
+              "collections": [
+                {
+                  "method": "PREPAID",
+                  "status": "COLLECTED",
+                  "collectorRole": "PJP",
+                  "reportedCollectedAmount": 90000
+                }
+              ],
+              "breakup": [
+                {
+                  "code": "RETURN",
+                  "includedIn": "REFUND",
+                  "amount": 89800,
+                  "referenceId": "refund-9d8c7b6a-c1"
+                }
+              ],
+              "accord": true
+            }
+          }
+        ]
+      }
+    ],
+    "settlementSummary": {
+      "bapId": "onix-bap.example",
+      "bppId": "onix-bpp.example",
+      "currency": "IDR",
+      "settlementDate": "2026-09-30",
+      "contractCount": 3,
+      "settlementCount": 3,
+      "totalOrderAmount": 270000,
+      "totalCommission": 3600,
+      "totalWithholding": 0,
+      "totalRefund": 134800,
+      "totalNetPayable": 131600,
+      "agreedCount": 3,
+      "disputedCount": 0,
+      "pendingCount": 0,
+      "agreedSettlementCount": 3,
+      "disputedSettlementCount": 0,
+      "pendingSettlementCount": 0,
+      "totalAgreedCommission": 3600,
+      "totalUnreconciledCommission": 0,
+      "totalAgreedNetPayable": 131600,
+      "totalUnreconciledNetPayable": 0
+    }
+  }
+}

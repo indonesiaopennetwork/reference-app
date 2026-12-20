@@ -31,7 +31,7 @@ func offerOrder(t *testing.T, kerFee, tehFee, tehPolicy string) map[string]any {
     "breakup": [{"type": "BASE_PRICE", "amount": 50000}, {"type": "TAX", "amount": 5500},
                 {"type": "BASE_PRICE", "amount": 15000}, {"type": "TAX", "amount": 1650}]}}],
   "settlements": [{"id": "settlement-1", "settlementAttributes": {
-    "@context": "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld",
+    "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
     "@type": "ion:IONSettlementReconciliation", "status": "PENDING", "currency": "IDR",
     "settlementAccounts": [{"holderRole": "BAP"}]}}]}`)
 }

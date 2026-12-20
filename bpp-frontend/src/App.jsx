@@ -359,7 +359,7 @@ const tourSteps = t => [
   },
   {
     eyebrow: t('Reconciliation'), page: 'reconciliation', target: 'nav-reconciliation', title: t('Get paid'),
-    body: <p>{rich(t("After delivery plus your settlement window, an order's payment falls <b>due</b>. Send <b>reconcile</b> to the buyer app (it can also send you one); when both sides agree, SEAM has the PJP pay you from the held funds."))}</p>
+    body: <p>{rich(t("After delivery plus your settlement window, an order's payment falls <b>due</b>. Propose your figures to the buyer app (it can also propose its own); when both sides agree and the exchange is final, SEAM has the PJP pay you from the held funds."))}</p>
   },
   {
     eyebrow: t('Support'), page: 'support', target: 'nav-support', title: t('Support tickets'),
@@ -1718,7 +1718,7 @@ const EMPTY_OFFER = () => ({
   tax_regime: 'PPN', tax_category: 'BKP', tax_rate: '12',
   validity_start: '', validity_end: '',
   // offer attributes
-  offer_context: 'https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld',
+  offer_context: 'https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld',
   // policies
   returns_allowed: true, returns_window: 'P7D', returns_method: 'SELLER_PICKUP',
   returns_fee_type: '', returns_fee_value: '',
@@ -1869,7 +1869,7 @@ const AUTO_FILL_POOL = [
   },
 ]
 
-const TRADE_RESOURCE_CONTEXT = 'https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld'
+const TRADE_RESOURCE_CONTEXT = 'https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld'
 
 // A product's availability signal (IONTradeResource availability.status).
 // A stock count is never published -- only one of these.
@@ -2138,7 +2138,7 @@ function PublishPage({ onNav }) {
               considerations: [{
                 id: `${o.id}-price`, status: { code: 'ACTIVE', name: 'ACTIVE' },
                 considerationAttributes: {
-                  '@context': 'https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld',
+                  '@context': 'https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld',
                   '@type': 'ion:IONTradeConsideration',
                   currency: o.currency,
                   ...buildPriceBreakup(o),
@@ -3094,7 +3094,7 @@ function ReconContractsTable({ rows, now, select }) {
                   {r.selectable && (
                     <input type="checkbox" className="accent-cyan-500 cursor-pointer"
                       checked={select.isTicked(r)} onChange={() => select.toggle(r)}
-                      title={t('Include in the next /reconcile')} />
+                      title={t('Include in the next proposal')} />
                   )}
                 </td>
               )}
@@ -3146,8 +3146,8 @@ function BapReconCard({ g, now, visible, sending, onSend }) {
           className="ml-auto flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white disabled:opacity-40 transition-opacity"
           style={{ background: BRAND }}>
           <Send size={13} /> {sending ? t('Sending…')
-            : count && count < sel.total ? t('Send reconcile ({count} of {total})', { count, total: sel.total })
-            : count ? t('Send reconcile ({count})', { count })
+            : count && count < sel.total ? t('Send proposal ({count} of {total})', { count, total: sel.total })
+            : count ? t('Send proposal ({count})', { count })
             : g.due.some(r => r.selectable) ? t('No contract selected') : t('Nothing due yet')}
         </button>
       </div>
@@ -3188,6 +3188,15 @@ function BapReconCard({ g, now, visible, sending, onSend }) {
   )
 }
 
+// reconMessageTitle names a stored reconciliation message by its action and
+// phase, and whether this app sent it.
+function reconMessageTitle(t, payload, mine) {
+  let m = payload
+  try { if (typeof m === 'string') m = JSON.parse(m) } catch { }
+  const what = m?.context?.action ? `/${m.context.action} ${m.message?.phase || (m.error ? 'error' : '')}`.trim() : (mine ? t('Proposal') : t('Answer'))
+  return `${what} · ${mine ? t('sent') : t('received')}`
+}
+
 function ReconciliationPage() {
   const { t } = useI18n()
   const { data, loading, error, reload } = useApi('/reconciliation', [], { live: true })
@@ -3211,12 +3220,13 @@ function ReconciliationPage() {
 
   const send = async (bapId, rows) => {
     const ids = rows.map(r => r.contract_id)
-    const question = t('Send /reconcile to {bap} for the {count} selected contracts?', { bap: bapId, count: ids.length })
+    const question = t('Send a reconciliation proposal (/on_reconcile) to {bap} for the {count} selected contracts?', { bap: bapId, count: ids.length })
     if (!window.confirm(question)) return
     setSending(bapId); setNotice(null)
     try {
       const r = await apiFetch('/reconciliation/send', { method: 'POST', body: JSON.stringify({ bap_id: bapId, contract_ids: ids }) })
-      setNotice({ ok: true, text: t('Sent {id} — net payable {amount}', { id: r.batch.id, amount: rupiah(r.batch.summary?.totalNetPayable) }) })
+      const sentBatches = r.batches?.length ? r.batches : [r.batch]
+      setNotice({ ok: true, text: sentBatches.map(b => t('Sent {id} — net payable {amount}', { id: b.order_date ? `${b.id} (${b.order_date})` : b.id, amount: rupiah(b.summary?.totalNetPayable) })).join(' · ') })
     } catch (e) {
       let msg = e.message
       try { msg = JSON.parse(e.message).error || msg } catch { }
@@ -3263,7 +3273,7 @@ function ReconciliationPage() {
           {(np || from || to) && (
             <button onClick={() => { setNp(''); setFrom(''); setTo('') }} className="text-xs text-slate-400 hover:text-white px-3 py-1.5 rounded-lg border border-white/10">{t('Clear filters')}</button>
           )}
-          <p className="text-[11px] text-slate-500 basis-full">{t('Each buyer app gets its own /reconcile. Tick any due or disputed contracts that match the filters; they go out together as a new batch.')}</p>
+          <p className="text-[11px] text-slate-500 basis-full">{t('Each buyer app gets its own proposal, one per order date. Tick any due or disputed contracts that match the filters; they go out together.')}</p>
         </Card>
       )}
 
@@ -3297,6 +3307,9 @@ function ReconciliationPage() {
                     <span className={`text-[10px] font-bold uppercase tracking-widest ${sent ? 'text-cyan-300' : 'text-slate-400'}`}>{sent ? t('Sent') : t('Received')}</span>
                     <span className="font-mono text-xs text-slate-300 truncate max-w-[22rem]" title={t('Exchange (transactionId); this app calls it {id}', { id: b.id })}>{b.transaction_id || b.id}</span>
                     <StatusBadge status={b.status} />
+                    {b.order_date && <span className="text-xs text-slate-400">{t('orders of {date}', { date: b.order_date })}</span>}
+                    {b.step && <span className={`text-xs ${b.undelivered ? 'text-red-300' : 'text-slate-400'}`}>{t(b.step)}</span>}
+                    {b.waiting_for_final && <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border bg-cyan-500/15 text-cyan-300 border-cyan-500/30">{t('Waiting for final')}</span>}
                     <span className="text-xs text-slate-500">{t('{count} contracts', { count: b.contract_ids?.length || 0 })}</span>
                     {(() => {
                       let ans = b.response_payload
@@ -3317,13 +3330,13 @@ function ReconciliationPage() {
                   {open && (
                     <div className="px-5 pb-3 space-y-3">
                       <AnswerSummary request={b.request_payload} response={b.response_payload} />
-                      <BatchSettlements request={b.request_payload} response={b.response_payload} sent={sent} />
+                      <BatchSettlements request={b.request_payload} response={b.response_payload} sent={sent} final={b.phase === 'FINAL'} />
                     </div>
                   )}
                   {open && (
                     <div className="px-5 pb-4 grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      {[[sent ? t('/reconcile sent') : t('/reconcile received'), b.request_payload],
-                        [sent ? t('/on_reconcile received') : t('/on_reconcile sent'), b.response_payload]].map(([label, payload]) => (
+                      {[[reconMessageTitle(t, b.request_payload, sent), b.request_payload],
+                        [reconMessageTitle(t, b.response_payload, !sent), b.response_payload]].map(([label, payload]) => (
                         <div key={label} className="rounded-xl border border-white/[0.07] bg-slate-950/60 overflow-hidden">
                           <p className="px-3 py-2 text-[11px] font-semibold text-slate-400 border-b border-white/[0.06]">{label}</p>
                           {payload ? (
@@ -4224,15 +4237,15 @@ function CatalogDetailPage({ onNav, catalogId }) {
 const PRODUCT_AUTOFILL_POOL = [
   {
     res: { id: 'item-keripik-singkong', name: 'Keripik Singkong Balado (Spicy Cassava Chips)', short_desc: 'Crispy cassava chips with balado seasoning', long_desc: 'Keripik singkong renyah dengan bumbu balado khas Minang yang pedas manis. (Crispy cassava chips with authentic Minang sweet and spicy balado seasoning.)', product_highlights: '- Terbuat dari singkong segar pilihan (Made from fresh selected cassava)\n- Bumbu balado asli minang (Authentic Minang balado seasoning)\n- Tanpa pengawet buatan (No artificial preservatives)', specifications: '- Berat Bersih (Net Weight): 150g\n- Kemasan (Packaging): Plastik Ziplock (Ziplock Plastic)\n- Bahan Utama (Main Ingredient): Singkong, Cabai (Cassava, Chili)', media_url: 'https://images.unsplash.com/photo-1621939514649-280e2ee25f60?w=400', brand: 'Chitato', origin_country: 'ID', weight_value: '150', weight_unit: 'G', color: 'Golden', material: 'Cassava' },
-    off: { id: 'offer-keripik-singkong', delivery_fee: '10000', commissions: [{ name: 'Finder fee', type: 'PERCENT', value: '5', applies_to: 'ITEM_TOTAL' }], settlement_basis: 'AFTER_DELIVERY', settlement_window: 'P3D', name: 'Keripik Singkong Balado', price: '25000', currency: 'IDR', cod_available: true, returns_allowed: true, returns_window: 'P7D', returns_method: 'SELLER_PICKUP', returns_fee_type: 'PERCENTAGE', returns_fee_value: '10', cancel_allowed: true, cancel_window: 'PT2H', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '20', offer_context: 'https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld' }
+    off: { id: 'offer-keripik-singkong', delivery_fee: '10000', commissions: [{ name: 'Finder fee', type: 'PERCENT', value: '5', applies_to: 'ITEM_TOTAL' }], settlement_basis: 'AFTER_DELIVERY', settlement_window: 'P3D', name: 'Keripik Singkong Balado', price: '25000', currency: 'IDR', cod_available: true, returns_allowed: true, returns_window: 'P7D', returns_method: 'SELLER_PICKUP', returns_fee_type: 'PERCENTAGE', returns_fee_value: '10', cancel_allowed: true, cancel_window: 'PT2H', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '20', offer_context: 'https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld' }
   },
   {
     res: { id: 'item-bolu-pisang', name: 'Bolu Pisang Cokelat (Chocolate Banana Cake)', short_desc: 'Soft banana cake with chocolate chips', long_desc: 'Bolu pisang panggang yang lembut dipadukan dengan taburan cokelat lezat di atasnya. (Soft baked banana cake topped with delicious chocolate chips.)', product_highlights: '- Dibuat dengan pisang ambon segar (Made with fresh Ambon bananas)\n- Tekstur lembut dan lumer di mulut (Soft texture that melts in the mouth)\n- Taburan cokelat premium (Premium chocolate chips)', specifications: '- Berat Bersih (Net Weight): 400g\n- Kemasan (Packaging): Kardus Makanan (Food Box)\n- Bahan Utama (Main Ingredient): Tepung, Pisang, Cokelat (Flour, Banana, Chocolate)', media_url: 'https://images.unsplash.com/photo-1578985545062-69928b1d9587?w=400', brand: 'HomeMade', origin_country: 'ID', weight_value: '400', weight_unit: 'G', color: 'Brown', material: 'Flour' },
-    off: { id: 'offer-bolu-pisang', delivery_fee: '15000', commissions: [{ name: 'Finder fee', type: 'AMOUNT', value: '1500' }], settlement_basis: 'ON_CONFIRMATION', settlement_window: 'P1D', name: 'Bolu Pisang Cokelat', price: '45000', currency: 'IDR', cod_available: true, returns_allowed: false, cancel_allowed: true, cancel_window: 'PT1H', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '10', offer_context: 'https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld' }
+    off: { id: 'offer-bolu-pisang', delivery_fee: '15000', commissions: [{ name: 'Finder fee', type: 'AMOUNT', value: '1500' }], settlement_basis: 'ON_CONFIRMATION', settlement_window: 'P1D', name: 'Bolu Pisang Cokelat', price: '45000', currency: 'IDR', cod_available: true, returns_allowed: false, cancel_allowed: true, cancel_window: 'PT1H', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '10', offer_context: 'https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld' }
   },
   {
     res: { id: 'item-teh-botol', name: 'Teh Botol Sosro (Bottled Jasmine Tea)', short_desc: 'Ready-to-drink jasmine tea', long_desc: 'Minuman teh melati siap saji legendaris Indonesia yang menyegarkan dahaga. (Legendary Indonesian ready-to-drink jasmine tea that is very refreshing.)', product_highlights: '- Terbuat dari daun teh melati asli (Made from real jasmine tea leaves)\n- Proses penyeduhan higienis (Hygienic brewing process)\n- Menyegarkan dahaga (Refreshing thirst quencher)', specifications: '- Isi Bersih (Net Volume): 350ml\n- Kemasan (Packaging): Botol Plastik PET (PET Plastic Bottle)\n- Bahan Utama (Main Ingredient): Air, Ekstrak Teh (Water, Tea Extract)', media_url: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=400', brand: 'Sosro', origin_country: 'ID', weight_value: '350', weight_unit: 'ML', color: 'Amber', material: 'PET Bottle' },
-    off: { id: 'offer-teh-botol', delivery_fee: '0', commissions: [{ name: 'Finder fee', type: 'PERCENT', value: '2', applies_to: 'ORDER_TOTAL' }], settlement_basis: 'AFTER_DELIVERY', settlement_window: 'P1D', name: 'Teh Botol Sosro', price: '5000', currency: 'IDR', cod_available: true, returns_allowed: false, cancel_allowed: true, cancel_window: 'PT30M', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '15', offer_context: 'https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld' }
+    off: { id: 'offer-teh-botol', delivery_fee: '0', commissions: [{ name: 'Finder fee', type: 'PERCENT', value: '2', applies_to: 'ORDER_TOTAL' }], settlement_basis: 'AFTER_DELIVERY', settlement_window: 'P1D', name: 'Teh Botol Sosro', price: '5000', currency: 'IDR', cod_available: true, returns_allowed: false, cancel_allowed: true, cancel_window: 'PT30M', cancel_event: 'BEFORE_PACKING', replace_allowed: false, max_distance: '15', offer_context: 'https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld' }
   },
 ]
 // Next sample per CRC for the Add Product page's Auto-fill (CRC_AUTOFILL).
@@ -4819,7 +4832,7 @@ function AddOfferPage({ onNav, catalogId, preselectedResourceId, editOfferId }) 
           id: `${off.id}-price`,
           status: { code: 'ACTIVE', name: 'ACTIVE' },
           considerationAttributes: {
-            '@context': 'https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld',
+            '@context': 'https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld',
             '@type': 'ion:IONTradeConsideration',
             currency: off.currency,
             ...buildPriceBreakup(off),

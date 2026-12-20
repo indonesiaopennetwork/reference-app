@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	considerationContext = "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld"
-	settlementContext    = "https://schema.ion.id/release1/schema/extension/trade/TradeSettlement/v1/context.jsonld"
+	considerationContext = "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld"
+	settlementContext    = "https://schema.ion.id/release2/schema/extension/trade/TradeSettlement/v1/context.jsonld"
 
 	// mockGatewayName matches the BAP's stand-in gateway: there is no real
 	// payment gateway, so a refund reference is generated here.
@@ -43,7 +43,7 @@ const (
 // ErrNotAllowed is returned when an offer's cancellation policy forbids it.
 var ErrNotAllowed = errors.New("cancellation not allowed by the offer's cancellation policy")
 
-const contractContext = "https://schema.ion.id/release1/schema/extension/trade/TradeContract/v1/context.jsonld"
+const contractContext = "https://schema.ion.id/release2/schema/extension/trade/TradeContract/v1/context.jsonld"
 
 // Request is the cancellation the CN declared in
 // contract.contractAttributes.cancellation (ION TradeContract): a reason

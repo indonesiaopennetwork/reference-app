@@ -75,7 +75,7 @@ A price in the right place looks like this:
   "status": { "code": "ACTIVE" },
   "considerationAttributes": {
     "@type": "ion:IONTradeConsideration",
-    "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+    "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
     "currency": "IDR",
     "totalAmount": 10000,
     "breakup": [{ "type": "BASE_PRICE", "title": "Product name", "amount": 10000 }]
@@ -89,12 +89,12 @@ A price in the right place looks like this:
 
 | Object | `@type` | `@context` |
 | --- | --- | --- |
-| Provider | `ion:IONTradeProvider` | `https://schema.ion.id/release1/schema/extension/trade/TradeProvider/v1/context.jsonld` |
-| Resource | `ion:IONTradeResource` | `https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld` |
-| Offer | `ion:IONTradeOffer` | `https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld` |
-| Consideration | `ion:IONTradeConsideration` | `https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld` |
+| Provider | `ion:IONTradeProvider` | `https://schema.ion.id/release2/schema/extension/trade/TradeProvider/v1/context.jsonld` |
+| Resource | `ion:IONTradeResource` | `https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld` |
+| Offer | `ion:IONTradeOffer` | `https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld` |
+| Consideration | `ion:IONTradeConsideration` | `https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld` |
 
-Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing `release1/schema`, lower-case pack name).
+Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing `release2/schema`, lower-case pack name).
 
 ### Example: a complete, correct catalog with one product
 
@@ -120,7 +120,7 @@ Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing
     }],
     "providerAttributes": {
       "@type": "ion:IONTradeProvider",
-      "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeProvider/v1/context.jsonld"
+      "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeProvider/v1/context.jsonld"
     }
   },
   "resources": [{
@@ -133,7 +133,7 @@ Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing
     },
     "resourceAttributes": {
       "@type": "ion:IONTradeResource",
-      "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+      "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
       "crc": "TRC-food-bev",
       "availability": { "status": "IN_STOCK" },
       "identity": { "brand": "Toko Contoh", "originCountry": "ID" }
@@ -148,7 +148,7 @@ Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing
       "status": { "code": "ACTIVE" },
       "considerationAttributes": {
         "@type": "ion:IONTradeConsideration",
-        "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+        "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
         "currency": "IDR",
         "totalAmount": 15000,
         "breakup": [{ "type": "BASE_PRICE", "title": "Keripik Singkong Balado 150 g", "amount": 15000 }]
@@ -156,7 +156,7 @@ Wrong: `https://schema.ion.id/extensions/trade/offer/v1/context.jsonld` (missing
     }],
     "offerAttributes": {
       "@type": "ion:IONTradeOffer",
-      "@context": "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+      "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
       "timeToShip": "PT2H",
       "policies": {
         "returns": { "allowed": false },

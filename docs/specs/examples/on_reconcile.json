@@ -7,16 +7,19 @@
     "bppUri": "https://onix-bpp.example/bpp/receiver",
     "messageId": "c41e3f0a-7b2d-4e8f-9a1c-5d6e7f8a9b0c",
     "networkId": "ion.id",
-    "receiverId": "onix-bpp.example",
-    "senderId": "onix-bap.example",
-    "timestamp": "2026-09-30T17:00:04Z",
+    "receiverId": "onix-bap.example",
+    "senderId": "onix-bpp.example",
+    "timestamp": "2026-09-30T17:00:00Z",
     "transactionId": "e2a9c4b7-3d1f-4a6e-8c5b-9f0d1e2a3b4c",
     "ttl": "PT30S",
     "version": "2.0.0"
   },
   "message": {
     "settlementDate": "2026-09-30",
-    "reconciliationStatus": "AGREED",
+    "orderDate": "2026-09-28",
+    "phase": "PROPOSE",
+    "initiatedBy": "BPP",
+    "reconciliationStatus": "PENDING",
     "contracts": [
       {
         "commitments": [
@@ -49,7 +52,7 @@
             "considerationId": "price-1",
             "id": "settlement-3f6c1d2e",
             "settlementAttributes": {
-              "@context": "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld",
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
               "@type": "ion:IONSettlementReconciliation",
               "collectedBy": "BAP",
               "commission": {
@@ -71,21 +74,22 @@
                   "accountName": "onix-bap.example",
                   "accountNumber": "1370000000001",
                   "bankCode": "MANDIRI",
-                  "holderRole": "BAP",
-                  "holderId": "onix-bap.example",
-                  "allocationFor": "BAP",
-                  "allocatedAmount": 2400
+                  "holderRole": "BAP"
                 },
                 {
                   "accountName": "onix-bpp.example",
                   "accountNumber": "8730000000001",
                   "bankCode": "BCA",
-                  "holderRole": "BPP"
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 87600
                 }
               ],
               "withholdingAmount": {
                 "value": 0
               },
+              "dueDate": "2026-09-30",
               "collections": [
                 {
                   "method": "PREPAID",
@@ -93,9 +97,7 @@
                   "collectorRole": "PJP",
                   "reportedCollectedAmount": 90000
                 }
-              ],
-              "accord": true,
-              "dueDate": "2026-09-30"
+              ]
             }
           }
         ]
@@ -131,7 +133,7 @@
             "considerationId": "price-1",
             "id": "settlement-7b2e4f6a",
             "settlementAttributes": {
-              "@context": "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld",
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
               "@type": "ion:IONSettlementReconciliation",
               "collectedBy": "BAP",
               "commission": {
@@ -153,21 +155,22 @@
                   "accountName": "onix-bap.example",
                   "accountNumber": "1370000000001",
                   "bankCode": "MANDIRI",
-                  "holderRole": "BAP",
-                  "holderId": "onix-bap.example",
-                  "allocationFor": "BAP",
-                  "allocatedAmount": 1200
+                  "holderRole": "BAP"
                 },
                 {
                   "accountName": "onix-bpp.example",
                   "accountNumber": "8730000000001",
                   "bankCode": "BCA",
-                  "holderRole": "BPP"
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 43800
                 }
               ],
               "withholdingAmount": {
                 "value": 0
               },
+              "dueDate": "2026-09-30",
               "collections": [
                 {
                   "method": "PREPAID",
@@ -183,9 +186,7 @@
                   "amount": 45000,
                   "referenceId": "refund-7b2e4f6a-c1"
                 }
-              ],
-              "accord": true,
-              "dueDate": "2026-09-30"
+              ]
             }
           }
         ]
@@ -221,7 +222,7 @@
             "considerationId": "price-1",
             "id": "settlement-9d8c7b6a",
             "settlementAttributes": {
-              "@context": "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld",
+              "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
               "@type": "ion:IONSettlementReconciliation",
               "collectedBy": "BAP",
               "commission": {
@@ -243,21 +244,22 @@
                   "accountName": "onix-bap.example",
                   "accountNumber": "1370000000001",
                   "bankCode": "MANDIRI",
-                  "holderRole": "BAP",
-                  "holderId": "onix-bap.example",
-                  "allocationFor": "BAP",
-                  "allocatedAmount": 0
+                  "holderRole": "BAP"
                 },
                 {
                   "accountName": "onix-bpp.example",
                   "accountNumber": "8730000000001",
                   "bankCode": "BCA",
-                  "holderRole": "BPP"
+                  "holderRole": "BPP",
+                  "holderId": "onix-bpp.example",
+                  "allocationFor": "BPP",
+                  "allocatedAmount": 200
                 }
               ],
               "withholdingAmount": {
                 "value": 0
               },
+              "dueDate": "2026-09-30",
               "collections": [
                 {
                   "method": "PREPAID",
@@ -273,9 +275,7 @@
                   "amount": 89800,
                   "referenceId": "refund-9d8c7b6a-c1"
                 }
-              ],
-              "accord": true,
-              "dueDate": "2026-09-30"
+              ]
             }
           }
         ]
@@ -288,21 +288,18 @@
       "settlementDate": "2026-09-30",
       "contractCount": 3,
       "settlementCount": 3,
-      "agreedCount": 3,
-      "disputedCount": 0,
-      "pendingCount": 0,
-      "agreedSettlementCount": 3,
-      "disputedSettlementCount": 0,
-      "pendingSettlementCount": 0,
       "totalOrderAmount": 270000,
       "totalCommission": 3600,
       "totalWithholding": 0,
       "totalRefund": 134800,
       "totalNetPayable": 131600,
-      "totalAgreedCommission": 3600,
-      "totalUnreconciledCommission": 0,
-      "totalAgreedNetPayable": 131600,
-      "totalUnreconciledNetPayable": 0
+      "orderDayCounts": [
+        {
+          "orderDate": "2026-09-28",
+          "reportedOrderCount": 3,
+          "remainingOrderCount": 3
+        }
+      ]
     }
   }
 }

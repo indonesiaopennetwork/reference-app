@@ -120,7 +120,7 @@ func main() {
 			},
 			"resourceAttributes": map[string]any{
 				"@type":   "ion:IONTradeResource",
-				ldContext: "https://schema.ion.id/release1/schema/extension/trade/TradeResource/v1/context.jsonld",
+				ldContext: "https://schema.ion.id/release2/schema/extension/trade/TradeResource/v1/context.jsonld",
 				"identity": map[string]any{
 					"brand":         getValue("brand"),
 					"originCountry": getValue("origin_country"),
@@ -207,7 +207,7 @@ func main() {
 					},
 					"considerationAttributes": map[string]any{
 						"@type":       "ion:IONTradeConsideration",
-						ldContext:     "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+						ldContext:     "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
 						"currency":    currency,
 						"totalAmount": price,
 						"breakup": []map[string]any{
@@ -227,7 +227,7 @@ func main() {
 			},
 			"offerAttributes": map[string]any{
 				"@type":   "ion:IONTradeOffer",
-				ldContext: "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld",
+				ldContext: "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
 				"policies": map[string]any{
 					"returns": map[string]any{
 						"allowed": false,

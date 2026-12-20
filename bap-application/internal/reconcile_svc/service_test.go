@@ -89,10 +89,13 @@ func TestReturnWindowBasisIsLeftToTheSeller(t *testing.T) {
 }
 
 func TestPendingAndAgreedAreSkippedDisputedIsResent(t *testing.T) {
-	for status, listed := range map[string]bool{"PENDING": false, "AGREED": false, "DISPUTED": true} {
+	for status, listed := range map[string]bool{"PENDING": false, "MATCHED": false, "AGREED": false, "DISPUTED": true} {
 		c := testContract(t)
-		pa := asMap(asMap(slice(c["settlements"])[0])["settlementAttributes"])
-		pa["reconciliationId"], pa["reconciliationStatus"] = "recon-1", status
+		// The payment and the pre-payout refund counted in it share a state.
+		for _, st := range slice(c["settlements"]) {
+			a := asMap(asMap(st)["settlementAttributes"])
+			a["reconciliationId"], a["reconciliationStatus"] = "recon-1", status
+		}
 		d := due(t, c)
 		if got := assess(&d, nil, time.Now(), time.Now()); got != listed {
 			t.Errorf("%s: listed=%v, want %v", status, got, listed)
@@ -100,14 +103,34 @@ func TestPendingAndAgreedAreSkippedDisputedIsResent(t *testing.T) {
 	}
 }
 
-func TestReplyReplacesTheSettlement(t *testing.T) {
-	c := map[string]any{"id": "c-1", "commitments": []any{"x"}, "settlements": []any{map[string]any{"id": "s"}}}
-	r := reply(c, "s", "price-1", map[string]any{"accord": true})
-	st := asMap(slice(r["settlements"])[0])
-	if str(st["considerationId"]) != "price-1" || asMap(st["settlementAttributes"])["accord"] != true || len(slice(r["commitments"])) != 1 {
+func TestARefundAfterAgreementIsAnAdjustment(t *testing.T) {
+	c := testContract(t)
+	pa := asMap(asMap(slice(c["settlements"])[0])["settlementAttributes"])
+	pa["reconciliationId"], pa["reconciliationStatus"] = "recon-1", "AGREED"
+	d := due(t, c)
+	d.ContractID = "c-1"
+	if !assess(&d, nil, time.Now(), time.Now()) || !d.AdjustmentOnly || !d.Due {
+		t.Fatalf("listed adjustmentOnly=%v due=%v", d.AdjustmentOnly, d.Due)
+	}
+	list := d.entries()
+	if len(list) != 1 || list[0].SettlementID != "refund-a-c1" || str(list[0].Bag["relatedSettlementId"]) != "settlement-a" {
+		t.Fatalf("entries = %+v, want only the refund, adjusting settlement-a", list)
+	}
+}
+
+func TestContractsOfReplacesTheSettlements(t *testing.T) {
+	c := map[string]any{"id": "c-1", "commitments": []any{"x"}, "settlements": []any{
+		map[string]any{"id": "s", "considerationId": "price-1"}, map[string]any{"id": "t"}}}
+	out := contractsOf([]any{c}, []Entry{{ContractID: "c-1", SettlementID: "s"}}, func(Entry) map[string]any {
+		return map[string]any{"accord": true}
+	})
+	r := asMap(out[0])
+	sts := slice(r["settlements"])
+	if len(sts) != 1 || str(asMap(sts[0])["considerationId"]) != "price-1" || asMap(asMap(sts[0])["settlementAttributes"])["accord"] != true ||
+		len(slice(r["commitments"])) != 1 {
 		t.Errorf("reply = %v", r)
 	}
-	if asMap(slice(c["settlements"])[0])["settlementAttributes"] != nil {
+	if len(slice(c["settlements"])) != 2 || asMap(slice(c["settlements"])[0])["settlementAttributes"] != nil {
 		t.Error("the received contract must not be modified")
 	}
 }

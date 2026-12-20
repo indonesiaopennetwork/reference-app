@@ -9,7 +9,7 @@ import (
 )
 
 // Delivery address in IONTradePerformance
-// (https://schema.ion.id/release1/schema/extension/trade/TradePerformance/v1/attributes.yaml).
+// (https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/attributes.yaml).
 //
 // The buyer's address goes into each performance's performanceAttributes
 // twice:
@@ -26,7 +26,7 @@ import (
 // sellers read the END stop.
 
 const (
-	ionAddressContext = "https://schema.ion.id/release1/schema/common/Address/v1/context.jsonld"
+	ionAddressContext = "https://schema.ion.id/release2/schema/common/Address/v1/context.jsonld"
 	ionAddressType    = "ion:IONAddress"
 	deliveryStopID    = "stop-delivery"
 )

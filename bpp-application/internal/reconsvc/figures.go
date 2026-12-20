@@ -2,14 +2,15 @@ package reconsvc
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/ion/winroom/bpp/internal/settlement"
 )
 
-// ION Release 1 common/Settlement/v1: the settlement object (package
-// settlement), which /reconcile and /on_reconcile carry with each
-// participant's figures.
+// ION common/Settlement/v1 (IONSettlementReconciliation): the settlement
+// object (package settlement), which /reconcile and /on_reconcile carry with
+// each participant's figures.
 const (
 	reconcileContext = settlement.Context
 	reconcileType    = settlement.Type
@@ -68,8 +69,9 @@ type Figures struct {
 
 	// RefundSettlementIDs are the pre-payout refunds counted in Refund.
 	RefundSettlementIDs []string `json:"refund_settlement_ids"`
-	// RefundedAfterPayout is refunded by the BPP itself after the payout; it
-	// is outside reconciliation (ION Release 1) and only reported.
+	// RefundedAfterPayout is refunded by the BPP itself after the payout;
+	// it is only reported here. A refund made after the payment is agreed is
+	// reconciled as an adjustment of its own (see adjustments).
 	RefundedAfterPayout float64 `json:"refunded_after_payout"`
 }
 
@@ -193,15 +195,108 @@ func (f *Figures) bag() map[string]any {
 // the minimal commitments Beckn requires, and its payment settlement with
 // the figures. It is not a contract update.
 func snapshot(contract map[string]any, f *Figures, bag map[string]any) map[string]any {
-	st := map[string]any{"id": f.SettlementID, "settlementAttributes": bag}
-	if f.ConsiderationID != "" {
-		st["considerationId"] = f.ConsiderationID
+	return snapshotOf(contract, []Entry{{SettlementID: f.SettlementID, ConsiderationID: nonEmpty(f.ConsiderationID), Bag: bag}})
+}
+
+// snapshotOf is the contract as /reconcile and /on_reconcile carry it, with
+// the given settlements: the payment, and any adjustments after it was
+// agreed.
+func snapshotOf(contract map[string]any, list []Entry) map[string]any {
+	settlements := make([]any, 0, len(list))
+	for _, e := range list {
+		st := map[string]any{"id": e.SettlementID, "settlementAttributes": e.Bag}
+		if e.ConsiderationID != nil {
+			st["considerationId"] = e.ConsiderationID
+		}
+		settlements = append(settlements, st)
 	}
 	return map[string]any{
 		"id":          str(contract["id"]),
 		"commitments": minimalCommitments(contract),
-		"settlements": []any{st},
+		"settlements": settlements,
 	}
+}
+
+// nonEmpty is s as a JSON value, or nil when it is empty.
+func nonEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// Adjustment is a refund made after the contract's payment was agreed (ION
+// Release 2 "Corrections"): its own settlement, with relatedSettlementId
+// naming the agreed payment and adjustmentType REFUND. The agreed payment is
+// not sent or paid again; the refunded amount is owed back (recoveryAmount).
+type Adjustment struct {
+	SettlementID        string  `json:"settlement_id"`
+	RelatedSettlementID string  `json:"related_settlement_id"`
+	Amount              float64 `json:"amount"`
+}
+
+// adjustments are the contract's refunds not yet reconciled while its
+// payment is agreed: each becomes an adjustment settlement.
+func adjustments(contract map[string]any) []Adjustment {
+	payment, pa := settlement.Of(contract)
+	if payment == nil {
+		return nil
+	}
+	switch str(pa["reconciliationStatus"]) {
+	case statusAgreed, "ADJUSTED":
+	default:
+		return nil
+	}
+	var out []Adjustment
+	for _, raw := range slice(contract["settlements"]) {
+		st := asMap(raw)
+		a := asMap(st["settlementAttributes"])
+		refund := asMap(a["refund"])
+		if refund == nil || refund["refundAmount"] != nil {
+			continue // not a refund settlement (an IONPayment's own refund record)
+		}
+		switch str(a["reconciliationStatus"]) {
+		case statusAgreed, "ADJUSTED", statusPending, stateMatched:
+			continue // agreed with the payment, or already in an exchange
+		}
+		if amt := round2(num(refund["amount"])); amt > 0 {
+			out = append(out, Adjustment{SettlementID: str(st["id"]), RelatedSettlementID: str(payment["id"]), Amount: amt})
+		}
+	}
+	return out
+}
+
+// adjustmentBag renders an adjustment as IONSettlementReconciliation: no new
+// order, commission or payout, the refund, and the same amount owed back.
+// f supplies the contract's currency, collector, accounts and order date.
+func adjustmentBag(adj Adjustment, f *Figures) map[string]any {
+	b := map[string]any{
+		"@context":            reconcileContext,
+		"@type":               reconcileType,
+		"collectedBy":         f.CollectedBy,
+		"currency":            f.Currency,
+		"orderAmount":         map[string]any{"value": 0.0},
+		"commission":          map[string]any{"value": 0.0},
+		"withholdingAmount":   map[string]any{"value": 0.0},
+		"refundAmount":        map[string]any{"value": adj.Amount},
+		"netPayable":          map[string]any{"value": 0.0},
+		"recoveryAmount":      map[string]any{"value": adj.Amount},
+		"relatedSettlementId": adj.RelatedSettlementID,
+		"adjustmentType":      "REFUND",
+		"breakup": []any{map[string]any{
+			"code": "RETURN", "includedIn": "REFUND", "amount": adj.Amount, "referenceId": adj.SettlementID,
+		}},
+		"settlementAccounts": func() []any {
+			if f.Accounts == nil {
+				return []any{}
+			}
+			return f.Accounts
+		}(),
+	}
+	if f.OrderDate != "" {
+		b["orderDate"] = f.OrderDate
+	}
+	return b
 }
 
 // minimalCommitments keeps what Beckn requires of each commitment: id,
@@ -244,31 +339,121 @@ var reconcileComponents = []struct{ key, code string }{
 	{"withholdingAmount", "WITHHOLDING_MISMATCH"},
 	{"refundAmount", "REFUND_MISMATCH"},
 	{"netPayable", "OTHER"}, // differs alone only when the arithmetic does
+	{"recoveryAmount", "ADJUSTMENT_MISMATCH"},
 }
 
 // compare answers a received bag with this participant's own figures: the
 // reply bag (own figures, with diffValue on each component that differs),
 // accord, and the dispute when they disagree.
 func compare(received map[string]any, own *Figures) (reply map[string]any, accord bool, dispute map[string]any) {
-	reply = own.bag()
+	return answer(received, own.bag())
+}
+
+// answer compares a received settlement's figures with this participant's
+// own (mine, which it copies): the reply (own figures, with diffValue on
+// each amount that differs), accord, and the dispute when they disagree. It
+// compares every amount, the currency, who collected the payment -- and so
+// which way the payout obligation runs -- and the breakup.
+func answer(received, mine map[string]any) (reply map[string]any, accord bool, dispute map[string]any) {
+	reply = copyBag(mine)
 	accord = true
 	var reasons []string
+	disagreeOn := func(code, field, reason string) {
+		if accord {
+			dispute = map[string]any{"code": code, "field": field}
+		}
+		accord = false
+		reasons = append(reasons, reason)
+	}
 	for _, c := range reconcileComponents {
 		theirs := num(asMap(received[c.key])["value"])
-		mine := num(asMap(reply[c.key])["value"])
-		if diff := round2(mine - theirs); diff != 0 {
-			asMap(reply[c.key])["diffValue"] = diff
-			if accord {
-				dispute = map[string]any{"code": c.code, "field": c.key}
+		own := num(asMap(reply[c.key])["value"])
+		if diff := round2(own - theirs); diff != 0 {
+			if m := asMap(reply[c.key]); m != nil {
+				m["diffValue"] = diff
+			} else {
+				reply[c.key] = map[string]any{"value": 0.0, "diffValue": diff}
 			}
-			accord = false
-			reasons = append(reasons, fmt.Sprintf("%s %v here, %v received", c.key, mine, theirs))
+			disagreeOn(c.code, c.key, fmt.Sprintf("%s %v here, %v received", c.key, own, theirs))
 		}
+	}
+	for _, k := range []string{"currency", "collectedBy"} {
+		if a, b := str(reply[k]), str(received[k]); a != b {
+			disagreeOn("OTHER", k, fmt.Sprintf("%s %q here, %q received", k, a, b))
+		}
+	}
+	for _, k := range []string{"relatedSettlementId", "adjustmentType"} {
+		if a, b := str(reply[k]), str(received[k]); a != b {
+			disagreeOn("ADJUSTMENT_MISMATCH", k, fmt.Sprintf("%s %q here, %q received", k, a, b))
+		}
+	}
+	if code, field, ok := breakupMismatch(reply["breakup"], received["breakup"]); ok {
+		disagreeOn(code, field, fmt.Sprintf("breakup entry %s differs", field))
 	}
 	if !accord {
 		dispute["description"] = strings.Join(reasons, "; ")
 	}
 	return reply, accord, dispute
+}
+
+// breakupMismatch finds the first breakup code on which two breakups differ
+// (its amount, effect or what it is included in), and the dispute code for
+// it: by what it explains -- the refund, withholding or commission -- or, for
+// an entry that changes netPayable on its own, ADJUSTMENT_MISMATCH. Tax
+// entries (PPN, PPH) give TAX_MISMATCH.
+func breakupMismatch(mine, theirs any) (code, field string, ok bool) {
+	type line struct {
+		code, includedIn string
+		amount, effect   float64
+	}
+	sum := func(v any) map[string]line {
+		out := map[string]line{}
+		for _, raw := range slice(v) {
+			b := asMap(raw)
+			k := str(b["code"]) + "/" + str(b["includedIn"])
+			l := out[k]
+			l.code, l.includedIn = str(b["code"]), str(b["includedIn"])
+			l.amount += num(b["amount"])
+			l.effect += num(b["effectOnNetPayable"])
+			out[k] = l
+		}
+		return out
+	}
+	a, b := sum(mine), sum(theirs)
+	keys := map[string]bool{}
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	for _, k := range sorted {
+		x, y := a[k], b[k]
+		if round2(x.amount-y.amount) == 0 && round2(x.effect-y.effect) == 0 {
+			continue
+		}
+		l := x
+		if l.code == "" {
+			l = y
+		}
+		switch {
+		case l.code == "PPN" || l.code == "PPH":
+			return "TAX_MISMATCH", l.code, true
+		case l.includedIn == "REFUND":
+			return "REFUND_MISMATCH", l.code, true
+		case l.includedIn == "WITHHOLDING":
+			return "WITHHOLDING_MISMATCH", l.code, true
+		case l.includedIn == "COMMISSION":
+			return "COMMISSION_MISMATCH", l.code, true
+		}
+		return "ADJUSTMENT_MISMATCH", l.code, true
+	}
+	return "", "", false
 }
 
 // Dispute codes for a contract or settlement this participant cannot match.
@@ -302,4 +487,32 @@ func normalizeBasis(basis string) string {
 		return "AFTER_RETURN_WINDOW"
 	}
 	return basis
+}
+
+// adjustmentOf is the refund settlement id of a contract as an adjustment of
+// its agreed payment, and the refund settlement's own state. ok is false when
+// the contract has no refund settlement with that id. RelatedSettlementID is
+// empty while the payment is not agreed.
+func adjustmentOf(contract map[string]any, id string) (Adjustment, string, bool) {
+	payment, pa := settlement.Of(contract)
+	for _, raw := range slice(contract["settlements"]) {
+		st := asMap(raw)
+		if str(st["id"]) != id {
+			continue
+		}
+		a := asMap(st["settlementAttributes"])
+		refund := asMap(a["refund"])
+		if refund == nil {
+			return Adjustment{}, "", false
+		}
+		adj := Adjustment{SettlementID: id, Amount: round2(num(refund["amount"]))}
+		if payment != nil {
+			switch str(pa["reconciliationStatus"]) {
+			case statusAgreed, "ADJUSTED":
+				adj.RelatedSettlementID = str(payment["id"])
+			}
+		}
+		return adj, str(a["reconciliationStatus"]), true
+	}
+	return Adjustment{}, "", false
 }

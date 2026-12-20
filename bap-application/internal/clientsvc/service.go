@@ -407,7 +407,7 @@ func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformanc
 			"resources": []map[string]interface{}{resource},
 			"offer":     offer,
 			"commitmentAttributes": map[string]interface{}{
-				ldContext:    "https://schema.ion.id/release1/schema/extension/trade/TradeCommitment/v1/context.jsonld",
+				ldContext:    "https://schema.ion.id/release2/schema/extension/trade/TradeCommitment/v1/context.jsonld",
 				"@type":      "ion:IONTradeCommitment",
 				"lineId":     fmt.Sprintf("LINE-%03d", i+1),
 				"resourceId": item.ResourceID,
@@ -423,7 +423,7 @@ func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformanc
 				"id":         providerID,
 				"descriptor": map[string]interface{}{"name": providerName},
 				"participantAttributes": map[string]interface{}{
-					ldContext: "https://schema.ion.id/release1/schema/extension/trade/TradeProvider/v1/context.jsonld",
+					ldContext: "https://schema.ion.id/release2/schema/extension/trade/TradeProvider/v1/context.jsonld",
 					"@type":   "ion:IONTradeProvider",
 					"id":      providerID,
 					"descriptor": map[string]interface{}{
@@ -449,7 +449,7 @@ func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformanc
 				"status":        map[string]interface{}{"code": "PENDING"},
 				"commitmentIds": commitmentIDs,
 				"performanceAttributes": map[string]interface{}{
-					ldContext:                   "https://schema.ion.id/release1/schema/extension/trade/TradePerformance/v1/context.jsonld",
+					ldContext:                   "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
 					"@type":                     "ion:IONTradePerformance",
 					"supportedPerformanceModes": []string{"DELIVERY"},
 					"deliveryDetails": map[string]interface{}{
@@ -533,7 +533,7 @@ func hasJSONItems(raw json.RawMessage) bool {
 // fields like price.applicableQuantity.minValue that the CDS uses but the adapter does not.
 func sanitizeOfferAttributes(raw json.RawMessage) map[string]interface{} {
 	const (
-		offerCtx  = "https://schema.ion.id/release1/schema/extension/trade/TradeOffer/v1/context.jsonld"
+		offerCtx  = "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld"
 		offerType = "ion:IONTradeOffer"
 	)
 
@@ -1401,7 +1401,7 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 		"commitmentIds": ids,
 		"status":        map[string]interface{}{"code": "Return_Initiated", "name": "Return requested"},
 		"performanceAttributes": map[string]interface{}{
-			ldContext:                   "https://schema.ion.id/release1/schema/extension/trade/TradePerformance/v1/context.jsonld",
+			ldContext:                   "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
 			"@type":                     "ion:IONTradePerformance",
 			"type":                      "RETURN",
 			"supportedPerformanceModes": []string{"DELIVERY"},
@@ -1605,7 +1605,7 @@ func setCancellation(contract map[string]interface{}, reasonCode string, commitm
 	attrs := asObj(contract["contractAttributes"])
 	if attrs == nil {
 		attrs = map[string]interface{}{
-			ldContext: "https://schema.ion.id/release1/schema/extension/trade/TradeContract/v1/context.jsonld",
+			ldContext: "https://schema.ion.id/release2/schema/extension/trade/TradeContract/v1/context.jsonld",
 			"@type":   "ion:IONTradeContract",
 		}
 		contract["contractAttributes"] = attrs

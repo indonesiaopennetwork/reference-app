@@ -23,7 +23,7 @@ const declared = `{
   "consideration": [{"id": "price-1", "considerationAttributes": {"totalAmount": 98900,
     "breakup": [{"type": "BASE_PRICE", "amount": 89000}, {"type": "TAX", "amount": 9900}]}}],
   "settlements": [{"id": "settlement-1", "settlementAttributes": {
-    "@context": "https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld",
+    "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
     "@type": "ion:IONSettlementReconciliation",
     "status": "PENDING", "currency": "IDR",
     "finderFee": {"feeType": "PERCENT", "feeValue": 3, "appliesTo": "ITEM_TOTAL"},
@@ -150,7 +150,7 @@ func TestALegacyContextIsReplaced(t *testing.T) {
 	contract := map[string]any{"settlements": []any{
 		map[string]any{"id": "settlement-1", "settlementAttributes": map[string]any{"@context": legacy, "@type": Type}},
 		map[string]any{"id": "refund-1", "settlementAttributes": map[string]any{
-			"@context": "https://schema.ion.id/release1/schema/extension/trade/TradeSettlement/v1/context.jsonld",
+			"@context": "https://schema.ion.id/release2/schema/extension/trade/TradeSettlement/v1/context.jsonld",
 			"@type":    "ion:IONTradeSettlement", "refund": map[string]any{"amount": 10.0}}},
 	}}
 	CurrentContext(contract)

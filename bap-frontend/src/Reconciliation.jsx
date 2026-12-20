@@ -79,6 +79,14 @@ function Json({ value }) {
   );
 }
 
+// messageTitle names a stored message by its action and phase, and whether
+// this app sent it.
+function messageTitle(t, payload, mine) {
+  const m = parse(payload);
+  const what = m?.context?.action ? `/${m.context.action} ${m.message?.phase || (m.error ? 'error' : '')}`.trim() : (mine ? t('Proposal') : t('Answer'));
+  return `${what} · ${mine ? t('sent') : t('received')}`;
+}
+
 function BatchRow({ b }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -93,6 +101,9 @@ function BatchRow({ b }) {
         <span className={`text-[10px] font-bold uppercase tracking-widest ${sent ? 'text-cyan-300' : 'text-slate-400'}`}>{sent ? t('Sent') : t('Received')}</span>
         <span className="font-mono text-xs text-slate-300 truncate max-w-[20rem]" title={t('Exchange (transactionId); this app calls it {id}', { id: b.id })}>{b.transaction_id || b.id}</span>
         <Badge status={b.status} />
+        {b.order_date && <span className="text-xs text-slate-400">{t('orders of {date}', { date: b.order_date })}</span>}
+        {b.step && <span className={`text-xs ${b.undelivered ? 'text-rose-300' : 'text-slate-400'}`}>{t(b.step)}</span>}
+        {b.waiting_for_final && <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold border bg-cyan-500/15 text-cyan-300 border-cyan-500/30">{t('Waiting for final')}</span>}
         <span className="text-xs text-slate-500">{count === 1 ? t('1 contract') : t('{count} contracts', { count })}</span>
         {answered.agreedCount != null && (
           <span className="text-xs">
@@ -111,15 +122,15 @@ function BatchRow({ b }) {
       {open && (
         <div className="px-5 pb-5 space-y-3">
           <AnswerSummary request={b.request_payload} response={b.response_payload} />
-          <BatchSettlements request={b.request_payload} response={b.response_payload} sent={sent} />
+          <BatchSettlements request={b.request_payload} response={b.response_payload} sent={sent} final={b.phase === 'FINAL'} />
           {answered.totalNetPayable != null && claimed.totalNetPayable != null && answered.totalNetPayable !== claimed.totalNetPayable && (
             <p className="text-xs text-rose-300">
               {t('The answer computes {amount} to the seller', { amount: rupiah(answered.totalNetPayable) })}
             </p>
           )}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {[[sent ? t('/reconcile sent') : t('/reconcile received'), b.request_payload],
-              [sent ? t('/on_reconcile received') : t('/on_reconcile sent'), b.response_payload]].map(([title, p]) => (
+            {[[messageTitle(t, b.request_payload, sent), b.request_payload],
+              [messageTitle(t, b.response_payload, !sent), b.response_payload]].map(([title, p]) => (
               <div key={title} className="rounded-xl border border-white/[0.07] bg-slate-950/60 overflow-hidden">
                 <p className="px-3 py-2 text-[11px] font-semibold text-slate-400 border-b border-white/[0.06]">{title}</p>
                 <Json value={p} />
@@ -212,7 +223,7 @@ function BppCard({ v, onSend, sending, visible }) {
                         {c.selectable && (
                           <input type="checkbox" className="accent-cyan-500 cursor-pointer"
                             checked={sel.isTicked(c)} onChange={() => sel.toggle(c)}
-                            title={t('Include in the next /reconcile')} />
+                            title={t('Include in the next proposal')} />
                         )}
                       </td>
                       <td className="px-3 py-2 font-mono text-slate-400" title={c.transaction_id}>{c.transaction_id.slice(0, 8)}…</td>
@@ -244,7 +255,7 @@ function BppCard({ v, onSend, sending, visible }) {
 
       <p className="px-5 pt-3 pb-2 text-[11px] font-bold uppercase tracking-widest text-slate-500 border-t border-white/[0.06]">{t('Batches')}</p>
       {v.batches.length === 0
-        ? <p className="px-5 pb-4 text-xs text-slate-500">{t('No /reconcile exchanged with this seller yet.')}</p>
+        ? <p className="px-5 pb-4 text-xs text-slate-500">{t('No reconciliation exchanged with this seller yet.')}</p>
         : v.batches.map(b => <BatchRow key={b.id} b={b} />)}
     </section>
   );
@@ -320,7 +331,8 @@ export default function Reconciliation() {
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
-      setNotice(t('Sent {id}', { id: body.batch?.id }));
+      const ids = (body.batches?.length ? body.batches : [body.batch]).filter(Boolean).map(b => b.order_date ? `${b.id} (${b.order_date})` : b.id);
+      setNotice(t('Sent {id}', { id: ids.join(', ') }));
     } catch (e) {
       setError(e.message);
     } finally {
@@ -340,7 +352,7 @@ export default function Reconciliation() {
         <Landmark className="w-6 h-6 text-cyan-400" />
         <div>
           <h1 className="text-xl font-bold text-white">{t('Reconciliation')}</h1>
-          <p className="text-xs text-slate-400">{t('Settlement with each seller: payments held at the PJP, /reconcile batches either way, and what agreed contracts release')}</p>
+          <p className="text-xs text-slate-400">{t('Settlement with each seller: payments held at the PJP, reconciliation started by either side, and what agreed contracts release')}</p>
         </div>
         <div className="ml-auto flex items-center gap-2">
           <LanguageToggle />
@@ -370,7 +382,7 @@ export default function Reconciliation() {
           {(np || from || to) && (
             <button onClick={() => { setNp(''); setFrom(''); setTo(''); }} className="text-xs text-slate-400 hover:text-white px-3 py-1.5 rounded-lg border border-white/10">{t('Clear filters')}</button>
           )}
-          <p className="text-[11px] text-slate-500 basis-full">{t('Each seller gets its own /reconcile. Tick any due or disputed contracts that match the filters; they go out together as a new batch.')}</p>
+          <p className="text-[11px] text-slate-500 basis-full">{t('Each seller gets its own proposal, one per order date. Tick any due or disputed contracts that match the filters; they go out together.')}</p>
         </div>
       )}
 

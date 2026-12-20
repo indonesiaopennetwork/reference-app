@@ -1,11 +1,12 @@
 // Package reconcilesvc is the BAP side of ION settlement reconciliation (ION
-// Release 1 core/api/v2.0.0/ion-additional.yaml in ion-specs). Either
-// participant may send /reconcile: this BAP answers a BPP's /reconcile by
-// checking each contract's figures against its own copy, sends its own
-// /reconcile for contracts that are due, and applies the BPP's /on_reconcile.
-// The buyer's payment is held at the PJP; once both sides agree a contract
-// (accord true) SEAM has the PJP pay it out, reading the agreement from the
-// message log -- nothing about the payout is recorded here.
+// Release 2 core/api/v2.0.0/ion-additional.yaml in ion-specs; see
+// exchange.go). The BAP always sends /reconcile and receives /on_reconcile:
+// it proposes its figures for contracts that are due (PROPOSE), answers a
+// BPP's proposal with its own figures (RESPOND), and finalises an exchange it
+// started once the BPP agrees (FINAL). Only FINAL makes a settlement agreed.
+// The buyer's payment is held at the PJP; once a settlement is agreed SEAM
+// has the PJP pay it out, reading the agreement from the message log --
+// nothing about the payout is recorded here.
 package reconcilesvc
 
 import (
@@ -36,10 +37,25 @@ const (
 	actionReconcile   = dbsqlc.BecknAction("reconcile")
 	actionOnReconcile = dbsqlc.BecknAction("on_reconcile")
 
-	// Batch directions: INBOUND is a /reconcile a BPP sent, OUTBOUND one this
-	// BAP sent.
+	// Exchange directions: INBOUND is an exchange a BPP started (its
+	// /on_reconcile PROPOSE), OUTBOUND one this BAP started (its /reconcile
+	// PROPOSE).
 	directionInbound  = "INBOUND"
 	directionOutbound = "OUTBOUND"
+
+	// selfRole is this participant's role: the BAP sends /reconcile and
+	// receives /on_reconcile.
+	selfRole = RoleBAP
+
+	// Delivery states of a stored message.
+	deliverySending  = "SENDING"
+	deliverySent     = "SENT"
+	deliveryFailed   = "FAILED"
+	deliveryReceived = "RECEIVED"
+
+	// deliveryAttempts is how often a message is tried before it is left
+	// FAILED (to be resent with the same identity by the next send).
+	deliveryAttempts = 3
 )
 
 // defaultTerms are the payout terms assumed for a contract whose seller
@@ -72,10 +88,13 @@ type Service struct {
 	cfg        *config.Config
 	lh         *logharbour.Logger
 	httpClient *http.Client
+	// retryDelays are the waits between delivery attempts.
+	retryDelays []time.Duration
 }
 
 func NewService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *Service {
-	return &Service{pool: pool, cfg: cfg, lh: lh, httpClient: &http.Client{Timeout: 60 * time.Second}}
+	return &Service{pool: pool, cfg: cfg, lh: lh, httpClient: &http.Client{Timeout: 60 * time.Second},
+		retryDelays: []time.Duration{2 * time.Second, 5 * time.Second}}
 }
 
 // Context is a Beckn context.
@@ -95,14 +114,21 @@ type Context struct {
 	NetworkID     string `json:"networkId"`
 }
 
-// Request is an inbound /reconcile or /on_reconcile.
+// Request is an inbound /on_reconcile (ION Release 2), as the API docs
+// show it.
 type Request struct {
 	Context Context `json:"context"`
 	Message struct {
-		// On /on_reconcile, the BPP's batch verdict (e.g. AGREED, DISPUTED).
-		ReconciliationStatus string `json:"reconciliationStatus"`
-		SettlementDate       string `json:"settlementDate" format:"date"`
-		// Contracts with their settlements[0].settlementAttributes figures
+		SettlementDate string `json:"settlementDate" format:"date"`
+		// The batch's order date (Asia/Jakarta); every settlement has it.
+		OrderDate string `json:"orderDate" format:"date"`
+		Phase     string `json:"phase" enums:"PROPOSE,RESPOND,FINAL"`
+		// Who started the current proposal sequence.
+		InitiatedBy string `json:"initiatedBy" enums:"BAP,BPP"`
+		// The message a RESPOND or FINAL answers.
+		InReplyToMessageID   string `json:"inReplyToMessageId,omitempty"`
+		ReconciliationStatus string `json:"reconciliationStatus" enums:"PENDING,DISPUTED,AGREED"`
+		// Contracts with their settlements' settlementAttributes figures
 		// (orderAmount, commission, withholding, refund, netPayable, accord,
 		// dispute, ...).
 		Contracts         []any          `json:"contracts" swaggertype:"array,object"`
@@ -110,14 +136,30 @@ type Request struct {
 	} `json:"message"`
 }
 
-// Verdict is one contract's outcome, as stored on the batch.
+// Verdict is one contract's outcome, as stored on the batch. Accord is true
+// only once the settlement is agreed (FINAL); Matched when both sides'
+// figures match and the FINAL is still to come.
 type Verdict struct {
 	ContractID   string         `json:"contractId"`
 	SettlementID string         `json:"settlementId"`
 	Accord       bool           `json:"accord"`
+	Matched      bool           `json:"matched,omitempty"`
 	Dispute      map[string]any `json:"dispute,omitempty"`
 	NetPayable   float64        `json:"netPayable"`
 	Commission   float64        `json:"commission"`
+}
+
+// verdicts are the per-settlement outcomes of an answer. final: the
+// settlements are agreed (FINAL), not only matched.
+func verdicts(list []Entry, final bool) []Verdict {
+	out := make([]Verdict, 0, len(list))
+	for _, e := range list {
+		matched := accepted(e.Bag)
+		out = append(out, Verdict{ContractID: e.ContractID, SettlementID: e.SettlementID,
+			Accord: matched && final, Matched: matched && !final, Dispute: asMap(e.Bag["dispute"]),
+			NetPayable: num(asMap(e.Bag["netPayable"])["value"]), Commission: num(asMap(e.Bag["commission"])["value"])})
+	}
+	return out
 }
 
 // stored is this BAP's latest copy of a contract.
@@ -125,159 +167,6 @@ type stored struct {
 	txnID    uuid.UUID
 	id       string
 	contract map[string]any
-}
-
-// Process answers a BPP's /reconcile: each settlement's figures against this
-// BAP's own copy, accord per settlement, the answer recorded in the
-// exchange's batch (one per transactionId), and each contract's own outcome
-// stamped on a new snapshot (settlementOutcome) -- then /on_reconcile.
-func (s *Service) Process(ctx context.Context, raw []byte) error {
-	var req Request
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return fmt.Errorf("invalid reconcile: %w", err)
-	}
-	m := req.Message
-	batchTxn, _ := uuid.Parse(req.Context.TransactionID)
-	msgID, _ := uuid.Parse(req.Context.MessageID)
-	s.logMessage(ctx, messageLog{txn: batchTxn, msgID: msgID, action: actionReconcile, dir: dbsqlc.MessageDirectionINBOUND,
-		url: "/api/webhook/reconcile", context: req.Context, payload: raw})
-
-	replies := make([]any, 0, len(m.Contracts))
-	verdicts := make([]Verdict, 0, len(m.Contracts))
-	type stamp struct {
-		st     stored
-		ids    []string
-		status string
-	}
-	var stamps []stamp
-	// Contracts whose settlement window hasn't passed here are answered
-	// accord false, CodeBeforeWindow: pending, reconciled once due.
-	// RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW only lets this BAP send early.
-	early := map[string]string{}
-	if list, err := s.Contracts(ctx, req.Context.BppID, time.Now().UTC()); err == nil {
-		for _, d := range list {
-			if reason, ok := beforeWindow(d); ok {
-				early[d.ContractID] = reason
-			}
-		}
-	}
-	for _, rawC := range m.Contracts {
-		c := asMap(rawC)
-		first := asMap(firstOf(slice(c["settlements"])))
-		received := asMap(first["settlementAttributes"])
-		v := Verdict{ContractID: str(c["id"]), SettlementID: str(first["id"])}
-		bag, own, f := s.verify(ctx, c, received, v.SettlementID, m.SettlementDate)
-		if reason, tooEarly := early[v.ContractID]; tooEarly && own != nil {
-			bag["accord"] = false
-			delete(bag, "dueDate")
-			bag["dispute"] = map[string]any{"code": CodeBeforeWindow, "description": reason}
-		}
-		v.Accord, _ = bag["accord"].(bool)
-		v.Dispute = asMap(bag["dispute"])
-		v.NetPayable = num(asMap(bag["netPayable"])["value"])
-		v.Commission = num(asMap(bag["commission"])["value"])
-		replies = append(replies, reply(c, v.SettlementID, first["considerationId"], bag))
-		verdicts = append(verdicts, v)
-		if own != nil {
-			stamps = append(stamps, stamp{*own, append([]string{f.SettlementID}, f.RefundSettlementIDs...),
-				settlementOutcome(v.Accord, str(v.Dispute["code"]))})
-		}
-	}
-	computed := summaryOf(s.cfg.BapID, req.Context.BppID, m.SettlementDate, replies)
-	status := computed.status()
-	on := map[string]any{"context": s.replyContext(req.Context), "message": map[string]any{
-		"settlementDate": m.SettlementDate, "reconciliationStatus": status,
-		"contracts": replies, "settlementSummary": computed,
-	}}
-	body, _ := json.Marshal(on)
-
-	claimed, _ := json.Marshal(m.SettlementSummary)
-	comp, _ := json.Marshal(computed)
-	vj, _ := json.Marshal(verdicts)
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(ctx) //nolint:errcheck
-	// The exchange's batch: the one this transactionId already has, or a new
-	// one named after the BPP that started it.
-	var id string
-	if err := tx.QueryRow(ctx, `SELECT id FROM reconciliations WHERE direction = $1 AND transaction_id = $2`,
-		directionInbound, req.Context.TransactionID).Scan(&id); err != nil {
-		id = reconciliationID(time.Now().UTC(), firstNonEmpty(req.Context.SenderID, req.Context.BppID), s.idTaken(ctx))
-	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO reconciliations (id, direction, bpp_id, settlement_date, status, claimed_summary, computed_summary,
-		                             contracts, request_message_id, request_payload, response_payload, transaction_id)
-		VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, claimed_summary = EXCLUDED.claimed_summary,
-		    computed_summary = EXCLUDED.computed_summary, contracts = EXCLUDED.contracts,
-		    request_message_id = EXCLUDED.request_message_id,
-		    request_payload = EXCLUDED.request_payload, response_payload = EXCLUDED.response_payload, updated_at = NOW()`,
-		id, directionInbound, req.Context.BppID, m.SettlementDate, status, claimed, comp, vj, msgID, raw, body, req.Context.TransactionID); err != nil {
-		return fmt.Errorf("record reconciliation: %w", err)
-	}
-	for _, st := range stamps {
-		if err := stampOwn(ctx, tx, st.st, st.ids, id, st.status); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return err
-	}
-
-	respBody, sendErr := s.post(ctx, "on_reconcile", body)
-	s.logMessage(ctx, messageLog{txn: batchTxn, msgID: msgID, action: actionOnReconcile, dir: dbsqlc.MessageDirectionOUTBOUND,
-		url: s.cfg.BapCallerURL + "/on_reconcile", context: req.Context, payload: body, response: respBody, err: sendErr})
-	if sendErr != nil {
-		e := sendErr.Error()
-		_, _ = s.pool.Exec(ctx, `UPDATE reconciliations SET error_message = $2, updated_at = NOW() WHERE id = $1`, id, e)
-	}
-	return sendErr
-}
-
-// verify answers one received contract: the reply bag with accord, and --
-// when this BAP holds the contract and can judge it -- its copy and figures.
-// A settlement already agreed is agreed again, with nothing to record: it is
-// never paid twice.
-func (s *Service) verify(ctx context.Context, c, received map[string]any, settlementID, settlementDate string) (map[string]any, *stored, *Figures) {
-	own, err := s.latest(ctx, s.pool, str(c["id"]))
-	if err != nil {
-		return disagree(received, codeMissingContract, "the buyer app has no record of this contract"), nil, nil
-	}
-	f, err := contractFigures(own.contract, s.terms())
-	if err != nil || f.SettlementID != settlementID {
-		return disagree(received, codeMissingSettlement, fmt.Sprintf("settlement %s is not this contract's payment", settlementID)), nil, nil
-	}
-	var createdAt *time.Time
-	if s.pool.QueryRow(ctx, `SELECT min(created_at) FROM contract_snapshots WHERE transaction_id = $1`, own.txnID).Scan(&createdAt) == nil && createdAt != nil {
-		f.OrderDate = settlement.OrderDate(*createdAt)
-	}
-	bag, accord, dispute := compare(received, f)
-	bag["accord"] = accord
-	if accord {
-		bag["dueDate"] = dueDate(settlementDate)
-	} else {
-		bag["dispute"] = dispute
-	}
-	if st := str(asMap(asMap(paymentOf(own.contract))["settlementAttributes"])["reconciliationStatus"]); (st == "AGREED" || st == "ADJUSTED") && accord {
-		return bag, nil, nil // agreed before: agreed again, not paid again
-	}
-	return bag, own, f
-}
-
-// reply is a received contract with its settlement replaced by the answer.
-func reply(c map[string]any, settlementID string, considerationID any, bag map[string]any) map[string]any {
-	out := map[string]any{}
-	for k, v := range c {
-		out[k] = v
-	}
-	st := map[string]any{"id": settlementID, "settlementAttributes": bag}
-	if considerationID != nil {
-		st["considerationId"] = considerationID
-	}
-	out["settlements"] = []any{st}
-	return out
 }
 
 // DueContract is one of this BAP's contracts with a BPP whose settlement is
@@ -305,12 +194,52 @@ type DueContract struct {
 	BasisEvent string     `json:"basis_event"`
 	DueAt      *time.Time `json:"due_at" format:"date-time" extensions:"x-nullable"`
 	Due        bool       `json:"due"`
+	// Adjustments are refunds made after the payment was agreed, reconciled
+	// as settlements of their own. AdjustmentOnly: the payment is agreed and
+	// only these remain.
+	Adjustments    []Adjustment `json:"adjustments,omitempty"`
+	AdjustmentOnly bool         `json:"adjustment_only,omitempty"`
 	*Figures
 
 	own stored
 	// windowDue: the settlement window has passed (Due before
 	// RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false makes everything due).
 	windowDue bool
+}
+
+// entries are the settlements d sends in a PROPOSE: the payment with this
+// participant's figures (unless it is agreed already) and each adjustment.
+func (d DueContract) entries() []Entry {
+	var out []Entry
+	if !d.AdjustmentOnly {
+		out = append(out, Entry{ContractID: d.ContractID, SettlementID: d.SettlementID,
+			ConsiderationID: nonEmpty(d.ConsiderationID), Bag: d.Figures.bag()})
+	}
+	for _, a := range d.Adjustments {
+		b := adjustmentBag(a, d.Figures)
+		b["dueDate"] = settlement.Date(time.Now())
+		out = append(out, Entry{ContractID: d.ContractID, SettlementID: a.SettlementID, Bag: b})
+	}
+	return out
+}
+
+// proposal is d as a PROPOSE carries it.
+func (d DueContract) proposal() map[string]any {
+	return snapshotOf(d.own.contract, d.entries())
+}
+
+// settlementIDs are the settlements d's proposal covers: the payment and its
+// pre-payout refunds, unless the payment is agreed already, and any
+// adjustments.
+func (d DueContract) settlementIDs() []string {
+	var ids []string
+	if !d.AdjustmentOnly {
+		ids = append([]string{d.SettlementID}, d.RefundSettlementIDs...)
+	}
+	for _, a := range d.Adjustments {
+		ids = append(ids, a.SettlementID)
+	}
+	return ids
 }
 
 // Contracts lists this BAP's contracts whose settlement is not yet agreed
@@ -354,7 +283,9 @@ func (s *Service) Contracts(ctx context.Context, bppID string, now time.Time) ([
 			continue
 		}
 		d.Figures.Accounts = settlement.Allocate(withAccount(d.Figures.Accounts, s.account()), "BAP", s.cfg.BapID, d.Commission)
-		d.windowDue = d.Due
+		if !d.AdjustmentOnly {
+			d.windowDue = d.Due
+		}
 		if s.cfg.ReconcileBeforeWindow { // RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false
 			d.Due = true
 		}
@@ -378,7 +309,8 @@ func (s *Service) Contracts(ctx context.Context, bppID string, now time.Time) ([
 }
 
 // assess fills d's figures and due time; false when there is nothing to
-// reconcile (no payment, or it is pending in a batch or already agreed).
+// reconcile: no payment, or it is in an exchange (PENDING, or MATCHED and
+// waiting for the FINAL), or it is agreed with no refund since.
 func assess(d *DueContract, deliveredAt *time.Time, snapAt, now time.Time) bool {
 	payment := paymentOf(d.own.contract)
 	if payment == nil {
@@ -386,7 +318,25 @@ func assess(d *DueContract, deliveredAt *time.Time, snapAt, now time.Time) bool 
 	}
 	pa := asMap(payment["settlementAttributes"])
 	switch status := str(pa["reconciliationStatus"]); status {
-	case "PENDING", "AGREED", "ADJUSTED":
+	case statusAgreed, "ADJUSTED":
+		// Agreed: never reconciled again. A refund made since is an
+		// adjustment settlement of its own, due at once.
+		adj := adjustments(d.own.contract)
+		if len(adj) == 0 {
+			return false
+		}
+		f, err := contractFigures(d.own.contract, defaultTerms)
+		if err != nil {
+			return false
+		}
+		if d.CreatedAt != nil {
+			f.OrderDate = settlement.OrderDate(*d.CreatedAt)
+		}
+		d.Figures, d.Adjustments, d.AdjustmentOnly = f, adj, true
+		d.ReconciliationStatus = status
+		d.BasisEvent, d.Due, d.windowDue = "refunded after agreement", true, true
+		return true
+	case statusPending, stateMatched:
 		return false
 	default:
 		d.ReconciliationStatus = status
@@ -452,11 +402,14 @@ func termDue(t settlement.Term, paidAt, deliveredAt *time.Time, cancelled bool, 
 	return event, at.Add(window), true
 }
 
-// Send sends this BAP's /reconcile to a BPP: the selected contracts, or by
+// Send proposes this BAP's figures to a BPP: the selected contracts, or by
 // default the unresolved settlements of an exchange this BAP started (again
-// in that exchange: same transactionId, new messageId) or else every
-// contract with it due now; see choose.
-func (s *Service) Send(ctx context.Context, bppID string, selected []string) (*BatchView, error) {
+// in that exchange) or else every contract with it due now; see choose. One
+// PROPOSE goes out per order date, each its own exchange. Messages of earlier
+// exchanges that were not delivered are sent again first, unchanged.
+func (s *Service) Send(ctx context.Context, bppID string, selected []string) ([]*BatchView, error) {
+	s.resendUndelivered(ctx, bppID)
+
 	now := time.Now().UTC()
 	all, err := s.Contracts(ctx, bppID, now)
 	if err != nil {
@@ -468,44 +421,86 @@ func (s *Service) Send(ctx context.Context, bppID string, selected []string) (*B
 			due = append(due, d)
 		}
 	}
-	id, due := choose(due, s.cfg.BapID, selected)
+	resendID, due := choose(due, s.cfg.BapID, selected)
 	if len(due) == 0 {
 		return nil, ErrNothingDue
 	}
-	// The BPP's URI, from any order with it that has one recorded.
 	bppURI := ""
 	for _, d := range all {
 		if bppURI == "" {
 			bppURI = d.BppURI
 		}
 	}
-	date := now.Format("2006-01-02")
-	txnID := ""
-	if id != "" {
-		_ = s.pool.QueryRow(ctx, `SELECT COALESCE(transaction_id, '') FROM reconciliations WHERE id = $1`, id).Scan(&txnID)
-	} else {
+	var batches []*BatchView
+	var sendErr error
+	for _, group := range byOrderDate(due) {
+		b, err := s.propose(ctx, bppID, bppURI, resendID, group, all, now)
+		if b != nil {
+			batches = append(batches, b)
+		}
+		if err != nil {
+			if b == nil {
+				return batches, err
+			}
+			sendErr = err
+		}
+		resendID = "" // only one order date can continue the earlier exchange
+	}
+	return batches, sendErr
+}
+
+// byOrderDate splits contracts into one group per order date, oldest first.
+func byOrderDate(due []DueContract) [][]DueContract {
+	groups := map[string][]DueContract{}
+	for _, d := range due {
+		groups[d.OrderDate] = append(groups[d.OrderDate], d)
+	}
+	dates := make([]string, 0, len(groups))
+	for d := range groups {
+		dates = append(dates, d)
+	}
+	sort.Strings(dates)
+	out := make([][]DueContract, 0, len(dates))
+	for _, d := range dates {
+		out = append(out, groups[d])
+	}
+	return out
+}
+
+// propose sends one PROPOSE for contracts of one order date: in the exchange
+// resendID when it continues one of the same order date (referencing its last
+// response), otherwise in a new exchange.
+func (s *Service) propose(ctx context.Context, bppID, bppURI, resendID string, due, all []DueContract, now time.Time) (*BatchView, error) {
+	orderDate := due[0].OrderDate
+	date := settlement.Date(now)
+	id, txnID, inReplyTo := "", "", ""
+	if resendID != "" {
+		var exOrderDate string
+		if s.pool.QueryRow(ctx, `SELECT COALESCE(transaction_id, ''), COALESCE(order_date::text, '') FROM reconciliations WHERE id = $1`,
+			resendID).Scan(&txnID, &exOrderDate) == nil && exOrderDate == orderDate {
+			id = resendID
+			_ = s.pool.QueryRow(ctx, `
+				SELECT message_id FROM reconciliation_messages
+				 WHERE reconciliation_id = $1 AND direction = $2 AND phase = $3
+				 ORDER BY created_at DESC LIMIT 1`, id, directionInbound, PhaseRespond).Scan(&inReplyTo)
+		} else {
+			txnID = ""
+		}
+	}
+	if id == "" {
 		id = reconciliationID(now, s.cfg.BapID, s.idTaken(ctx))
 	}
-	batchTxn, err := uuid.Parse(txnID)
-	if err != nil {
-		batchTxn = uuid.New()
+	if txnID == "" {
+		txnID = uuid.New().String()
 	}
 	contracts := make([]any, 0, len(due))
 	for _, d := range due {
-		contracts = append(contracts, snapshot(d.own.contract, d.Figures, d.Figures.bag()))
+		contracts = append(contracts, d.proposal())
 	}
 	summary := summaryOf(s.cfg.BapID, bppID, date, contracts)
 	summary.OrderDayCounts = s.orderDayCounts(ctx, bppID, due, all)
-	msgID := uuid.New()
-	rc := Context{
-		Version: "2.0.0", Action: "reconcile", Timestamp: now.Format(time.RFC3339),
-		MessageID: msgID.String(), TransactionID: batchTxn.String(),
-		BapID: s.cfg.BapID, BapURI: s.cfg.BapURI, BppID: bppID, BppURI: bppURI,
-		SenderID: s.cfg.BapID, ReceiverID: bppID, TTL: "PT30S", NetworkID: s.cfg.NetworkID,
-	}
-	body, _ := json.Marshal(map[string]any{"context": rc, "message": map[string]any{
-		"settlementDate": date, "contracts": contracts, "settlementSummary": summary,
-	}})
+	ex := exchange{id: id, txnID: txnID, bppID: bppID, bppURI: bppURI, initiatedBy: selfRole, orderDate: orderDate}
+	msgID, body := s.build(ex, PhasePropose, inReplyTo, statusPending, date, contracts, summary)
 	sj, _ := json.Marshal(summary)
 
 	tx, err := s.pool.Begin(ctx)
@@ -515,17 +510,23 @@ func (s *Service) Send(ctx context.Context, bppID string, selected []string) (*B
 	defer tx.Rollback(ctx) //nolint:errcheck
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO reconciliations (id, direction, bpp_id, settlement_date, status, claimed_summary,
-		                             request_message_id, request_payload, transaction_id)
-		VALUES ($1, $2, $3, $4::date, 'SENDING', $5, $6, $7, $8)
+		                             request_message_id, request_payload, transaction_id,
+		                             phase, initiated_by, order_date, last_message_id)
+		VALUES ($1, $2, $3, $4::date, 'SENDING', $5, $6, $7, $8, $9, $10, $11::date, $12)
 		ON CONFLICT (id) DO UPDATE SET status = 'SENDING', settlement_date = EXCLUDED.settlement_date,
-		    claimed_summary = EXCLUDED.claimed_summary, request_message_id = EXCLUDED.request_message_id,
-		    request_payload = EXCLUDED.request_payload, transaction_id = EXCLUDED.transaction_id,
-		    error_message = NULL, updated_at = NOW()`,
-		id, directionOutbound, bppID, date, sj, msgID, body, batchTxn.String()); err != nil {
+		    claimed_summary = EXCLUDED.claimed_summary, computed_summary = NULL, contracts = NULL,
+		    request_message_id = EXCLUDED.request_message_id, request_payload = EXCLUDED.request_payload,
+		    response_payload = NULL, transaction_id = EXCLUDED.transaction_id, phase = EXCLUDED.phase,
+		    initiated_by = EXCLUDED.initiated_by, order_date = EXCLUDED.order_date,
+		    last_message_id = EXCLUDED.last_message_id, error_message = NULL, updated_at = NOW()`,
+		id, directionOutbound, bppID, date, sj, uuidOf(msgID), body, txnID, PhasePropose, selfRole, orderDate, msgID); err != nil {
 		return nil, fmt.Errorf("record batch: %w", err)
 	}
+	if err := storeMessage(ctx, tx, id, txnID, msgID, directionOutbound, PhasePropose, selfRole, inReplyTo, orderDate, body, "", deliverySending); err != nil {
+		return nil, err
+	}
 	for _, d := range due {
-		if err := stampOwn(ctx, tx, d.own, append([]string{d.SettlementID}, d.RefundSettlementIDs...), id, "PENDING"); err != nil {
+		if err := stampOwn(ctx, tx, d.own, d.settlementIDs(), id, statusPending); err != nil {
 			return nil, err
 		}
 	}
@@ -533,9 +534,7 @@ func (s *Service) Send(ctx context.Context, bppID string, selected []string) (*B
 		return nil, err
 	}
 
-	respBody, sendErr := s.post(ctx, "reconcile", body)
-	s.logMessage(ctx, messageLog{txn: batchTxn, msgID: msgID, action: actionReconcile, dir: dbsqlc.MessageDirectionOUTBOUND,
-		url: s.cfg.BapCallerURL + "/reconcile", context: rc, payload: body, response: respBody, err: sendErr})
+	sendErr := s.deliver(ctx, id, msgID)
 	status := "SENT"
 	var errMsg *string
 	if sendErr == nil {
@@ -551,12 +550,179 @@ func (s *Service) Send(ctx context.Context, bppID string, selected []string) (*B
 			return nil, err
 		}
 	}
-	b := &BatchView{ID: id, TransactionID: batchTxn.String(), Direction: directionOutbound, SettlementDate: date, Status: status,
-		ClaimedSummary: sj, RequestPayload: body, ErrorMessage: errMsg, CreatedAt: now}
+	b := &BatchView{ID: id, TransactionID: txnID, Direction: directionOutbound, SettlementDate: date, OrderDate: orderDate,
+		Status: status, Phase: PhasePropose, InitiatedBy: selfRole, ClaimedSummary: sj, RequestPayload: body,
+		ErrorMessage: errMsg, CreatedAt: now}
+	b.Step, _ = describe(*b, map[bool]string{true: deliverySent, false: deliveryFailed}[sendErr == nil])
 	if sendErr != nil {
 		return b, fmt.Errorf("reconcile not delivered: %w", sendErr)
 	}
 	return b, nil
+}
+
+// exchange is what a message of one exchange needs in its context.
+type exchange struct {
+	id, txnID, bppID, bppURI string
+	initiatedBy, orderDate   string
+}
+
+// build is this BAP's /reconcile of an exchange: a fresh messageId, the
+// phase, the message it answers, and the figures.
+func (s *Service) build(ex exchange, phase, inReplyTo, status, settlementDate string, contracts []any, summary Summary) (msgID string, body []byte) {
+	msgID = uuid.New().String()
+	message := map[string]any{
+		"settlementDate":       settlementDate,
+		"orderDate":            ex.orderDate,
+		"phase":                phase,
+		"initiatedBy":          ex.initiatedBy,
+		"reconciliationStatus": status,
+		"contracts":            contracts,
+		"settlementSummary":    summary,
+	}
+	if inReplyTo != "" {
+		message["inReplyToMessageId"] = inReplyTo
+	}
+	rc := s.contextFor(ex, msgID)
+	body, _ = json.Marshal(map[string]any{"context": rc, "message": message})
+	return msgID, body
+}
+
+// contextFor is the context of this BAP's message msgID in an exchange.
+func (s *Service) contextFor(ex exchange, msgID string) Context {
+	return Context{
+		Version: "2.0.0", Action: actionOf(selfRole), Timestamp: time.Now().UTC().Format(time.RFC3339),
+		MessageID: msgID, TransactionID: ex.txnID,
+		BapID: s.cfg.BapID, BapURI: s.cfg.BapURI, BppID: ex.bppID, BppURI: ex.bppURI,
+		SenderID: s.cfg.BapID, ReceiverID: ex.bppID, TTL: "PT30S", NetworkID: s.cfg.NetworkID,
+	}
+}
+
+// storeMessage records a message of an exchange.
+func storeMessage(ctx context.Context, tx pgx.Tx, reconID, txnID, msgID, direction, phase, initiatedBy, inReplyTo, orderDate string,
+	body []byte, signature, delivery string) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO reconciliation_messages (reconciliation_id, transaction_id, message_id, action, direction, phase,
+		                                     initiated_by, in_reply_to_message_id, order_date, payload, payload_digest,
+		                                     signature, delivery_status)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, '')::date, $10, $11, NULLIF($12, ''), $13)`,
+		reconID, txnID, msgID, actionFor(direction), direction, phase, initiatedBy, inReplyTo, orderDate, body, digest(body),
+		signature, delivery); err != nil {
+		return fmt.Errorf("record message %s: %w", msgID, err)
+	}
+	return nil
+}
+
+// actionFor is the action of a message this BAP sent (OUTBOUND) or received.
+func actionFor(direction string) string {
+	if direction == directionOutbound {
+		return actionOf(selfRole)
+	}
+	return actionOf(otherRole(selfRole))
+}
+
+// deliver sends a stored outbound message through the onix BAP caller,
+// trying deliveryAttempts times, and records the ACK or the failure. A
+// message already delivered is not sent again.
+func (s *Service) deliver(ctx context.Context, reconID, msgID string) error {
+	var body []byte
+	var status string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT payload, delivery_status FROM reconciliation_messages WHERE direction = $1 AND message_id = $2`,
+		directionOutbound, msgID).Scan(&body, &status); err != nil {
+		return fmt.Errorf("message %s not found: %w", msgID, err)
+	}
+	if status == deliverySent {
+		return nil
+	}
+	var env struct {
+		Context Context `json:"context"`
+	}
+	_ = json.Unmarshal(body, &env)
+	txn, _ := uuid.Parse(env.Context.TransactionID)
+	var respBody []byte
+	var err error
+	tries := 0
+	for attempt := 0; attempt < deliveryAttempts; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-time.After(s.delay(attempt - 1)):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		tries++
+		respBody, err = s.post(ctx, actionOf(selfRole), body)
+		s.logMessage(ctx, messageLog{txn: txn, msgID: uuidOf(msgID), action: actionReconcile, dir: dbsqlc.MessageDirectionOUTBOUND,
+			url: s.cfg.BapCallerURL + "/reconcile", context: env.Context, payload: body, response: respBody, err: err})
+		if err == nil {
+			break
+		}
+	}
+	var ack json.RawMessage
+	if json.Valid(respBody) {
+		ack = respBody
+	}
+	delivery, errText := deliverySent, ""
+	if err != nil {
+		delivery, errText = deliveryFailed, err.Error()
+	}
+	if _, dbErr := s.pool.Exec(ctx, `
+		UPDATE reconciliation_messages
+		   SET delivery_status = $3, ack_payload = $4, error_message = NULLIF($5, ''), attempts = attempts + $6, updated_at = NOW()
+		 WHERE direction = $1 AND message_id = $2`,
+		directionOutbound, msgID, delivery, ack, errText, tries); dbErr != nil {
+		return dbErr
+	}
+	if err != nil {
+		_, _ = s.pool.Exec(ctx, `UPDATE reconciliations SET error_message = $2, updated_at = NOW() WHERE id = $1`, reconID, errText)
+	}
+	return err
+}
+
+func (s *Service) delay(i int) time.Duration {
+	if i < len(s.retryDelays) {
+		return s.retryDelays[i]
+	}
+	if len(s.retryDelays) > 0 {
+		return s.retryDelays[len(s.retryDelays)-1]
+	}
+	return 0
+}
+
+func (s *Service) deliverLogged(ctx context.Context, reconID, msgID string) {
+	if err := s.deliver(ctx, reconID, msgID); err != nil {
+		s.lh.WithModule("reconcile_svc").Err().Error(err).Log("reconcile not delivered")
+	}
+}
+
+// resendUndelivered sends again, unchanged, this BAP's RESPOND and FINAL
+// messages to a BPP that were not delivered: a lost FINAL is retried with the
+// same identity until the BPP acknowledges it. An undelivered PROPOSE is not
+// resent: its settlements went back to be proposed again.
+func (s *Service) resendUndelivered(ctx context.Context, bppID string) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT m.reconciliation_id, m.message_id FROM reconciliation_messages m
+		  JOIN reconciliations r ON r.id = m.reconciliation_id
+		 WHERE r.bpp_id = $1 AND m.direction = $2 AND m.delivery_status <> $3
+		   AND m.phase IN ('RESPOND', 'FINAL')
+		 ORDER BY m.created_at`, bppID, directionOutbound, deliverySent)
+	if err != nil {
+		return
+	}
+	type pending struct{ reconID, msgID string }
+	var list []pending
+	for rows.Next() {
+		var p pending
+		if rows.Scan(&p.reconID, &p.msgID) == nil {
+			list = append(list, p)
+		}
+	}
+	rows.Close()
+	for _, p := range list {
+		if err := s.deliver(ctx, p.reconID, p.msgID); err != nil {
+			s.lh.WithModule("reconcile_svc").Warn().Error(err).Log("undelivered reconciliation message still not delivered")
+		}
+	}
 }
 
 // idTaken reports whether a batch id is already used.
@@ -601,7 +767,7 @@ func (s *Service) orderDayCounts(ctx context.Context, bppID string, batch, open 
 	return out
 }
 
-// revert marks an undelivered batch FAILED and restores its contracts'
+// revert marks an undelivered proposal FAILED and restores its contracts'
 // earlier reconciliation state, so they go into the next batch.
 func (s *Service) revert(ctx context.Context, id string, due []DueContract, reason string) error {
 	tx, err := s.pool.Begin(ctx)
@@ -613,85 +779,598 @@ func (s *Service) revert(ctx context.Context, id string, due []DueContract, reas
 		return err
 	}
 	for _, d := range due {
-		previous := ""
-		if d.ReconciliationStatus != "" {
+		previous, prevStatus := "", d.ReconciliationStatus
+		if prevStatus != "" {
 			previous = str(asMap(asMap(paymentOf(d.own.contract))["settlementAttributes"])["reconciliationId"])
 		}
-		if err := stampOwn(ctx, tx, d.own, append([]string{d.SettlementID}, d.RefundSettlementIDs...), previous, d.ReconciliationStatus); err != nil {
+		if d.AdjustmentOnly {
+			previous, prevStatus = "", "" // the adjustments were not in any exchange
+		}
+		// stampOwn wrote a newer snapshot: restore on that one.
+		own, err := s.latest(ctx, tx, d.ContractID)
+		if err != nil {
+			return err
+		}
+		if err := stampOwn(ctx, tx, *own, d.settlementIDs(), previous, prevStatus); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
 }
 
-// ApplyOnReconcile records a BPP's answer to this BAP's /reconcile -- found
-// by its messageId (or, failing that, its exchange's transactionId): the
-// answer and its reconciliationStatus, and each settlement's own outcome
-// (settlementOutcome): AGREED ones go on to SEAM, DISPUTED and pending ones
-// are sent again.
-func (s *Service) ApplyOnReconcile(ctx context.Context, raw []byte) error {
-	var req Request
-	if err := json.Unmarshal(raw, &req); err != nil {
-		return fmt.Errorf("invalid on_reconcile: %w", err)
-	}
-	m := req.Message
-	batchTxn, _ := uuid.Parse(req.Context.TransactionID)
-	msgID, _ := uuid.Parse(req.Context.MessageID)
-	defer s.logMessage(ctx, messageLog{txn: batchTxn, msgID: msgID, action: actionOnReconcile, dir: dbsqlc.MessageDirectionINBOUND,
-		url: "/api/webhook/on_reconcile", context: req.Context, payload: raw})
+// ErrRejected wraps why an inbound message was refused: it is answered with
+// a NACK and changes nothing.
+var ErrRejected = errors.New("reconciliation message rejected")
 
-	verdicts := make([]Verdict, 0, len(m.Contracts))
-	for _, rawC := range m.Contracts {
-		c := asMap(rawC)
-		first := asMap(firstOf(slice(c["settlements"])))
-		bag := asMap(first["settlementAttributes"])
-		accord, _ := bag["accord"].(bool)
-		verdicts = append(verdicts, Verdict{ContractID: str(c["id"]), SettlementID: str(first["id"]), Accord: accord,
-			Dispute: asMap(bag["dispute"]), NetPayable: num(asMap(bag["netPayable"])["value"]), Commission: num(asMap(bag["commission"])["value"])})
+func reject(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrRejected, fmt.Sprintf(format, args...))
+}
+
+// Receive applies a BPP's /on_reconcile -- its PROPOSE, its RESPOND to this
+// BAP's proposal, its FINAL, or an error report -- and stores the message and
+// its effect before returning, so the ACK follows a saved result. next, when
+// not nil, sends this BAP's answer; call it after the ACK. An error wrapping
+// ErrRejected means the message breaks the rules and is NACKed; any other
+// error is a failure here.
+//
+// An exact retransmission (same messageId, same content) is acknowledged
+// again without being applied twice; the same messageId with changed content
+// is rejected.
+func (s *Service) Receive(ctx context.Context, raw []byte, signature string) (next func(context.Context), err error) {
+	m, err := parseMessage(raw)
+	if err != nil {
+		return nil, reject("%v", err)
 	}
-	status := firstNonEmpty(summaryOf(s.cfg.BapID, req.Context.BppID, m.SettlementDate, m.Contracts).status(), m.ReconciliationStatus)
-	comp, _ := json.Marshal(m.SettlementSummary)
-	vj, _ := json.Marshal(verdicts)
+	if dup, nextDup, err := s.duplicate(ctx, m.Context.MessageID, raw); dup || err != nil {
+		return nextDup, err
+	}
+	if err := checkInbound(m, selfRole, s.cfg.BapID); err != nil {
+		return nil, reject("%v", err)
+	}
+	rc := ctxOf(m)
+	txn, _ := uuid.Parse(rc.TransactionID)
+	s.logMessage(ctx, messageLog{txn: txn, msgID: uuidOf(rc.MessageID), action: actionOnReconcile, dir: dbsqlc.MessageDirectionINBOUND,
+		url: "/api/webhook/on_reconcile", context: rc, payload: raw})
+	if m.Error != nil {
+		return nil, s.onError(ctx, m, raw, signature)
+	}
+	switch m.Message.Phase {
+	case PhasePropose:
+		return s.onPropose(ctx, m, raw, signature)
+	case PhaseRespond:
+		return s.onRespond(ctx, m, raw, signature)
+	default:
+		return nil, s.onFinal(ctx, m, raw, signature)
+	}
+}
+
+// ctxOf is a received message's context.
+func ctxOf(m *Message) Context {
+	c := m.Context
+	return Context{Version: c.Version, Action: c.Action, MessageID: c.MessageID, TransactionID: c.TransactionID,
+		BapID: c.BapID, BapURI: c.BapURI, BppID: c.BppID, BppURI: c.BppURI, SenderID: c.SenderID,
+		ReceiverID: c.ReceiverID, TTL: c.TTL, NetworkID: c.NetworkID}
+}
+
+// duplicate reports whether an inbound messageId was received before. Same
+// content: a retransmission, acknowledged again; next resends this BAP's
+// answer to it if that was not delivered. Changed content: rejected.
+func (s *Service) duplicate(ctx context.Context, msgID string, raw []byte) (dup bool, next func(context.Context), err error) {
+	var reconID, stored string
+	if err := s.pool.QueryRow(ctx, `
+		SELECT reconciliation_id, payload_digest FROM reconciliation_messages WHERE direction = $1 AND message_id = $2`,
+		directionInbound, msgID).Scan(&reconID, &stored); err != nil {
+		return false, nil, nil
+	}
+	if stored != digest(raw) {
+		return true, nil, reject("messageId %s was already received with different content", msgID)
+	}
+	var reply string
+	if s.pool.QueryRow(ctx, `
+		SELECT message_id FROM reconciliation_messages
+		 WHERE direction = $1 AND in_reply_to_message_id = $2 AND delivery_status <> $3`,
+		directionOutbound, msgID, deliverySent).Scan(&reply) == nil {
+		return true, func(ctx context.Context) { s.deliverLogged(ctx, reconID, reply) }, nil
+	}
+	return true, nil, nil
+}
+
+// onPropose answers a BPP's PROPOSE: each settlement's figures against this
+// BAP's own copy, accord per settlement, a RESPOND with this BAP's figures. A
+// settlement answered accord true is MATCHED until the BPP's FINAL; a
+// disputed one DISPUTED; a pending one is left to be proposed again.
+// Contracts whose settlement window hasn't passed here are answered accord
+// false, SETTLEMENT_WINDOW_NOT_REACHED: pending.
+func (s *Service) onPropose(ctx context.Context, m *Message, raw []byte, signature string) (func(context.Context), error) {
+	c, msg := m.Context, m.Message
+	now := time.Now().UTC()
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var id, exOrderDate string
+	existing := tx.QueryRow(ctx, `
+		SELECT id, COALESCE(order_date::text, '') FROM reconciliations WHERE direction = $1 AND transaction_id = $2`,
+		directionInbound, c.TransactionID).Scan(&id, &exOrderDate) == nil
+	if existing {
+		if exOrderDate != "" && exOrderDate != msg.OrderDate {
+			return nil, reject("exchange %s is for orderDate %s, not %s", c.TransactionID, exOrderDate, msg.OrderDate)
+		}
+		var lastRespond string
+		_ = tx.QueryRow(ctx, `
+			SELECT message_id FROM reconciliation_messages
+			 WHERE reconciliation_id = $1 AND direction = $2 AND phase = $3 ORDER BY created_at DESC LIMIT 1`,
+			id, directionOutbound, PhaseRespond).Scan(&lastRespond)
+		if msg.InReplyToMessageID != lastRespond {
+			return nil, reject("a new proposal in exchange %s must reference this BAP's last response %s", c.TransactionID, lastRespond)
+		}
+	} else {
+		if msg.InReplyToMessageID != "" {
+			return nil, reject("inReplyToMessageId %s: there is no earlier exchange %s", msg.InReplyToMessageID, c.TransactionID)
+		}
+		id = reconciliationID(now, firstNonEmpty(c.SenderID, c.BppID), s.idTaken(ctx))
+	}
+
+	views := map[string]DueContract{}
+	if list, err := s.Contracts(ctx, c.BppID, now); err == nil {
+		for _, d := range list {
+			views[d.ContractID] = d
+		}
+	}
+	proposed := entries(msg.Contracts)
+	var answers []Entry
+	type stamp struct {
+		ids   []string
+		state string
+	}
+	stamps := map[string][]stamp{}
+	for _, e := range proposed {
+		bag, ids := s.verify(ctx, e, msg.SettlementDate, views)
+		answers = append(answers, Entry{ContractID: e.ContractID, SettlementID: e.SettlementID, ConsiderationID: e.ConsiderationID, Bag: bag})
+		if ids != nil {
+			stamps[e.ContractID] = append(stamps[e.ContractID], stamp{ids, outcomeOf(bag)})
+		}
+	}
+	answerOf := byKey(answers)
+	replies := contractsOf(msg.Contracts, answers, func(e Entry) map[string]any { return answerOf[e.Key()].Bag })
+	computed := summaryOf(s.cfg.BapID, c.BppID, msg.SettlementDate, replies)
+	status := respondStatus(answers)
+	ex := exchange{id: id, txnID: c.TransactionID, bppID: c.BppID, bppURI: c.BppURI, initiatedBy: msg.InitiatedBy, orderDate: msg.OrderDate}
+	replyID, body := s.build(ex, PhaseRespond, c.MessageID, status, msg.SettlementDate, replies, computed)
+
+	claimed, _ := json.Marshal(msg.SettlementSummary)
+	comp, _ := json.Marshal(computed)
+	vj, _ := json.Marshal(verdicts(answers, false))
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO reconciliations (id, direction, bpp_id, settlement_date, status, claimed_summary, computed_summary,
+		                             contracts, request_message_id, request_payload, response_payload, transaction_id,
+		                             phase, initiated_by, order_date, last_message_id)
+		VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::date, $16)
+		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, claimed_summary = EXCLUDED.claimed_summary,
+		    computed_summary = EXCLUDED.computed_summary, contracts = EXCLUDED.contracts,
+		    request_message_id = EXCLUDED.request_message_id, request_payload = EXCLUDED.request_payload,
+		    response_payload = EXCLUDED.response_payload, phase = EXCLUDED.phase, initiated_by = EXCLUDED.initiated_by,
+		    order_date = EXCLUDED.order_date, last_message_id = EXCLUDED.last_message_id, error_message = NULL, updated_at = NOW()`,
+		id, directionInbound, c.BppID, msg.SettlementDate, status, claimed, comp, vj, uuidOf(c.MessageID), raw, body,
+		c.TransactionID, PhaseRespond, msg.InitiatedBy, msg.OrderDate, replyID); err != nil {
+		return nil, fmt.Errorf("record reconciliation: %w", err)
+	}
+	if err := storeMessage(ctx, tx, id, c.TransactionID, c.MessageID, directionInbound, PhasePropose, msg.InitiatedBy,
+		msg.InReplyToMessageID, msg.OrderDate, raw, signature, deliveryReceived); err != nil {
+		return nil, err
+	}
+	if err := storeMessage(ctx, tx, id, c.TransactionID, replyID, directionOutbound, PhaseRespond, msg.InitiatedBy,
+		c.MessageID, msg.OrderDate, body, "", deliverySending); err != nil {
+		return nil, err
+	}
+	for cid, list := range stamps {
+		for _, st := range list {
+			own, err := s.latest(ctx, tx, cid)
+			if err != nil {
+				return nil, err
+			}
+			if err := stampOwn(ctx, tx, *own, st.ids, id, st.state); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) { s.deliverLogged(ctx, id, replyID) }, nil
+}
+
+// onRespond applies the BPP's RESPOND to this BAP's latest PROPOSE. When the
+// BPP agrees with every settlement, this BAP sends FINAL and the settlements
+// are AGREED. When it agrees with some, this BAP proposes those again (same
+// exchange, referencing the response) and finalises them once confirmed; the
+// others are disputed or pending. When it agrees with none, nothing is sent.
+func (s *Service) onRespond(ctx context.Context, m *Message, raw []byte, signature string) (func(context.Context), error) {
+	c, msg := m.Context, m.Message
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var id, txnID, bppURI string
+	var proposalRaw []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT m.reconciliation_id, m.transaction_id, m.payload, COALESCE(r.request_payload->'context'->>'bppUri', '')
+		  FROM reconciliation_messages m JOIN reconciliations r ON r.id = m.reconciliation_id
+		 WHERE m.direction = $1 AND m.message_id = $2 AND m.phase = $3`,
+		directionOutbound, msg.InReplyToMessageID, PhasePropose).Scan(&id, &txnID, &proposalRaw, &bppURI); err != nil {
+		return nil, reject("inReplyToMessageId %s is not a proposal of this BAP", msg.InReplyToMessageID)
+	}
+	if txnID != c.TransactionID {
+		return nil, reject("the response's transactionId %s is not the proposal's %s", c.TransactionID, txnID)
+	}
+	var latest string
+	_ = tx.QueryRow(ctx, `
+		SELECT message_id FROM reconciliation_messages
+		 WHERE reconciliation_id = $1 AND direction = $2 AND phase = $3 ORDER BY created_at DESC LIMIT 1`,
+		id, directionOutbound, PhasePropose).Scan(&latest)
+	if latest != msg.InReplyToMessageID {
+		return nil, reject("proposal %s was replaced by %s", msg.InReplyToMessageID, latest)
+	}
+	var answered bool
+	_ = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM reconciliation_messages WHERE direction = $1 AND in_reply_to_message_id = $2)`,
+		directionInbound, msg.InReplyToMessageID).Scan(&answered)
+	if answered {
+		return nil, reject("proposal %s was already answered", msg.InReplyToMessageID)
+	}
+	proposal, err := parseMessage(proposalRaw)
+	if err != nil {
+		return nil, err
+	}
+	if proposal.Message.InitiatedBy != msg.InitiatedBy || proposal.Message.OrderDate != msg.OrderDate {
+		return nil, reject("the response's initiatedBy/orderDate do not match the proposal's")
+	}
+	proposed, answers := entries(proposal.Message.Contracts), entries(msg.Contracts)
+	if err := checkReply(answers, proposed); err != nil {
+		return nil, reject("%v", err)
+	}
+	agreed, other := split(answers)
+	proposedBy := byKey(proposed)
+
+	ex := exchange{id: id, txnID: txnID, bppID: c.BppID, bppURI: firstNonEmpty(c.BppURI, bppURI), initiatedBy: selfRole, orderDate: msg.OrderDate}
+	date := settlement.Date(time.Now())
+	var nextID, nextPhase string
+	var nextBody []byte
+	status := respondStatus(answers)
+	final := false
+	switch {
+	case len(agreed) > 0 && len(other) == 0:
+		answeredBy := byKey(answers)
+		contracts := contractsOf(proposal.Message.Contracts, agreed, func(e Entry) map[string]any {
+			return finalBag(e.Bag, answeredBy[e.Key()].Bag)
+		})
+		nextPhase, status, final = PhaseFinal, statusAgreed, true
+		nextID, nextBody = s.build(ex, PhaseFinal, c.MessageID, statusAgreed, proposal.Message.SettlementDate, contracts,
+			summaryOf(s.cfg.BapID, c.BppID, proposal.Message.SettlementDate, contracts))
+	case len(agreed) > 0:
+		again := contractsOf(proposal.Message.Contracts, agreed, func(e Entry) map[string]any { return copyBag(proposedBy[e.Key()].Bag) })
+		nextPhase = PhasePropose
+		nextID, nextBody = s.build(ex, PhasePropose, c.MessageID, statusPending, date, again,
+			summaryOf(s.cfg.BapID, c.BppID, date, again))
+	}
+
+	if err := storeMessage(ctx, tx, id, txnID, c.MessageID, directionInbound, PhaseRespond, msg.InitiatedBy,
+		msg.InReplyToMessageID, msg.OrderDate, raw, signature, deliveryReceived); err != nil {
+		return nil, err
+	}
+	phase, last := PhaseRespond, c.MessageID
+	if nextID != "" {
+		if err := storeMessage(ctx, tx, id, txnID, nextID, directionOutbound, nextPhase, selfRole, c.MessageID, msg.OrderDate,
+			nextBody, "", deliverySending); err != nil {
+			return nil, err
+		}
+		phase, last = nextPhase, nextID
+	}
+	if nextPhase == PhasePropose {
+		status = "SENDING"
+	}
+	comp, _ := json.Marshal(msg.SettlementSummary)
+	vj, _ := json.Marshal(verdicts(answers, final))
+	update := `UPDATE reconciliations SET status = $2, computed_summary = $3, contracts = $4, response_payload = $5,
+	           phase = $6, last_message_id = $7, updated_at = NOW()`
+	args := []any{id, status, comp, vj, raw, phase, last}
+	if nextPhase == PhasePropose {
+		update += `, request_payload = $8, request_message_id = $9`
+		args = append(args, nextBody, uuidOf(nextID))
+	}
+	if _, err := tx.Exec(ctx, update+` WHERE id = $1`, args...); err != nil {
+		return nil, err
+	}
+	states := map[string]map[string]string{}
+	for _, e := range agreed {
+		st := statusPending // proposed again
+		if final {
+			st = statusAgreed
+		}
+		setIn(states, e.ContractID, e.SettlementID, st)
+	}
+	for _, e := range other {
+		setIn(states, e.ContractID, e.SettlementID, outcomeOf(e.Bag))
+	}
+	if err := s.applyStates(ctx, tx, id, states, true); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	if nextID == "" {
+		return nil, nil
+	}
+	return func(ctx context.Context) { s.deliverLogged(ctx, id, nextID) }, nil
+}
+
+// onFinal applies the BPP's FINAL to this BAP's RESPOND: it must carry
+// exactly the settlements this BAP answered accord true, with the same
+// figures. They become AGREED.
+func (s *Service) onFinal(ctx context.Context, m *Message, raw []byte, signature string) error {
+	c, msg := m.Context, m.Message
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck
-	var id string
+	var id, txnID string
+	var respondRaw []byte
 	if err := tx.QueryRow(ctx, `
-		SELECT id FROM reconciliations
-		 WHERE direction = $1 AND (request_message_id = $2 OR transaction_id = $3)
-		 ORDER BY (request_message_id = $2) DESC, updated_at DESC LIMIT 1`,
-		directionOutbound, msgID, req.Context.TransactionID).Scan(&id); err != nil {
-		return fmt.Errorf("no /reconcile with messageId %s or transactionId %s", req.Context.MessageID, req.Context.TransactionID)
+		SELECT reconciliation_id, transaction_id, payload FROM reconciliation_messages
+		 WHERE direction = $1 AND message_id = $2 AND phase = $3`,
+		directionOutbound, msg.InReplyToMessageID, PhaseRespond).Scan(&id, &txnID, &respondRaw); err != nil {
+		return reject("inReplyToMessageId %s is not a response of this BAP", msg.InReplyToMessageID)
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE reconciliations SET status = $2, computed_summary = $3, contracts = $4, response_payload = $5, updated_at = NOW()
-		 WHERE id = $1`, id, status, comp, vj, raw); err != nil {
+	if txnID != c.TransactionID {
+		return reject("the FINAL's transactionId %s is not the response's %s", c.TransactionID, txnID)
+	}
+	var finalised bool
+	_ = tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM reconciliation_messages WHERE direction = $1 AND phase = $2 AND in_reply_to_message_id = $3)`,
+		directionInbound, PhaseFinal, msg.InReplyToMessageID).Scan(&finalised)
+	if finalised {
+		return reject("response %s was already finalised", msg.InReplyToMessageID)
+	}
+	respond, err := parseMessage(respondRaw)
+	if err != nil {
 		return err
 	}
-	for _, v := range verdicts {
-		own, err := s.latest(ctx, tx, v.ContractID)
-		if err != nil {
-			continue
+	if respond.Message.InitiatedBy != msg.InitiatedBy || respond.Message.OrderDate != msg.OrderDate {
+		return reject("the FINAL's initiatedBy/orderDate do not match the response's")
+	}
+	finals, answers := entries(msg.Contracts), entries(respond.Message.Contracts)
+	if err := checkFinal(finals, answers); err != nil {
+		return reject("%v", err)
+	}
+	if err := storeMessage(ctx, tx, id, txnID, c.MessageID, directionInbound, PhaseFinal, msg.InitiatedBy,
+		msg.InReplyToMessageID, msg.OrderDate, raw, signature, deliveryReceived); err != nil {
+		return err
+	}
+	_, other := split(answers)
+	status := statusAgreed
+	if len(other) > 0 {
+		status = "PARTIALLY_AGREED" // the others stay disputed or pending
+	}
+	// The verdicts: the finalised settlements agreed, the others as answered.
+	finalKeys := byKey(finals)
+	var list []Verdict
+	for _, v := range verdicts(answers, false) {
+		if _, ok := finalKeys[v.ContractID+"/"+v.SettlementID]; ok {
+			v.Accord, v.Matched = true, false
 		}
-		if err := stampOwn(ctx, tx, *own, batchSettlements(own.contract, id), id, settlementOutcome(v.Accord, str(v.Dispute["code"]))); err != nil {
+		list = append(list, v)
+	}
+	vj, _ := json.Marshal(list)
+	if _, err := tx.Exec(ctx, `UPDATE reconciliations SET status = $2, contracts = $3, phase = $4, last_message_id = $5, updated_at = NOW() WHERE id = $1`,
+		id, status, vj, PhaseFinal, c.MessageID); err != nil {
+		return err
+	}
+	states := map[string]map[string]string{}
+	for _, e := range finals {
+		setIn(states, e.ContractID, e.SettlementID, statusAgreed)
+	}
+	if err := s.applyStates(ctx, tx, id, states, false); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// onError records an /on_reconcile that reports an error instead of an
+// answer. It is neither a response nor an agreement. It names the failed
+// message by its messageId (or by inReplyToMessageId). A failed proposal's
+// settlements go back to be proposed again as a new request; a failed RESPOND
+// leaves the BPP to propose again; a failed FINAL stays to be resent with the
+// same identity.
+func (s *Service) onError(ctx context.Context, m *Message, raw []byte, signature string) error {
+	c := m.Context
+	errText := firstNonEmpty(str(m.Error["message"]), str(m.Error["code"]), "error reported")
+	if code := str(m.Error["code"]); code != "" && code != errText {
+		errText = code + ": " + errText
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var id, failedID, phase string
+	var failedRaw []byte
+	if err := tx.QueryRow(ctx, `
+		SELECT reconciliation_id, message_id, COALESCE(phase, ''), payload FROM reconciliation_messages
+		 WHERE direction = $1 AND transaction_id = $2 AND message_id IN ($3, $4)
+		 ORDER BY created_at DESC LIMIT 1`,
+		directionOutbound, c.TransactionID, c.MessageID, m.Message.InReplyToMessageID).Scan(&id, &failedID, &phase, &failedRaw); err != nil {
+		return reject("the error names no message this BAP sent (messageId %s)", c.MessageID)
+	}
+	// The error's own messageId may be the failed message's: keep both apart.
+	errMsgID := c.MessageID
+	if errMsgID == failedID {
+		errMsgID = c.MessageID + ":error"
+	}
+	if err := storeMessage(ctx, tx, id, c.TransactionID, errMsgID, directionInbound, "", "", failedID, "", raw, signature, deliveryReceived); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE reconciliation_messages SET error_message = $3, updated_at = NOW() WHERE direction = $1 AND message_id = $2`,
+		directionOutbound, failedID, errText); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE reconciliations SET error_message = $2, updated_at = NOW() WHERE id = $1`, id, errText); err != nil {
+		return err
+	}
+	switch phase {
+	case PhasePropose, PhaseRespond:
+		failed, _ := parseMessage(failedRaw)
+		states := map[string]map[string]string{}
+		for _, e := range entries(failed.Message.Contracts) {
+			setIn(states, e.ContractID, e.SettlementID, "")
+		}
+		if phase == PhasePropose {
+			if _, err := tx.Exec(ctx, `UPDATE reconciliations SET status = 'FAILED' WHERE id = $1`, id); err != nil {
+				return err
+			}
+		}
+		if err := s.applyStatesClear(ctx, tx, states); err != nil {
+			return err
+		}
+	case PhaseFinal:
+		if _, err := tx.Exec(ctx, `UPDATE reconciliation_messages SET delivery_status = $3 WHERE direction = $1 AND message_id = $2`,
+			directionOutbound, failedID, deliveryFailed); err != nil {
 			return err
 		}
 	}
 	return tx.Commit(ctx)
 }
 
-// batchSettlements are a contract's settlements marked as in batch reconID.
-func batchSettlements(contract map[string]any, reconID string) []string {
-	var ids []string
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		if str(asMap(st["settlementAttributes"])["reconciliationId"]) == reconID {
-			ids = append(ids, str(st["id"]))
+// applyStates writes each settlement's state from an answer onto a new
+// snapshot of this BAP's copy. withRefunds: a payment's pre-payout refunds
+// (counted in its figures) take the payment's state too; otherwise (at the
+// FINAL) the refunds this exchange left MATCHED with the payment do.
+func (s *Service) applyStates(ctx context.Context, tx pgx.Tx, reconID string, states map[string]map[string]string, withRefunds bool) error {
+	for cid, bySettlement := range states {
+		own, err := s.latest(ctx, tx, cid)
+		if err != nil {
+			continue
+		}
+		payment := paymentOf(own.contract)
+		byState := map[string][]string{}
+		for sid, state := range bySettlement {
+			ids := []string{sid}
+			if payment != nil && sid == str(payment["id"]) {
+				if !withRefunds {
+					ids = append(ids, matchedIn(own.contract, reconID)...)
+				} else if f, err := contractFigures(own.contract, s.terms()); err == nil {
+					ids = append(ids, f.RefundSettlementIDs...)
+				}
+			}
+			byState[state] = append(byState[state], ids...)
+		}
+		for state, ids := range byState {
+			if err := stampOwn(ctx, tx, *own, ids, reconID, state); err != nil {
+				return err
+			}
 		}
 	}
-	return ids
+	return nil
+}
+
+// applyStatesClear takes settlements out of any exchange, back to be
+// proposed again.
+func (s *Service) applyStatesClear(ctx context.Context, tx pgx.Tx, states map[string]map[string]string) error {
+	for cid, bySettlement := range states {
+		own, err := s.latest(ctx, tx, cid)
+		if err != nil {
+			continue
+		}
+		var ids []string
+		for sid := range bySettlement {
+			ids = append(ids, sid)
+		}
+		if payment := paymentOf(own.contract); payment != nil {
+			if f, err := contractFigures(own.contract, s.terms()); err == nil {
+				for _, sid := range ids {
+					if sid == str(payment["id"]) {
+						ids = append(ids, f.RefundSettlementIDs...)
+						break
+					}
+				}
+			}
+		}
+		if err := stampOwn(ctx, tx, *own, ids, "", ""); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verify answers one settlement of a BPP's PROPOSE: the reply figures with
+// accord, and -- when this BAP holds the settlement and its state may change
+// -- the settlement ids to record the outcome on. A settlement already agreed
+// is never changed: it is agreed again when the figures match, disputed
+// otherwise, with nothing recorded either way.
+func (s *Service) verify(ctx context.Context, e Entry, settlementDate string, views map[string]DueContract) (map[string]any, []string) {
+	received := e.Bag
+	own, err := s.latest(ctx, s.pool, e.ContractID)
+	if err != nil {
+		return disagree(received, codeMissingContract, "the buyer app has no record of this contract"), nil
+	}
+	f, err := contractFigures(own.contract, s.terms())
+	if err != nil {
+		return disagree(received, codeMissingSettlement, "the contract has no payment"), nil
+	}
+	var createdAt *time.Time
+	if s.pool.QueryRow(ctx, `SELECT min(created_at) FROM contract_snapshots WHERE transaction_id = $1`, own.txnID).Scan(&createdAt) == nil && createdAt != nil {
+		f.OrderDate = settlement.OrderDate(*createdAt)
+	}
+	f.Accounts = settlement.Allocate(withAccount(f.Accounts, s.account()), "BAP", s.cfg.BapID, f.Commission)
+	view, known := views[e.ContractID]
+
+	var mine map[string]any
+	var ids []string
+	var current string
+	switch {
+	case e.SettlementID == f.SettlementID:
+		mine = f.bag()
+		ids = append([]string{f.SettlementID}, f.RefundSettlementIDs...)
+		current = str(asMap(asMap(paymentOf(own.contract))["settlementAttributes"])["reconciliationStatus"])
+	default:
+		adj, state, ok := adjustmentOf(own.contract, e.SettlementID)
+		if !ok {
+			return disagree(received, codeMissingSettlement, fmt.Sprintf("settlement %s is not this contract's payment or one of its refunds", e.SettlementID)), nil
+		}
+		if adj.RelatedSettlementID == "" {
+			return disagree(received, settlement.CodeAwaitingInformation, "the payment this refund adjusts is not agreed here yet"), nil
+		}
+		mine = adjustmentBag(adj, f)
+		ids, current = []string{e.SettlementID}, state
+	}
+	bag, accord, dispute := answer(received, mine)
+	if accord {
+		bag["dueDate"] = settlementDate
+		if known && view.DueDate != "" && !view.AdjustmentOnly {
+			bag["dueDate"] = view.DueDate
+		}
+	} else {
+		bag["dispute"] = dispute
+	}
+	if current == statusAgreed || current == "ADJUSTED" {
+		if accord {
+			return withAccord(bag, true), nil // agreed before: agreed again, never paid twice
+		}
+		bag["dispute"] = map[string]any{"code": "OTHER", "description": "this settlement is already agreed; its figures cannot change: " + str(dispute["description"])}
+		return withAccord(bag, false), nil
+	}
+	if accord && known && !view.AdjustmentOnly {
+		if reason, early := beforeWindow(view); early {
+			delete(bag, "dueDate")
+			bag["dispute"] = map[string]any{"code": CodeBeforeWindow, "description": reason}
+			accord = false
+		}
+	}
+	bag["accord"] = accord
+	return bag, ids
 }
 
 // querier is a pool or a transaction.
@@ -718,20 +1397,36 @@ func (s *Service) latest(ctx context.Context, q querier, contractID string) (*st
 
 // stampOwn records a new snapshot of this BAP's copy with the given
 // settlements marked reconciliationId / reconciliationStatus (or unmarked when
-// reconID is empty).
+// reconID is empty). A settlement already AGREED (or ADJUSTED) is final and
+// is left as it is.
 func stampOwn(ctx context.Context, tx pgx.Tx, own stored, ids []string, reconID, status string) error {
 	include := map[string]bool{}
-	for _, id := range ids {
-		include[id] = true
+	for _, st := range slice(own.contract["settlements"]) {
+		a := asMap(asMap(st)["settlementAttributes"])
+		if s := str(a["reconciliationStatus"]); s == statusAgreed || s == "ADJUSTED" {
+			continue // final: never changed
+		}
+		for _, id := range ids {
+			if str(asMap(st)["id"]) == id {
+				include[id] = true
+			}
+		}
+	}
+	if len(include) == 0 {
+		return nil
 	}
 	for _, st := range slice(own.contract["settlements"]) {
 		if include[str(asMap(st)["id"])] {
 			a := asMap(asMap(st)["settlementAttributes"])
+			if a == nil {
+				a = map[string]any{}
+				asMap(st)["settlementAttributes"] = a
+			}
 			if reconID == "" {
 				delete(a, "reconciliationId")
 				delete(a, "reconciliationStatus")
 			} else if status == "" {
-				// last in that batch, but not reconciled by it (sent early)
+				// last in that batch, but not reconciled by it (pending)
 				a["reconciliationId"] = reconID
 				delete(a, "reconciliationStatus")
 			} else {
@@ -768,38 +1463,14 @@ func reconciliationID(at time.Time, senderID string, taken func(string) bool) st
 	}
 }
 
-// dueDate is when an agreed payout is due: the batch's settlement date, or
-// today when that has passed.
-func dueDate(settlementDate string) string {
-	today := time.Now().UTC().Format("2006-01-02")
-	if settlementDate > today {
-		return settlementDate
-	}
-	return today
-}
-
-// replyContext is the /on_reconcile context: same transaction and message id
-// as the /reconcile it answers (the sender correlates on messageId).
-func (s *Service) replyContext(in Context) Context {
-	out := in
-	out.Action = "on_reconcile"
-	out.Timestamp = time.Now().UTC().Format(time.RFC3339)
-	out.BapID, out.BapURI = s.cfg.BapID, s.cfg.BapURI
-	out.SenderID, out.ReceiverID = s.cfg.BapID, in.BppID
-	if out.Version == "" {
-		out.Version = "2.0.0"
-	}
-	return out
-}
-
 // post sends through the onix BAP caller; a non-2xx or NACK is an error.
 //
 // Retries once, after a short delay, specifically when the BPP's reply looks
 // like a known beckn-onix race: the BPP's own outbound pipeline (addRoute,
 // sign, storePayload, ...) can still be mid-flight -- its storePayload step
 // hasn't finished writing the "I sent this, expect a reply" record to Redis
-// yet -- when our callback (e.g. on_reconcile) arrives and gets validated
-// against that not-yet-written record, so the BPP NACKs a perfectly real,
+// yet -- when our reply arrives and gets validated against that
+// not-yet-written record, so the BPP NACKs a perfectly real,
 // correctly-correlated reply with "no outbound signature on record". A
 // measured instance of this took 1.6s for the BPP's own send to fully
 // complete, so 2s is comfortable margin for a single retry to land after
@@ -897,6 +1568,15 @@ func (s *Service) logMessage(ctx context.Context, e messageLog) {
 	}); err != nil {
 		s.lh.WithModule("reconcile_svc").Warn().Error(err).Log("message log insert failed")
 	}
+}
+
+// uuidOf is id as a UUID; a messageId that is not one maps to a fixed UUID
+// derived from it, so the message log and request_message_id still hold it.
+func uuidOf(id string) uuid.UUID {
+	if u, err := uuid.Parse(id); err == nil {
+		return u
+	}
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(id))
 }
 
 func firstOf(v []any) any {

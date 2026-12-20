@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/ion/winroom/bpp/internal/config"
 )
 
@@ -170,14 +172,44 @@ func TestCancelledBeforeDeliveryCountsFromCancellation(t *testing.T) {
 }
 
 func TestPendingAndAgreedAreSkippedDisputedIsResent(t *testing.T) {
-	for status, listed := range map[string]bool{"PENDING": false, "AGREED": false, "DISPUTED": true} {
+	for status, listed := range map[string]bool{"PENDING": false, "MATCHED": false, "AGREED": false, "DISPUTED": true} {
 		c := testContract(t)
-		pa := asMap(asMap(slice(c["settlements"])[0])["settlementAttributes"])
-		pa["reconciliationId"], pa["reconciliationStatus"] = "recon-1", status
+		// The payment and the pre-payout refund counted in it share a state.
+		for _, st := range slice(c["settlements"]) {
+			a := asMap(asMap(st)["settlementAttributes"])
+			a["reconciliationId"], a["reconciliationStatus"] = "recon-1", status
+		}
 		d := DueContract{contract: c}
 		if got := testService().assess(&d, nil, nil, time.Now()); got != listed {
 			t.Errorf("%s: listed=%v, want %v", status, got, listed)
 		}
+	}
+}
+
+func TestARefundAfterAgreementIsAnAdjustment(t *testing.T) {
+	c := testContract(t)
+	pa := asMap(asMap(slice(c["settlements"])[0])["settlementAttributes"])
+	pa["reconciliationId"], pa["reconciliationStatus"] = "recon-1", "AGREED"
+	// refund-a-c1 was not part of the agreement: it came after it.
+	d := DueContract{contract: c, ContractID: uuid.New()}
+	if !testService().assess(&d, nil, nil, time.Now()) {
+		t.Fatal("an agreed payment with a later refund must be listed")
+	}
+	if !d.AdjustmentOnly || !d.Due || len(d.Adjustments) != 1 {
+		t.Fatalf("adjustmentOnly=%v due=%v adjustments=%+v", d.AdjustmentOnly, d.Due, d.Adjustments)
+	}
+	list := d.entries()
+	if len(list) != 1 || list[0].SettlementID != "refund-a-c1" {
+		t.Fatalf("entries = %+v, want only the refund", list)
+	}
+	b := list[0].Bag
+	if str(b["relatedSettlementId"]) != "settlement-a" || str(b["adjustmentType"]) != "REFUND" ||
+		num(asMap(b["refundAmount"])["value"]) != 44950 || num(asMap(b["recoveryAmount"])["value"]) != 44950 ||
+		num(asMap(b["orderAmount"])["value"]) != 0 || num(asMap(b["netPayable"])["value"]) != 0 {
+		t.Errorf("adjustment figures = %v", b)
+	}
+	if got := d.settlementIDs(); len(got) != 1 || got[0] != "refund-a-c1" {
+		t.Errorf("settlementIDs = %v, want only the refund (the payment is final)", got)
 	}
 }
 

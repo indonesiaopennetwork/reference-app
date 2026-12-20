@@ -4,7 +4,7 @@ import "encoding/json"
 
 // The buyer's delivery address, read from the stored contract's delivery
 // performance (IONTradePerformance,
-// https://schema.ion.id/release1/schema/extension/trade/TradePerformance/v1/attributes.yaml).
+// https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/attributes.yaml).
 // An ION buyer app sends it in two places: the END stop of
 // performanceAttributes.stops (Beckn address + GeoJSON geo + IONAddress
 // Indonesian details) and performanceAttributes.deliveryDetails (Beckn

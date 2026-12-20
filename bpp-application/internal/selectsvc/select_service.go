@@ -148,7 +148,7 @@ func (s *SelectService) enrichContract(ctx context.Context, req *SelectRequest) 
 			total += b.Amount
 		}
 		attrsJSON, _ := json.Marshal(dbConsiderationAttrs{
-			Context:     "https://schema.ion.id/release1/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+			Context:     "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
 			Type:        "ion:IONTradeConsideration",
 			Currency:    currency,
 			TotalAmount: total,

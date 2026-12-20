@@ -1,7 +1,9 @@
 // Package reconsvc implements the BPP side of ION settlement reconciliation
-// (ION Release 1 core/api/v2.0.0/ion-additional.yaml in ion-specs):
-// finding the contracts whose settlement is due, sending /reconcile to a BAP
-// and applying its /on_reconcile, and answering a BAP's /reconcile.
+// (ION Release 2 core/api/v2.0.0/ion-additional.yaml in ion-specs; see
+// exchange.go). The BPP always sends /on_reconcile and receives /reconcile:
+// it proposes its figures for contracts that are due (PROPOSE), answers a
+// BAP's proposal with its own figures (RESPOND), and finalises an exchange it
+// started once the BAP agrees (FINAL). Only FINAL makes a settlement agreed.
 package reconsvc
 
 import (
@@ -50,10 +52,39 @@ type DueContract struct {
 	BasisAt    *time.Time `json:"basis_at" format:"date-time" extensions:"x-nullable"`
 	DueAt      *time.Time `json:"due_at" format:"date-time" extensions:"x-nullable"`
 	Due        bool       `json:"due"`
+	// Adjustments are refunds made after the payment was agreed, reconciled
+	// as settlements of their own. AdjustmentOnly: the payment is agreed and
+	// only these remain.
+	Adjustments    []Adjustment `json:"adjustments,omitempty"`
+	AdjustmentOnly bool         `json:"adjustment_only,omitempty"`
 
 	*Figures
 
 	contract map[string]any
+	// windowDue: the settlement window has passed (Due before
+	// RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false makes everything due).
+	windowDue bool
+}
+
+// entries are the settlements d sends in a PROPOSE: the payment with this
+// participant's figures (unless it is agreed already) and each adjustment.
+func (d DueContract) entries() []Entry {
+	var out []Entry
+	if !d.AdjustmentOnly {
+		out = append(out, Entry{ContractID: d.ContractID.String(), SettlementID: d.SettlementID,
+			ConsiderationID: nonEmpty(d.ConsiderationID), Bag: d.Figures.bag()})
+	}
+	for _, a := range d.Adjustments {
+		b := adjustmentBag(a, d.Figures)
+		b["dueDate"] = settlement.Date(time.Now())
+		out = append(out, Entry{ContractID: d.ContractID.String(), SettlementID: a.SettlementID, Bag: b})
+	}
+	return out
+}
+
+// proposal is d as a PROPOSE carries it.
+func (d DueContract) proposal() map[string]any {
+	return snapshotOf(d.contract, d.entries())
 }
 
 // Contracts returns this provider's contracts whose settlement is not yet
@@ -117,6 +148,9 @@ func (s *Service) contracts(ctx context.Context, filter string, args []any, now 
 		if !s.assess(&d, r.deliveredAt, cancelledAt, now) {
 			continue
 		}
+		if !d.AdjustmentOnly {
+			d.windowDue = d.Due
+		}
 		if s.cfg.ReconcileBeforeWindow { // RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false
 			d.Due = true
 		}
@@ -145,8 +179,24 @@ func (s *Service) assess(d *DueContract, deliveredAt, cancelledAt *time.Time, no
 	}
 	pa := asMap(payment["settlementAttributes"])
 	switch status := str(pa["reconciliationStatus"]); status {
-	case "PENDING", "AGREED", "ADJUSTED":
-		return false
+	case statusAgreed, "ADJUSTED":
+		// Agreed: never reconciled again. A refund made since is an
+		// adjustment settlement of its own, due at once.
+		adj := adjustments(d.contract)
+		if len(adj) == 0 {
+			return false
+		}
+		f, err := contractFigures(d.contract, s.terms())
+		if err != nil {
+			return false
+		}
+		f.OrderDate = settlement.OrderDate(d.CreatedAt)
+		d.Figures, d.Adjustments, d.AdjustmentOnly = f, adj, true
+		d.ReconciliationStatus = status
+		d.BasisEvent, d.Due, d.windowDue = "refunded after agreement", true, true
+		return true
+	case statusPending, stateMatched:
+		return false // in an exchange: waiting for its RESPOND or FINAL
 	default:
 		d.ReconciliationStatus = status
 		d.ReconciliationID = str(pa["reconciliationId"])

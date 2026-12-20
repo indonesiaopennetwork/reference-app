@@ -23,58 +23,90 @@ func NewHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *
 	return &Handler{svc: NewService(pool, cfg, lh), lh: lh}
 }
 
-// Handle (POST /api/webhook/reconcile): ACK a BPP's /reconcile at once, then
-// check it, record the outcome and answer /on_reconcile in the background.
+// Handle (POST /api/webhook/reconcile): NACK. In ION Release 2 the BAP
+// sends /reconcile and never receives it; a BPP's proposals and answers
+// arrive as /on_reconcile.
 //
-//	@Summary		Receive a BPP's /reconcile (settlement batch)
+//	@Summary		Not used in ION Release 2
 //	@ID				webhookReconcile
-//	@Description	ION reconciliation extension. ACKs at once, then in the background checks each contract's settlement figures against this BAP's own copy (contracts not yet past their settlement window are answered accord: false with code SETTLEMENT_WINDOW_NOT_REACHED), records the batch as INBOUND in reconciliations, stamps each contract's outcome on a new snapshot and sends /on_reconcile back via onix-bap. No auth (signature verified by the adapter).
+//	@Description	Always NACKs: in Release 2 a BAP only sends /reconcile. A BPP's PROPOSE, RESPOND and FINAL arrive at /api/webhook/on_reconcile.
 //	@Tags			beckn webhooks, reconciliation
 //	@Accept			json
 //	@Produce		json
-//	@Param			request body Request true "ION /reconcile (ion-specs core/api/v2.0.0/ion-additional.yaml); only the fields shown are read."
-//	@Success		200 {object} server.ReconcileAckResponse "Synchronous ACK echoing the request's context verbatim; processing continues in the background."
-//	@Failure		400 {object} server.ReconcileNackResponse "NACK: the body could not be read or is not a JSON object (no context key)."
+//	@Param			request body Request true "A /reconcile"
+//	@Failure		400 {object} server.ReconcileNackResponse "NACK."
 //	@Security
 //	@Router			/api/webhook/reconcile [post]
 func (h *Handler) Handle(c *gin.Context) {
-	h.ackThen(c, "reconcile processing failed", h.svc.Process)
+	var env struct {
+		Context json.RawMessage `json:"context"`
+	}
+	_ = c.ShouldBindJSON(&env)
+	c.JSON(http.StatusBadRequest, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "NACK"}},
+		"error": gin.H{"code": "BAD_REQUEST", "message": "a BAP does not receive /reconcile in ION Release 2; send /on_reconcile"}})
 }
 
-// HandleOnReconcile (POST /api/webhook/on_reconcile): ACK a BPP's answer to
-// this BAP's /reconcile at once and apply it in the background.
+// HandleOnReconcile (POST /api/webhook/on_reconcile): a BPP's /on_reconcile
+// -- its PROPOSE, its RESPOND to this BAP's proposal, its FINAL, or an error
+// report. The message and its effect are saved before the ACK; a message
+// that breaks the Release 2 rules is NACKed. This BAP's answer (RESPOND,
+// FINAL or a new PROPOSE) is sent after the ACK.
 //
-//	@Summary		Receive a BPP's /on_reconcile
+//	@Summary		Receive a BPP's /on_reconcile (ION Release 2)
 //	@ID				webhookOnReconcile
-//	@Description	A BPP's answer to a /reconcile this BAP sent. ACKs at once, then in the background updates the OUTBOUND batch with the same context.messageId (else transactionId) to AGREED or DISPUTED from the per-contract accords, and stamps each contract's outcome. An unknown batch is only logged as an error (the ACK has already been sent). No auth (signature verified by the adapter).
+//	@Description	Checks the message against the Release 2 rules (sender, phase, initiatedBy, inReplyToMessageId, orderDate, accord) and the earlier messages of the exchange, saves it and its effect, then ACKs. PROPOSE: checks each settlement against this BAP's own copy (contracts not yet past their settlement window are answered accord false, SETTLEMENT_WINDOW_NOT_REACHED) and answers /reconcile RESPOND. RESPOND to this BAP's proposal: all agreed -> /reconcile FINAL and the settlements are AGREED; some agreed -> a new PROPOSE of those; none -> recorded only. FINAL: must carry exactly the settlements this BAP answered accord true, with the same figures; they become AGREED. An error report is recorded against the message it names and is not an answer. An exact retransmission is ACKed again without being applied twice; the same messageId with changed content is NACKed. No auth (signature verified by the adapter).
 //	@Tags			beckn webhooks, reconciliation
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body Request true "ION /on_reconcile; only the fields shown are read."
-//	@Success		200 {object} server.ReconcileAckResponse "Synchronous ACK echoing the request's context verbatim; processing continues in the background."
-//	@Failure		400 {object} server.ReconcileNackResponse "NACK: the body could not be read or is not a JSON object (no context key)."
+//	@Success		200 {object} server.ReconcileAckResponse "ACK echoing the request's context; sent after the message is saved."
+//	@Failure		400 {object} server.ReconcileNackResponse "NACK: not a JSON object, or the message breaks the reconciliation rules (error.message says why)."
+//	@Failure		500 {object} server.ReconcileNackResponse "NACK: the message could not be saved."
 //	@Security
 //	@Router			/api/webhook/on_reconcile [post]
 func (h *Handler) HandleOnReconcile(c *gin.Context) {
-	h.ackThen(c, "on_reconcile not applied", h.svc.ApplyOnReconcile)
+	raw, err := io.ReadAll(c.Request.Body)
+	var env struct {
+		Context json.RawMessage `json:"context"`
+	}
+	if err != nil || json.Unmarshal(raw, &env) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": gin.H{"ack": gin.H{"status": "NACK"}}})
+		return
+	}
+	next, err := h.svc.Receive(c.Request.Context(), raw, c.GetHeader("Authorization"))
+	if err != nil {
+		h.lh.WithModule("reconcile_svc").Warn().Error(err).Log("on_reconcile not accepted")
+		code := http.StatusInternalServerError
+		if errors.Is(err, ErrRejected) {
+			code = http.StatusBadRequest
+		}
+		c.JSON(code, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "NACK"}},
+			"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "ACK"}}})
+	if next != nil {
+		go next(context.Background())
+	}
 }
 
-// HandleSend (POST /api/v1/reconciliation/send {bpp_id}): send this BAP's
-// /reconcile for every contract due with that BPP. A batch that could not be
-// delivered is still recorded (FAILED) and returned with the error.
+// HandleSend (POST /api/v1/reconciliation/send {bpp_id}): propose this BAP's
+// figures to a BPP -- one /reconcile PROPOSE per order date, each its own
+// exchange. A proposal that could not be delivered is still recorded
+// (FAILED) and returned with the error.
 //
-//	@Summary		Send this BAP's /reconcile to a BPP
+//	@Summary		Propose reconciliation to a BPP (ION Release 2)
 //	@ID				sendReconcile
-//	@Description	Builds and sends a /reconcile batch to the given BPP via onix-bap: the selected contract_ids (those due or disputed), or by default the batch this BAP previously sent that was disputed (re-sent in the same exchange: same transactionId, new messageId), else every contract with that BPP that is due now. The batch is recorded as OUTBOUND (SENDING -> SENT, or FAILED if delivery fails); the BPP's answer arrives later on /api/webhook/on_reconcile. Open: no login required.
+//	@Description	Sends this BAP's figures to the given BPP as /reconcile with phase PROPOSE, one message (and exchange) per order date, via onix-bap: the selected contract_ids (those due or disputed), or by default the disputed or pending settlements of the latest exchange this BAP started (again in that exchange, referencing the BPP's response), else every contract with that BPP that is due now. Any RESPOND or FINAL this BAP could not deliver earlier is first sent again, unchanged. Each exchange is recorded as OUTBOUND (SENDING -> SENT, or FAILED if delivery fails); the BPP's RESPOND arrives later on /api/webhook/on_reconcile, and this BAP then sends FINAL by itself. Open: no login required.
 //	@Tags			reconciliation
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body SendRequest true "The seller and, optionally, the contracts to send."
-//	@Success		200 {object} SendResponse "Batch sent (adapter ACKed)."
+//	@Success		200 {object} SendResponse "Proposals sent (adapter ACKed)."
 //	@Failure		400 {object} clientsvc.ErrorResponse "Request body missing, not JSON, or missing bpp_id."
 //	@Failure		409 {object} clientsvc.ErrorResponse "No contract with this BPP is due (or none of the selected ones is due/disputed)."
 //	@Failure		500 {object} clientsvc.ErrorResponse "Database error, or the batch could not be built (the error text says which)."
-//	@Failure		502 {object} SendFailedResponse "The batch was recorded but could not be delivered; it is returned with status FAILED and its contracts are restored to their earlier reconciliation state."
+//	@Failure		502 {object} SendFailedResponse "A proposal was recorded but could not be delivered; it is returned with status FAILED and its contracts are restored to their earlier reconciliation state."
 //	@Security
 //	@Router			/api/v1/reconciliation/send [post]
 func (h *Handler) HandleSend(c *gin.Context) {
@@ -88,32 +120,19 @@ func (h *Handler) HandleSend(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	batch, err := h.svc.Send(c.Request.Context(), req.BppID, req.ContractIDs)
+	batches, err := h.svc.Send(c.Request.Context(), req.BppID, req.ContractIDs)
+	var first *BatchView
+	if len(batches) > 0 {
+		first = batches[0]
+	}
 	switch {
 	case errors.Is(err, ErrNothingDue):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case err != nil && batch == nil:
+	case err != nil && first == nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	case err != nil:
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "batch": batch})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "batch": first, "batches": batches})
 	default:
-		c.JSON(http.StatusOK, gin.H{"batch": batch})
+		c.JSON(http.StatusOK, gin.H{"batch": first, "batches": batches})
 	}
-}
-
-func (h *Handler) ackThen(c *gin.Context, failure string, process func(context.Context, []byte) error) {
-	raw, err := io.ReadAll(c.Request.Body)
-	var env struct {
-		Context json.RawMessage `json:"context"`
-	}
-	if err != nil || json.Unmarshal(raw, &env) != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"message": gin.H{"ack": gin.H{"status": "NACK"}}})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "ACK"}}})
-	go func() {
-		if err := process(context.Background(), raw); err != nil {
-			h.lh.WithModule("reconcile_svc").Err().Error(err).Log(failure)
-		}
-	}()
 }

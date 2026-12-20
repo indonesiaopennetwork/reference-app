@@ -6,15 +6,15 @@ import (
 	"github.com/ion/winroom/bap/internal/settlement"
 )
 
-// Agreement is per settlement (ION Release 1): a settlement the counterparty
-// agrees with (accord true) is AGREED and goes on to SEAM whatever happens to
-// the others in its batch. One with accord false is DISPUTED, or -- for the
-// pending codes SETTLEMENT_WINDOW_NOT_REACHED and AWAITING_INFORMATION --
-// pending: it keeps only the batch id and is sent again later. A batch's
-// reconciliationStatus only summarizes its answer (answerStatus). The
-// sender sends the disputed and pending settlements again in a new
-// /reconcile of the same exchange (same context.transactionId, new
-// messageId).
+// Agreement is per settlement (ION Release 2, see exchange.go): a settlement
+// the counterparty answers accord true is MATCHED until the initiator's FINAL
+// makes it AGREED, whatever happens to the others in its exchange. One with
+// accord false is DISPUTED, or -- for the pending codes
+// SETTLEMENT_WINDOW_NOT_REACHED and AWAITING_INFORMATION -- pending: it keeps
+// only the exchange id and is proposed again later. An answer's
+// reconciliationStatus only summarizes it (answerStatus). The initiator
+// proposes the disputed and pending settlements again in a new PROPOSE of
+// the same exchange (same context.transactionId, new messageId).
 
 // settlementOutcome is a settlement's reconciliation status from the answer:
 // AGREED, DISPUTED, or "" when it is pending.

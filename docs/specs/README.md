@@ -1,25 +1,31 @@
 # ION network extension: additional endpoints
 
 The reconciliation endpoints, `/reconcile` and `/on_reconcile`, are ION
-Release 1 `core/api/v2.0.0/ion-additional.yaml` in
+Release 2 `core/api/v2.0.0/ion-additional.yaml` in
 [ion-specs](https://github.com/indonesiaopennetwork/ion-specs): every ION
 endpoint that Beckn v2.0.0 does not define. Their settlement object,
 `IONSettlementReconciliation`, is the ion-specs `common/Settlement/v1`
 attribute pack.
 
 Both ONIX adapters load the Beckn core contract and these endpoints from the
-published Release 1 (`location`, and `auxiliaryTypes: "url"` /
+published Release 2 (`location`, and `auxiliaryTypes: "url"` /
 `auxiliaryLocations`, in the ONIX configs):
 
 ```text
-https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-beckn.yaml
-https://schema.ion.id/release1/schema/core/api/v2.0.0/ion-additional.yaml
+https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-beckn.yaml
+https://schema.ion.id/release2/schema/core/api/v2.0.0/ion-additional.yaml
 ```
 
 `ion-additional.yaml` references the first (ion-specs' vendored copy of
 Beckn core `v2.0.0-lts`, unchanged). The adapters fetch the settlement pack,
 like every other ION `@context` type, from schema.ion.id. A change to either belongs in ion-specs; restart the adapters
 to pick it up.
+
+Every `@context` the apps write points at Release 2 too. Orders stored
+before the switch keep their Release 1 links for offers and resources, which
+the adapters still fetch and validate from schema.ion.id; a stored
+settlement object is sent on with the Release 2 link
+(`settlement.CurrentContext`).
 
 ## Money model: the PJP holds the payment
 
@@ -114,21 +120,61 @@ The BAP always checks this against the real settlement window;
 `RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false` only lets a participant send
 early.
 
-Each contract is reconciled **once**, through its payment settlement, together
-with the refunds made before the payout. A refund the BPP makes after the
-payout (`refund.source: PROVIDER`) is outside reconciliation in ION Release 1:
-the BPP pays the buyer itself and the dashboards report it. Sellers of
-returnable goods can avoid this with `AFTER_RETURN_WINDOW`.
+Each contract's payment is reconciled **once**, together with the refunds
+made before it was agreed. A refund made after the payment is agreed is
+reconciled as an **adjustment**: a settlement of its own (the refund
+settlement's `id`) with `relatedSettlementId` naming the agreed payment,
+`adjustmentType: REFUND`, the amount in `refundAmount` and `recoveryAmount`,
+and the other figures 0. It is due at once. The agreed payment itself is
+never changed. Sellers of returnable goods can avoid adjustments with
+`AFTER_RETURN_WINDOW`.
 
 ## Messages
 
-Either participant sends `/reconcile`; the other answers `/on_reconcile`.
+The action says who sends: the BAP always sends `/reconcile` and the BPP
+always sends `/on_reconcile`, whoever started the exchange. Each message
+carries:
+
+| Field | |
+|---|---|
+| `phase` | `PROPOSE` (figures to agree), `RESPOND` (the answer, `accord` on every settlement), `FINAL` (the initiator confirms what was accepted) |
+| `initiatedBy` | `BAP` or `BPP`: who started the exchange; the same on every message of it |
+| `orderDate` | the order date every contract in the message shares; one exchange per BAP, BPP and order date |
+| `inReplyToMessageId` | for `RESPOND` the proposal it answers, for `FINAL` the response it confirms, for a second `PROPOSE` the response it follows |
+| `reconciliationStatus` | `PENDING` for a proposal; `PENDING` or `DISPUTED` for a response (never `AGREED`); `AGREED` for a final |
+
+An exchange runs:
+
+1. The initiator sends `PROPOSE` with its figures, without `accord`. Its
+   settlements become `PENDING`.
+2. The other side answers `RESPOND` with its own figures and `accord` on each
+   settlement. A settlement answered `accord: true` is `MATCHED`, waiting for
+   the final.
+3. If every settlement matched, the initiator sends `FINAL`: exactly the
+   matched settlements, with the proposed figures unchanged and
+   `accord: true`. Only now are they `AGREED`. A final that adds, drops or
+   changes a settlement is rejected.
+4. If only some matched, the initiator proposes those again (same exchange,
+   `inReplyToMessageId` the response) and finalises them once they are
+   confirmed. The others are `DISPUTED` or pending.
+
 `context.bapId` / `bppId` are always the pair; `senderId` / `receiverId` say who
 sent it. There is no reconciliation ID on the wire: `context.transactionId`
-is the exchange (created by whichever participant starts it) and
-`context.messageId` each `/reconcile` and its answer. Each app keeps its own
+is the exchange (created by whichever participant starts it) and every
+message has a fresh `context.messageId`. Each app keeps its own
 name for an exchange (`reconciliations.id`, `recon-<date>T<HHMMSS>Z-<senderId>`
 of the participant that started it) and finds it by `transaction_id`.
+
+Each app saves a message, and what it changes, before it sends the ACK, and
+keeps every message of an exchange in `reconciliation_messages`: its phase,
+the message it answers, the payload and its digest, the signature, and for
+its own messages the delivery state and the ACK. The same `messageId` with the
+same content (ignoring `context.timestamp`) is acknowledged again and changes
+nothing; with different content it is rejected. A message that is not
+delivered is sent again by the next send with the same `messageId` and
+content; so is the answer to a message the other side repeats. An
+`/on_reconcile` that carries `error` is not an answer: the BAP records it
+against the message it names and leaves those settlements open.
 
 `message.contracts[]` are Beckn Contract snapshots: the contract `id`, the
 minimal `commitments` Beckn requires, and the payment settlement (its `id`)
@@ -142,30 +188,38 @@ whose `settlementAttributes` is an `IONSettlementReconciliation`:
 | `collections[]` | who collected the buyer's money: `PREPAID` into the PJP, or `COD` by the `collectedBy` party |
 | `breakup[]` | the refund, itemized per refund settlement: `CANCELLATION`, or `RETURN` once delivered |
 | `settlementAccounts[]` | the BPP's always; the BAP's when `commission` > 0. Each participant marks its own with `holderId`, `allocationFor` and `allocatedAmount` (its share: the BPP keeps all of `netPayable`, as it has no seller accounts to split it among) |
-| `accord` | answer only: `true` agrees, `false` disputes or leaves it pending |
-| `dueDate` / `dispute` | answer: when `accord` is `true` / `false` (`code`, `field`, `description`) |
+| `relatedSettlementId`, `adjustmentType`, `recoveryAmount` | an adjustment only (see above) |
+| `accord` | `RESPOND` and `FINAL` only: `true` accepts, `false` disputes or leaves it pending (`FINAL`: always `true`) |
+| `dueDate` / `dispute` | when `accord` is `true` / `false` (`code`, `field`, `description`) |
 
-Agreement is **per settlement**. An agreed settlement is `AGREED` and goes on
-to SEAM whatever happens to the others; a disputed one (`COMMISSION_MISMATCH`,
-`REFUND_MISMATCH`, `MISSING_CONTRACT`, ...) is `DISPUTED`; a pending one
-(`SETTLEMENT_WINDOW_NOT_REACHED`, `AWAITING_INFORMATION`) keeps no status and is
-sent again later. The answer's `reconciliationStatus` only summarizes:
-`DISPUTED` when any is disputed, otherwise `PENDING` when any is pending,
-otherwise `AGREED`. Its `settlementSummary` counts contracts and settlements
-by outcome and totals the agreed and unreconciled commission and net payable;
-the sender's adds `orderDayCounts` (its orders per order day, and how many are
-not yet reconciled). A settlement agreed before and sent again is agreed
-again, never paid twice.
+The answering side compares every figure: the five amounts (and
+`recoveryAmount`), `currency`, `collectedBy`, an adjustment's
+`relatedSettlementId` and `adjustmentType`, and the `breakup` entries. A
+difference is disputed with the matching code (`COMMISSION_MISMATCH`,
+`REFUND_MISMATCH`, `TAX_MISMATCH`, `ADJUSTMENT_MISMATCH`, `OTHER`, ...) and
+the amounts carry `diffValue`.
 
-On the reconciliation pages the operator ticks what the next `/reconcile`
+Agreement is **per settlement**. A settlement agreed in a final is `AGREED`
+and goes on to SEAM whatever happens to the others; a disputed one is
+`DISPUTED`; a pending one (`SETTLEMENT_WINDOW_NOT_REACHED`,
+`AWAITING_INFORMATION`) keeps no status and is proposed again later. The
+response's `reconciliationStatus` only summarizes: `DISPUTED` when any is
+disputed, otherwise `PENDING`. Its `settlementSummary` counts contracts and
+settlements by outcome and totals the agreed and unreconciled commission and
+net payable; a proposal's adds `orderDayCounts` (its orders per order day, and
+how many are not yet reconciled). An `AGREED` settlement is never changed: one
+proposed again with other figures is disputed (`OTHER`), and it stays agreed.
+
+On the reconciliation pages the operator ticks what the next proposal
 carries -- any contracts that are due or disputed, for one counterparty at a
-time, filtered by the contracts' creation date -- and they go out as a new
-exchange; a disputed contract moves to it from its old one. (Called without a
-selection, Send resends the disputed and now-due pending settlements of an
-exchange the participant started -- only those, in the same exchange: same
-`transactionId`, new `messageId` -- or else sends everything due.) Each
-batch's settlements open to show both sides' attributes. Escalation to
-`/raise` comes later.
+time, filtered by the contracts' creation date -- and they go out as one new
+exchange per order date; a disputed contract moves to it from its old one.
+(Called without a selection, Send resends the disputed and now-due pending
+settlements of an exchange the participant started -- only those, in the same
+exchange: same `transactionId`, new `messageId` -- or else sends everything
+due.) RESPOND and FINAL are sent automatically. Each exchange shows its order
+date, its step and whether it is waiting for the final, and its settlements
+open to show both sides' attributes. Escalation to `/raise` comes later.
 
 The commission is computed from the contract: each offer's buyer finder fee on
 its own items still ordered -- a `PERCENT` fee on the unit price (`ITEM_TOTAL`)
@@ -177,11 +231,12 @@ states. An order placed before the commission moved to the offer uses its
 
 ## Examples
 
-In the shape the apps build, validated against the published
-`ion-additional.yaml` and the vendored Beckn `beckn.yaml`:
-`examples/reconcile.json` (the BPP's batch for 2026-09-30, with its own
-account's allocation and the order-day counts) and `examples/on_reconcile.json`
-(the BAP agrees with every settlement). Each order paid 90,000 (80,000 of items plus PPN) with a 3% finder
+One exchange the BPP starts, in the shape the apps build, validated against
+the Release 2 `ion-additional.yaml` and the settlement pack:
+`examples/on_reconcile.json` (the BPP's `PROPOSE` for the orders of
+2026-09-28, with its own account's allocation and the order-day counts),
+`examples/reconcile.json` (the BAP's `RESPOND`, accepting every settlement)
+and `examples/on_reconcile-final.json` (the BPP's `FINAL`). Each order paid 90,000 (80,000 of items plus PPN) with a 3% finder
 fee on the item total:
 
 | Contract | Paid | Refund | Finder fee (BAP) | Net payable (BPP) |

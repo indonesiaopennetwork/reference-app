@@ -4,12 +4,12 @@ import { useI18n } from './i18n.jsx'
 
 // Shared with bap-frontend/src/ReconDetails.jsx: keep the two copies in step.
 //
-// What a /reconcile and its /on_reconcile say about each settlement and the
-// batch (ION Release 1 ion-additional.yaml, common/Settlement/v1), read from
-// the messages themselves: agreement is per settlement; a settlement with
-// accord false is disputed, or pending for SETTLEMENT_WINDOW_NOT_REACHED and
-// AWAITING_INFORMATION. self is 'BAP' or 'BPP': whose app this is, for
-// labelling "you" and "the other side".
+// What a proposal (PROPOSE) and its answer (RESPOND) say about each
+// settlement and the exchange (ION Release 2 ion-additional.yaml,
+// common/Settlement/v1), read from the messages themselves: agreement is per
+// settlement; accord true in an answer is a match that the initiator's FINAL
+// makes agreed; accord false is disputed, or pending for
+// SETTLEMENT_WINDOW_NOT_REACHED and AWAITING_INFORMATION.
 
 const rupiah = n => (n == null ? '—' : `Rp ${Number(n).toLocaleString('id-ID')}`)
 const parse = v => {
@@ -20,16 +20,17 @@ const parse = v => {
 const PENDING_CODES = ['SETTLEMENT_WINDOW_NOT_REACHED', 'AWAITING_INFORMATION']
 const OUTCOME_CLS = {
   AGREED: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+  MATCHED: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
   DISPUTED: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
   PENDING: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
 }
-const OUTCOME_LABEL = { AGREED: 'Agreed', DISPUTED: 'Disputed', PENDING: 'Pending' }
+const OUTCOME_LABEL = { AGREED: 'Agreed', MATCHED: 'Matched', DISPUTED: 'Disputed', PENDING: 'Pending' }
 
-// A settlement's outcome in an answer: AGREED, DISPUTED or PENDING; null
-// before it is answered.
-function outcomeOf(bag) {
+// A settlement's outcome in an answer: MATCHED (accord true, waiting for the
+// FINAL), AGREED once final, DISPUTED or PENDING; null before it is answered.
+function outcomeOf(bag, final) {
   if (!bag || typeof bag.accord !== 'boolean') return null
-  if (bag.accord) return 'AGREED'
+  if (bag.accord) return final ? 'AGREED' : 'MATCHED'
   return PENDING_CODES.includes(bag.dispute?.code) ? 'PENDING' : 'DISPUTED'
 }
 
@@ -153,25 +154,29 @@ export function SettlementDetails({ bag }) {
   )
 }
 
-// bags maps each contract id of a message to its first settlement's id and
-// attributes.
+// bags maps each settlement of a message (contract id|settlement id) to its
+// contract, settlement and attributes.
 function bags(payload) {
   const out = {}
   for (const c of parse(payload)?.message?.contracts || []) {
-    const st = (c.settlements || [])[0] || {}
-    out[c.id] = { settlementId: st.id, bag: st.settlementAttributes }
+    for (const st of c.settlements || []) {
+      out[`${c.id}|${st.id}`] = { contractId: c.id, settlementId: st.id, bag: st.settlementAttributes }
+    }
   }
   return out
 }
 
-// BatchSettlements lists a batch's settlements -- the /reconcile's figures
-// and, once answered, each settlement's outcome -- each expandable to its
-// details: the sender's and the answer's.
-export function BatchSettlements({ request, response, sent }) {
+// BatchSettlements lists an exchange's settlements -- the latest proposal's
+// figures and, once answered, each settlement's outcome -- each expandable
+// to its details: the proposer's and the answer's. After a mixed answer the
+// proposal holds only the matching settlements again, so the answer's
+// others are listed too. sent: this app started the exchange; final: it
+// reached FINAL.
+export function BatchSettlements({ request, response, sent, final }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(null)
   const req = bags(request), resp = bags(response)
-  const ids = Object.keys(req).length ? Object.keys(req) : Object.keys(resp)
+  const ids = [...new Set([...Object.keys(req), ...Object.keys(resp)])]
   if (!ids.length) return null
   return (
     <div className="overflow-x-auto rounded-xl border border-white/[0.07]">
@@ -193,12 +198,13 @@ export function BatchSettlements({ request, response, sent }) {
             const expanded = open === id
             return [
               <tr key={id} onClick={() => setOpen(expanded ? null : id)} className="cursor-pointer hover:bg-white/[0.02]">
-                <td className="px-3 py-2 font-mono text-slate-400 whitespace-nowrap" title={id}>
+                <td className="px-3 py-2 font-mono text-slate-400 whitespace-nowrap" title={`${(req[id] || resp[id]).contractId} · ${(req[id] || resp[id]).settlementId}`}>
                   <ChevronDown size={12} className={`inline mr-1 transition-transform ${expanded ? 'rotate-180 text-cyan-400' : 'text-slate-600'}`} />
-                  {String(id).slice(0, 8)}…
+                  {String((req[id] || resp[id]).contractId).slice(0, 8)}…
+                  {shown.relatedSettlementId && <span className="ml-1 font-sans text-[10px] text-amber-300">{t('adjustment')}</span>}
                 </td>
                 <td className="px-3 py-2 text-slate-400 whitespace-nowrap">{shown.orderDate || '—'}</td>
-                <td className="px-3 py-2"><Outcome outcome={outcomeOf(a)} /></td>
+                <td className="px-3 py-2"><Outcome outcome={outcomeOf(a, final && req[id] != null)} /></td>
                 <td className="px-3 py-2 text-right tabular-nums text-slate-200 whitespace-nowrap">{rupiah(shown.commission?.value)}</td>
                 <td className="px-3 py-2 text-right tabular-nums text-slate-200 whitespace-nowrap">{rupiah(shown.netPayable?.value)}</td>
                 <td className="px-3 py-2 text-slate-400">
@@ -209,7 +215,7 @@ export function BatchSettlements({ request, response, sent }) {
                 <tr key={`${id}-d`}>
                   <td colSpan={6} className="px-3 pb-3">
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                      {[[sent ? t('Your /reconcile') : t('Their /reconcile'), q], [sent ? t('Their answer') : t('Your answer'), a]].map(([title, bag]) => (
+                      {[[sent ? t('Your proposal') : t('Their proposal'), q], [sent ? t('Their answer') : t('Your answer'), a]].map(([title, bag]) => (
                         <div key={title} className="rounded-lg border border-white/[0.06] bg-slate-950/40 px-3 py-2">
                           <p className="mb-1 text-[11px] font-semibold text-slate-400">{title}</p>
                           {bag ? <SettlementDetails bag={bag} /> : <p className="text-slate-500">{t('Nothing yet')}</p>}

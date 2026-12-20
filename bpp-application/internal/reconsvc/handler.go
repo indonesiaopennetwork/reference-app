@@ -112,14 +112,15 @@ func (h *Handler) HandleOverview(c *gin.Context) {
 	})
 }
 
-// HandleSend (POST /api/v1/reconciliation/send {bap_id}): send /reconcile for
-// everything due now with that BAP. A batch that could not be delivered is
-// still recorded (FAILED) and returned with the error.
+// HandleSend (POST /api/v1/reconciliation/send {bap_id}): propose this
+// seller's figures to a BAP -- one /on_reconcile PROPOSE per order date, each
+// its own exchange. A proposal that could not be delivered is still recorded
+// (FAILED) and returned with the error.
 //
-//	@Summary		Send /reconcile to a BAP
+//	@Summary		Propose reconciliation to a BAP (ION Release 2)
 //	@ID			sendReconciliation
-//	@Description	Builds a /reconcile for one BAP and sends it through the onix-bpp caller. With contract_ids it sends the listed contracts that are due or disputed, as a new batch; without them, the disputed batch again in full, or else everything due.
-//	@Description	The batch is first recorded in reconciliations (status SENDING) and its payments marked PENDING; if the send fails the batch is marked FAILED and the payments go back to their earlier state. The BAP's /on_reconcile arrives later at /api/webhook/on_reconcile. On 200 the batch status is SENT, or already the BAP's outcome if /on_reconcile arrived first.
+//	@Description	Sends this seller's figures to one BAP as /on_reconcile with phase PROPOSE, one message (and exchange) per order date, through the onix-bpp caller. With contract_ids it proposes the listed contracts that are due or disputed; without them, the disputed or pending settlements of the latest exchange this BPP started (again in that exchange, referencing the BAP's response), or else everything due. Any RESPOND or FINAL this BPP could not deliver earlier is first sent again, unchanged.
+//	@Description	Each exchange is recorded in reconciliations (SENDING) and its settlements marked PENDING before sending; if the send fails the exchange is FAILED and the settlements go back to their earlier state. The BAP's RESPOND arrives later at /api/webhook/reconcile; this BPP then sends FINAL by itself.
 //	@Tags			reconciliation
 //	@Accept			json
 //	@Produce		json
@@ -131,7 +132,7 @@ func (h *Handler) HandleOverview(c *gin.Context) {
 //	@Failure		403	{object}	auth.NoProviderResponse	"Valid token, but no seller profile (users row) for it; call POST /api/v1/auth/bootstrap"
 //	@Failure		409	{object}	auth.ErrorResponse	"None of the seller's contracts with the BAP is due, or none of the selected ones is (no contracts are due for reconciliation with this BAP)"
 //	@Failure		500	{object}	auth.ErrorResponse	"Database or internal error (raw error text)"
-//	@Failure		502	{object}	ReconciliationSendErrorResponse	"Not delivered; the batch is still recorded as FAILED and returned"
+//	@Failure		502	{object}	ReconciliationSendErrorResponse	"Not delivered; the exchange is still recorded as FAILED and returned"
 //	@Router			/api/v1/reconciliation/send [post]
 func (h *Handler) HandleSend(c *gin.Context) {
 	var req struct {
@@ -144,57 +145,42 @@ func (h *Handler) HandleSend(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	batch, err := h.svc.Send(c.Request.Context(), auth.ProviderIDFromContext(c), req.BapID, req.ContractIDs)
+	batches, err := h.svc.Send(c.Request.Context(), auth.ProviderIDFromContext(c), req.BapID, req.ContractIDs)
+	var first *Batch
+	if len(batches) > 0 {
+		first = batches[0]
+	}
 	switch {
 	case errors.Is(err, ErrNothingDue):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
-	case err != nil && batch == nil:
+	case err != nil && first == nil:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	case err != nil:
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "batch": batch})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "batch": first, "batches": batches})
 	default:
-		c.JSON(http.StatusOK, gin.H{"batch": batch})
+		c.JSON(http.StatusOK, gin.H{"batch": first, "batches": batches})
 	}
 }
 
-// HandleOnReconcile (POST /api/webhook/on_reconcile): ACK the BAP's
-// answer to this BPP's /reconcile at once and apply it in the background,
-// like the other webhooks.
+// HandleReconcile (POST /api/webhook/reconcile): a BAP's /reconcile -- its
+// PROPOSE, its RESPOND to this BPP's proposal, or its FINAL. The message and
+// its effect are saved before the ACK; a message that breaks the Release 2
+// rules is NACKed. This BPP's answer (RESPOND, FINAL or a new PROPOSE) is
+// sent after the ACK.
 //
-//	@Summary		BAP's answer to this BPP's /reconcile
-//	@ID			becknOnReconcile
-//	@Description	Returns a synchronous ACK echoing context as received, then works asynchronously: sets the outbound batch message.reconciliationId to AGREED (only when every due contract has accord true and the BAP said AGREED), DISPUTED, or PENDING (some contracts were sent before their settlement window), and updates each contract's settlement reconciliation state to match. Nothing is sent back.
-//	@Tags			beckn webhooks
-//	@Accept			json
-//	@Produce		json
-//	@Param			body	body	server.BecknWebhookRequest	true	"Beckn message forwarded by onix-bpp"
-//	@Success		200	{object}	server.ReconAckResponse	"ACK; context is the inbound context as received"
-//	@Failure		400	{object}	server.ReconNackResponse	"The body is not a JSON object (NACK, no context)"
-//	@Security
-//	@Router			/api/webhook/on_reconcile [post]
-func (h *Handler) HandleOnReconcile(c *gin.Context) {
-	h.ackThen(c, "on_reconcile not applied", h.svc.ApplyOnReconcile)
-}
-
-// HandleReconcile (POST /api/webhook/reconcile): ACK a BAP's /reconcile at
-// once, then check it against this BPP's figures and answer /on_reconcile.
-//
-//	@Summary		A BAP's own /reconcile
+//	@Summary		A BAP's /reconcile (ION Release 2)
 //	@ID			becknReconcile
-//	@Description	Returns a synchronous ACK echoing context as received, then works asynchronously: checks each contract's figures against this BPP's own (the batch is AGREED only if every contract agrees, otherwise DISPUTED), records an INBOUND reconciliations row, updates the settlement states, and sends on_reconcile through the onix-bpp caller.
+//	@Description	Checks the message against the Release 2 rules (sender, phase, initiatedBy, inReplyToMessageId, orderDate, accord) and the earlier messages of the exchange, saves it and its effect, then ACKs. PROPOSE: checks each settlement against this BPP's figures and answers /on_reconcile RESPOND. RESPOND to this BPP's proposal: all agreed -> /on_reconcile FINAL and the settlements are AGREED; some agreed -> a new PROPOSE of those; none -> recorded only. FINAL: must carry exactly the settlements this BPP answered accord true, with the same figures; they become AGREED. An exact retransmission is ACKed again without being applied twice; the same messageId with changed content is NACKed.
 //	@Tags			beckn webhooks
 //	@Accept			json
 //	@Produce		json
 //	@Param			body	body	server.BecknWebhookRequest	true	"Beckn message forwarded by onix-bpp"
 //	@Success		200	{object}	server.ReconAckResponse	"ACK; context is the inbound context as received"
-//	@Failure		400	{object}	server.ReconNackResponse	"The body is not a JSON object (NACK, no context)"
+//	@Failure		400	{object}	server.ReconNackResponse	"NACK: not a JSON object, or the message breaks the reconciliation rules (error.message says why)"
+//	@Failure		500	{object}	server.ReconNackResponse	"NACK: the message could not be saved"
 //	@Security
 //	@Router			/api/webhook/reconcile [post]
 func (h *Handler) HandleReconcile(c *gin.Context) {
-	h.ackThen(c, "reconcile not answered", h.svc.Respond)
-}
-
-func (h *Handler) ackThen(c *gin.Context, failure string, process func(context.Context, []byte) error) {
 	raw, err := io.ReadAll(c.Request.Body)
 	var env struct {
 		Context json.RawMessage `json:"context"`
@@ -203,10 +189,42 @@ func (h *Handler) ackThen(c *gin.Context, failure string, process func(context.C
 		c.JSON(http.StatusBadRequest, gin.H{"message": gin.H{"ack": gin.H{"status": "NACK"}}})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "ACK"}}})
-	go func() {
-		if err := process(context.Background(), raw); err != nil {
-			h.lh.WithModule("reconsvc").Err().Error(err).Log(failure)
+	next, err := h.svc.Receive(c.Request.Context(), raw, c.GetHeader("Authorization"))
+	if err != nil {
+		h.lh.WithModule("reconsvc").Warn().Error(err).Log("reconcile not accepted")
+		code := http.StatusInternalServerError
+		if errors.Is(err, ErrRejected) {
+			code = http.StatusBadRequest
 		}
-	}()
+		c.JSON(code, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "NACK"}},
+			"error": gin.H{"code": "BAD_REQUEST", "message": err.Error()}})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "ACK"}}})
+	if next != nil {
+		go next(context.Background())
+	}
+}
+
+// HandleOnReconcile (POST /api/webhook/on_reconcile): NACK. In ION Release 2
+// the BPP sends /on_reconcile and never receives it; the BAP answers this
+// BPP's proposals with /reconcile (phase RESPOND).
+//
+//	@Summary		Not used in ION Release 2
+//	@ID			becknOnReconcile
+//	@Description	Always NACKs: in Release 2 a BPP only sends /on_reconcile. The BAP's answer to this BPP's proposal arrives at /api/webhook/reconcile with phase RESPOND.
+//	@Tags			beckn webhooks
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body	server.BecknWebhookRequest	true	"Beckn message forwarded by onix-bpp"
+//	@Failure		400	{object}	server.ReconNackResponse	"NACK"
+//	@Security
+//	@Router			/api/webhook/on_reconcile [post]
+func (h *Handler) HandleOnReconcile(c *gin.Context) {
+	var env struct {
+		Context json.RawMessage `json:"context"`
+	}
+	_ = c.ShouldBindJSON(&env)
+	c.JSON(http.StatusBadRequest, gin.H{"context": env.Context, "message": gin.H{"ack": gin.H{"status": "NACK"}},
+		"error": gin.H{"code": "BAD_REQUEST", "message": "a BPP does not receive /on_reconcile in ION Release 2; send /reconcile"}})
 }

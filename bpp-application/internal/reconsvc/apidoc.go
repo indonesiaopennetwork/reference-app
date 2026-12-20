@@ -28,15 +28,29 @@ type ReconciliationBatch struct {
 	BapID         string `json:"bap_id"`
 	// Settlement date (YYYY-MM-DD).
 	SettlementDate string `json:"settlement_date" format:"date"`
+	// The order date (YYYY-MM-DD) every contract in the exchange shares.
+	OrderDate string `json:"order_date,omitempty" format:"date"`
 	// SENDING, SENT and FAILED come from this BPP's sending; AGREED,
-	// DISPUTED and PENDING are the reconcile outcome.
-	Status      string   `json:"status" enums:"SENDING,SENT,FAILED,AGREED,DISPUTED,PENDING"`
+	// PARTIALLY_AGREED, DISPUTED and PENDING are the outcome.
+	Status string `json:"status" enums:"SENDING,SENT,FAILED,AGREED,PARTIALLY_AGREED,DISPUTED,PENDING"`
+	// The phase of the exchange's latest message.
+	Phase string `json:"phase,omitempty" enums:"PROPOSE,RESPOND,FINAL"`
+	// Who started the exchange.
+	InitiatedBy string   `json:"initiated_by,omitempty" enums:"BAP,BPP"`
 	ContractIDs []string `json:"contract_ids"`
+	// Where the exchange stands, in words.
+	Step string `json:"step" example:"waiting for final"`
+	// This BPP answered accord true and waits for the BAP's FINAL.
+	WaitingForFinal bool `json:"waiting_for_final"`
+	// This BPP's last message was not delivered; the next send resends it
+	// with the same messageId.
+	Undelivered bool `json:"undelivered"`
 	// The settlementSummary of the /reconcile.
 	Summary *Summary `json:"summary" extensions:"x-nullable"`
-	// The /reconcile Beckn message sent or received.
+	// The exchange's latest proposal (every message is kept in
+	// reconciliation_messages).
 	RequestPayload json.RawMessage `json:"request_payload" swaggertype:"object" extensions:"x-nullable"`
-	// The /on_reconcile Beckn message received or sent.
+	// The latest answer to it.
 	ResponsePayload json.RawMessage `json:"response_payload" swaggertype:"object" extensions:"x-nullable"`
 	ErrorMessage    *string         `json:"error_message" extensions:"x-nullable"`
 	CreatedAt       time.Time       `json:"created_at" format:"date-time"`
@@ -71,13 +85,16 @@ type ReconciliationOverviewResponse struct {
 }
 
 // ReconciliationSendResponse is POST /api/v1/reconciliation/send on success.
+// One exchange is started per order date; batch is the first.
 type ReconciliationSendResponse struct {
-	Batch ReconciliationBatch `json:"batch" binding:"required"`
+	Batch   ReconciliationBatch   `json:"batch" binding:"required"`
+	Batches []ReconciliationBatch `json:"batches" binding:"required"`
 }
 
 // ReconciliationSendErrorResponse is POST /api/v1/reconciliation/send's 502:
 // not delivered, the batch still recorded as FAILED.
 type ReconciliationSendErrorResponse struct {
-	Error string              `json:"error" binding:"required" example:"reconcile not delivered: ..."`
-	Batch ReconciliationBatch `json:"batch" binding:"required"`
+	Error   string                `json:"error" binding:"required" example:"on_reconcile not delivered: ..."`
+	Batch   ReconciliationBatch   `json:"batch" binding:"required"`
+	Batches []ReconciliationBatch `json:"batches" binding:"required"`
 }

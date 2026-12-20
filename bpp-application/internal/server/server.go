@@ -69,13 +69,14 @@ func RegisterRoutes(svc *service.Service, cfg *config.Config, verifier *auth.Ver
 	registerTransactionRoutes(svc, webhook, pool, cfg)
 	registerFulfillmentRoutes(svc, webhook, pool, cfg)
 	registerPostFulfillmentRoutes(svc, webhook, pool, cfg)
-	// /webhook/on_reconcile — the BAP's answer to the BPP's /reconcile (ION
-	// core/api/v2.0.0/ion-additional.yaml in ion-specs); the BPP sends /reconcile
-	// from the dashboard.
+	// Settlement reconciliation (ION Release 2, ion-specs
+	// core/api/v2.0.0/ion-additional.yaml): the BAP always sends /reconcile
+	// (its PROPOSE, RESPOND or FINAL) and the BPP always answers with
+	// /on_reconcile. /webhook/on_reconcile is kept only to NACK a Release 1
+	// style /on_reconcile, which a BPP no longer receives.
 	reconH := reconsvc.NewHandler(pool, cfg, svc.LogHarbour)
-	webhook.POST("/on_reconcile", reconH.HandleOnReconcile)
-	// /webhook/reconcile — a BAP's own /reconcile, answered with /on_reconcile.
 	webhook.POST("/reconcile", reconH.HandleReconcile)
+	webhook.POST("/on_reconcile", reconH.HandleOnReconcile)
 	registerBecknCatalogRoutes(svc, webhook)
 }
 
