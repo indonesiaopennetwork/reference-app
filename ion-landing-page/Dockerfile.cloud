@@ -4,6 +4,13 @@
 # a baked-in copy -- see ion-landing-page/Dockerfile.
 FROM nginx:alpine
 
+# nginx fails to start on a ${VAR} that is not set. terraform sets the real
+# EXPERIENCE_UPSTREAM (the experience-sync service host) on the Cloud Run
+# service, and that overrides this. The default only lets a new image start
+# before terraform has created experience-sync; /experience/api/ then points
+# at storage.googleapis.com and does not work until the real value is set.
+ENV EXPERIENCE_UPSTREAM=storage.googleapis.com
+
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 # The QR domain's server: copied into templates/ at start-up by
 # 18-qr-domain.sh, only when terraform has set QR_DOMAIN (see that script).
