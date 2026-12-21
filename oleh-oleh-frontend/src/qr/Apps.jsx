@@ -25,6 +25,7 @@ function fieldErrors(err) {
     if (!key) continue;
     const rule = m.vals?.[0];
     out[key] = m.errcode === 'missing' ? 'Required'
+      : m.errcode === 'APP_EXISTS' ? 'This app is already registered (it adds itself on its first signed message). Find it in the list and edit it instead.'
       : rule === 'http_url' ? 'Enter an address starting with http:// or https://'
         : rule === 'max' ? 'Too long'
           : key === 'id' ? 'Letters, digits and . _ : - only'
