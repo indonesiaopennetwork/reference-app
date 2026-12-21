@@ -1,30 +1,56 @@
-// The Publisher's print formats: one packet's QR laid out as a standee, a
-// tabletop card, a room card or a social post. Each is drawn as one SVG, so
-// the same artwork is previewed, printed (at its paper size) and, for the
-// digital format, saved as a PNG.
+// The Publisher's print formats: one packet's QR, in the look chosen for it
+// ({mark, colour}, see brandedQr.js), laid out in one of four designs -- a
+// poster, a table stand, a packaging sticker or a digital post -- each in
+// a few sizes, in the QRION identity. Each is drawn as one SVG, so the same artwork is
+// previewed, printed (at its paper size) and, for the digital formats, saved
+// as a PNG.
 
-import { brandedQrSvg } from './brandedQr.js';
+import { DEFAULT_LOOK, GREEN as SIGNATURE, MARK_CALL, NAVY as DEEP_NAVY, TAGLINE, paletteOf, qrMarkSvg, wordmarkSvg } from './brandedQr.js';
 
-const NAVY = '#1A2B4C';
+const NAVY = DEEP_NAVY;
 const INK = '#0B1426';
 const GREEN = '#006E36';
-const MINT = '#7FE0A8';
 const GREY = '#4A5A74';
 const MIST = '#F6F8FB';
 const FONT = "'Plus Jakarta Sans', 'Segoe UI', Arial, Helvetica, sans-serif";
 
-// key, chip label, note, and either a paper size in mm or a size in px.
-// products: how many product names fit under the code.
+// The designs, each in its sizes: a size has a label, a note, and either a
+// paper size in mm (printed) or a size in px (saved as a PNG). For posters
+// and digital posts, qr is the code's share of the width and products how
+// many product names fit under it.
 export const PRINT_FORMATS = [
-  { key: 'standee', label: 'Large standee', paper: 'A1', mm: [594, 841], qr: 0.5, products: 6,
-    note: 'A1, for hotel lobbies and airport kiosks.' },
-  { key: 'tabletop', label: 'Tabletop display', paper: 'A5', mm: [148, 210], qr: 0.52, products: 4,
-    note: 'A5, for breakfast tables and counters.' },
-  { key: 'card', label: 'Printed card', paper: 'A6', mm: [105, 148], qr: 0.6, products: 0,
-    note: 'A6, for rooms and welcome kits.' },
-  { key: 'digital', label: 'Digital campaign', px: [1080, 1350], qr: 0.5, products: 0,
-    note: '1080 × 1350 for social posts, with the link written under the code for people already on their phone.' },
+  { key: 'poster', label: 'Poster', sizes: [
+    { key: 'A1', label: 'A1', mm: [594, 841], qr: 0.5, products: 6, note: 'A1, for hotel lobbies and airport kiosks.' },
+    { key: 'A3', label: 'A3', mm: [297, 420], qr: 0.5, products: 6, note: 'A3, for walls and shop windows.' },
+    { key: 'A5', label: 'A5', mm: [148, 210], qr: 0.52, products: 4, note: 'A5, for counters and notice boards.' },
+    { key: 'A6', label: 'A6', mm: [105, 148], qr: 0.6, products: 0, note: 'A6, a card for rooms and welcome kits.' },
+  ] },
+  { key: 'stand', label: 'Table stand', layout: 'stand', sizes: [
+    { key: 'A5', label: 'A5', mm: [148, 210], note: 'A5, for café and restaurant tables: just the code and its call to action.' },
+    { key: 'A6', label: 'A6', mm: [105, 148], note: 'A6, for small tables and counters: just the code and its call to action.' },
+  ] },
+  { key: 'sticker', label: 'Packaging sticker', layout: 'sticker', sizes: [
+    { key: '100x50', label: '100 × 50 mm', mm: [100, 50], note: '100 × 50 mm, for oleh-oleh boxes and bags.' },
+    { key: '70x35', label: '70 × 35 mm', mm: [70, 35], note: '70 × 35 mm, for small packs and jars.' },
+  ] },
+  { key: 'digital', label: 'Digital', sizes: [
+    { key: 'post', label: 'Social post', px: [1080, 1350], qr: 0.5, products: 0,
+      note: '1080 × 1350 for social posts, with the link written under the code for people already on their phone.' },
+    { key: 'story', label: 'Phone story', px: [1080, 1920], qr: 0.72, products: 4,
+      note: '1080 × 1920 for WhatsApp Status and Instagram Stories, or a ticket kept on the phone and shown at the counter.' },
+  ] },
 ];
+
+// formatOf is a design in one of its sizes (the first when sizeKey isn't
+// one of them): what formatArtSvg draws.
+export function formatOf(design, sizeKey) {
+  const size = design.sizes.find(z => z.key === sizeKey) || design.sizes[0];
+  return { ...size, design: design.key, layout: design.layout || 'poster', paper: size.label };
+}
+
+// The wordmark's colours on the navy header band and on white.
+const ON_NAVY = { wmQr: '#FFFFFF', wmIon: SIGNATURE };
+const ON_WHITE = { wmQr: NAVY, wmIon: SIGNATURE };
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Letter widths, in thousandths of an em, of Arial / Helvetica -- what the
@@ -72,9 +98,9 @@ function oneLine(text, width, max, min, weight, spacing = 0) {
 const text = (x, y, size, weight, fill, s, extra = '') =>
   `<text x="${x}" y="${y.toFixed(1)}" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}" ${extra}>${esc(s)}</text>`;
 
-// The branded bag (without its caption), placed at x, y, `width` wide.
-function bag(url, x, y, width) {
-  const svg = brandedQrSvg(url, { caption: false });
+// The code in its look (without its caption), placed at x, y, `width` wide.
+function codeArt(url, look, x, y, width) {
+  const svg = qrMarkSvg(url, { ...look, caption: false });
   const [, vw, vh] = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   const height = (width * Number(vh)) / Number(vw);
   const inner = svg.replace(/^<svg[^>]*>/, '').replace(/<\/svg>\s*$/, '');
@@ -91,20 +117,23 @@ export function formatSize(format) {
   return { W: 1000, H: Math.round((1000 * h) / w) };
 }
 
-// formatArtSvg draws a packet in a format. packet: {title, deep_link_url,
-// items, merchant, allow_node_as_delivery}.
-export function formatArtSvg(packet, format) {
+// formatArtSvg draws a packet in a format and look. packet: {title,
+// deep_link_url, items, merchant, allow_node_as_delivery}.
+export function formatArtSvg(packet, format, look = DEFAULT_LOOK) {
+  if (format.layout === 'sticker') return stickerArtSvg(packet, format, look);
+  if (format.layout === 'stand') return standArtSvg(packet, format, look);
   const { W, H } = formatSize(format);
+  const call = MARK_CALL[look.mark] || MARK_CALL.shop;
   const pad = 70;
   const merchant = packet.merchant ? (packet.merchant.name || packet.merchant.provider_id) : '';
   let out = '';
 
-  // Header band: kicker and the packet's name, on one line -- the longer
-  // the name, the smaller it's set.
+  // Header band: the QRION wordmark and the packet's name, on one line --
+  // the longer the name, the smaller it's set.
   const t = oneLine(packet.title || 'Your packet', W - pad * 2, 84, 14, 300, -0.012);
-  let y = pad + 34;
-  out += text(pad, y, 26, 800, MINT, 'OLEH-OLEH INDONESIA', 'letter-spacing="5"');
-  y += 26 + t.size * 1.12;
+  let y = pad + 36;
+  out += wordmarkSvg(pad, y, 44, ON_NAVY, { anchor: 'start' });
+  y += 30 + t.size * 1.12;
   out += text(pad, y, t.size, 300, '#FFFFFF', t.line, `letter-spacing="${(-0.012 * t.size).toFixed(2)}"`);
   const band = y + Math.max(44, t.size * 0.6);
   out = `<rect width="${W}" height="${band}" fill="${NAVY}"/>` + out;
@@ -114,28 +143,27 @@ export function formatArtSvg(packet, format) {
   const footY = H - foot;
   out += `<rect y="${footY}" width="${W}" height="${foot}" fill="${MIST}"/>`;
   const how = packet.allow_node_as_delivery ? 'Pickup or delivery' : 'Pickup';
-  // Room up to "Powered by ION" at the right.
-  const f = oneLine(merchant ? `${how} · ${merchant}` : how, W - pad * 2 - 230, 26, 16, 600);
+  // Room up to the wordmark at the right.
+  const f = oneLine(merchant ? `${how} · ${merchant}` : how, W - pad * 2 - 200, 26, 16, 600);
   out += text(pad, footY + 58, f.size, 600, INK, f.line);
-  out += text(W - pad, footY + 58, 22, 500, GREY, 'Powered by ', 'text-anchor="end" dx="-62"');
-  out += text(W - pad, footY + 60, 32, 800, NAVY, 'ION', 'text-anchor="end"');
+  out += wordmarkSvg(W - pad, footY + 62, 38, ON_WHITE, { anchor: 'end' });
 
   // The rest: the call to scan, the code, its line, then products or the
   // link.
-  const scanEn = ' · Scan to shop';
-  const scan = fitSize(`Scan untuk belanja${scanEn}`, W - pad * 2, 40, 22, 700);
+  const scanEn = ` · ${call[1]}`;
+  const scan = fitSize(`${call[0]}${scanEn}`, W - pad * 2, 40, 22, 700);
   const above = {
     h: scan * 2.1,
-    svg: y0 => `<text x="${W / 2}" y="${(y0 + scan * 1.2).toFixed(1)}" font-family="${FONT}" font-size="${scan}" font-weight="700" fill="${INK}" text-anchor="middle">Scan untuk belanja<tspan font-weight="400" fill="${GREY}">${scanEn}</tspan></text>`,
+    svg: y0 => `<text x="${W / 2}" y="${(y0 + scan * 1.2).toFixed(1)}" font-family="${FONT}" font-size="${scan}" font-weight="700" fill="${INK}" text-anchor="middle">${esc(call[0])}<tspan font-weight="400" fill="${GREY}">${esc(scanEn)}</tspan></text>`,
   };
   const below = [];
   const names = (packet.items || []).slice(0, format.products).map(it => it.display_name);
   const more = (packet.items || []).length - names.length;
-  if (format.key === 'digital') {
+  if (format.px) {
     const l = oneLine(packet.deep_link_url.replace(/^https?:\/\//, ''), W - pad * 2, 30, 16, 600);
     below.push({ h: 60, svg: y0 => text(W / 2, y0 + 44, l.size, 600, GREEN, l.line, 'text-anchor="middle"') });
   }
-  below.push({ h: 64, svg: y0 => text(W / 2, y0 + 46, 34, 700, INK, 'Pindai · Pesan · Terima', 'text-anchor="middle"') });
+  below.push({ h: 64, svg: y0 => text(W / 2, y0 + 46, 34, 700, GREEN, TAGLINE, 'text-anchor="middle"') });
   if (names.length) {
     const rows = Math.ceil(names.length / 2);
     below.push({
@@ -160,14 +188,14 @@ export function formatArtSvg(packet, format) {
   const belowH = above.h + below.reduce((a, b) => a + b.h, 0);
   const room = footY - band;
   let qrW = W * format.qr;
-  const qrH = r => r * (bag(packet.deep_link_url, 0, 0, 100).height / 100);
+  const qrH = r => r * (codeArt(packet.deep_link_url, look, 0, 0, 100).height / 100);
   // Shrink the code if the products would not fit.
   while (qrW > 300 && qrH(qrW) + belowH + 80 > room) qrW -= 20;
   const block = qrH(qrW) + belowH;
   let cy = band + Math.max(30, (room - block) / 2);
   out += above.svg(cy);
   cy += above.h;
-  const code = bag(packet.deep_link_url, (W - qrW) / 2, cy, qrW);
+  const code = codeArt(packet.deep_link_url, look, (W - qrW) / 2, cy, qrW);
   out += code.svg;
   cy += code.height;
   for (const b of below) { out += b.svg(cy); cy += b.h; }
@@ -179,10 +207,84 @@ export function formatArtSvg(packet, format) {
     + '</svg>';
 }
 
-// codeWidthMm is how wide the bag prints on a paper format, in mm.
-export function codeWidthMm(packet, format) {
+// standArtSvg draws the table stand, as on a café table: the call to
+// action, the code, the tagline, the packet's name and the wordmark, on the
+// look's own background (navy for reverse).
+function standArtSvg(packet, format, look) {
+  const { W, H } = formatSize(format);
+  const p = paletteOf(look.mark === 'plain' ? 'full' : look.colour);
+  const soft = p.bg === '#FFFFFF' ? GREY : '#C9D3E3';
+  const call = MARK_CALL[look.mark] || MARK_CALL.shop;
+  const pad = 80;
+  const c = oneLine(call[0].toUpperCase(), (W - pad * 2) * 0.9, 66, 24, 800, 0.02);
+  const en = oneLine(call[1], W - pad * 2, 36, 16, 400);
+  const tag = oneLine(TAGLINE, W - pad * 2, 42, 18, 600);
+  const t = oneLine(packet.title || 'Your packet', W - pad * 2, 32, 14, 600);
+  let y = pad + c.size;
+  let out = text(W / 2, y, c.size, 800, p.frame, c.line, `text-anchor="middle" letter-spacing="${(0.02 * c.size).toFixed(2)}"`);
+  y += 16 + en.size;
+  out += text(W / 2, y, en.size, 400, soft, en.line, 'text-anchor="middle"');
+  const top = y + 50;
+  // Under the code: tagline, name and wordmark.
+  const bottom = 40 + tag.size + 24 + t.size + 70 + 60 + pad;
+  const room = H - top - bottom;
+  const unit = codeArt(packet.deep_link_url, look, 0, 0, 100).height / 100;
+  const qrW = Math.min(W * 0.8, room / unit);
+  out += codeArt(packet.deep_link_url, look, (W - qrW) / 2, top + (room - qrW * unit) / 2, qrW).svg;
+  y = top + room + 40 + tag.size;
+  out += text(W / 2, y, tag.size, 600, p.tag, tag.line, 'text-anchor="middle"');
+  y += 24 + t.size;
+  out += text(W / 2, y, t.size, 600, soft, t.line, 'text-anchor="middle"');
+  out += wordmarkSvg(W / 2, H - pad, 60, p);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
+    + `<title>${esc(packet.title || '')}</title>`
+    + `<rect width="${W}" height="${H}" fill="${p.bg}"/>`
+    + out
+    + '</svg>';
+}
+
+// stickerArtSvg draws the packaging sticker: a landscape label with the
+// code on the left and, on the right, the wordmark, the packet's name, the
+// call to action and the tagline.
+function stickerArtSvg(packet, format, look) {
+  const { W, H } = formatSize(format);
+  const call = MARK_CALL[look.mark] || MARK_CALL.shop;
+  const pad = 36;
+  // The code as tall as the label allows.
+  const unit = codeArt(packet.deep_link_url, look, 0, 0, 100).height / 100;
+  const qrW = Math.min(W * 0.42, (H - pad * 2) / unit);
+  const code = codeArt(packet.deep_link_url, look, pad, (H - qrW * unit) / 2, qrW);
+  const x = pad + qrW + 40;
+  const w = W - x - pad;
+  // Capitals in a wider font than measured need room to spare.
+  const t = oneLine(packet.title || 'Your packet', w, 50, 18, 700);
+  const c = oneLine(call[0].toUpperCase(), w * 0.9, 40, 16, 800, 0.02);
+  const en = oneLine(call[1], w, 28, 14, 400);
+  const tag = oneLine(TAGLINE, w, 30, 14, 600);
+  // The text block, centred on the label: wordmark, name, call, English,
+  // tagline.
+  const block = 50 + (30 + t.size) + (24 + c.size) + (10 + en.size) + (30 + tag.size);
+  let y = (H - block) / 2 + 42;
+  let out = wordmarkSvg(x, y, 50, ON_WHITE, { anchor: 'start' });
+  y += 30 + t.size;
+  out += text(x, y, t.size, 700, INK, t.line);
+  y += 24 + c.size;
+  out += text(x, y, c.size, 800, NAVY, c.line, `letter-spacing="${(0.02 * c.size).toFixed(2)}"`);
+  y += 10 + en.size;
+  out += text(x, y, en.size, 400, GREY, en.line);
+  y += 30 + tag.size;
+  out += text(x, y, tag.size, 600, GREEN, tag.line);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
+    + `<title>${esc(packet.title || '')}</title>`
+    + `<rect width="${W}" height="${H}" fill="#FFFFFF"/>`
+    + code.svg + out
+    + '</svg>';
+}
+
+// codeWidthMm is how wide the code prints on a paper format, in mm.
+export function codeWidthMm(packet, format, look = DEFAULT_LOOK) {
   if (!format.mm) return null;
-  const svg = formatArtSvg(packet, format);
+  const svg = formatArtSvg(packet, format, look);
   const m = [...svg.matchAll(/<svg x="[\d.]+" y="[\d.]+" width="([\d.]+)"/g)][0];
   return m ? Math.round((Number(m[1]) / 1000) * format.mm[0]) : null;
 }

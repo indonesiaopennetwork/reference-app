@@ -10,9 +10,9 @@ import {
 } from './domain.js';
 import { Alert, Button, Card, ErrorNote, Field, PageHeader, Spinner, StatusBadge, Tag } from './ui.jsx';
 import Shell from '../Shell.jsx';
-import { brandedQrPng, brandedQrSvg, fileSlug, plainQrSvg, svgDataUrl } from './brandedQr.js';
+import { DEFAULT_LOOK, QR_COLOURS, QR_MARKS, fileSlug, loadLook, qrMarkSvg, saveLook, svgDataUrl, svgToPng } from './brandedQr.js';
 import { cx, inputClass } from './styles.js';
-import { PRINT_FORMATS, codeWidthMm, formatArtSvg } from './printFormats.js';
+import { PRINT_FORMATS, codeWidthMm, formatArtSvg, formatOf } from './printFormats.js';
 import OlehOlehCollection from './OlehOlehCollection.jsx';
 import Apps from './Apps.jsx';
 
@@ -741,7 +741,7 @@ function PacketForm({ id, navigate }) {
   const [step, setStep] = useState(1);
   const [reached, setReached] = useState(editing ? WIZARD_STEPS.length : 1);
   const [region, setRegion] = useState('');
-  const [qrStyle, setQrStyle] = useState('branded');
+  const [look, setLook] = useState(() => (editing ? loadLook(id) : DEFAULT_LOOK));
 
   // goTo opens a step, as far as the furthest reached.
   const goTo = n => { setStep(n); setReached(r => Math.max(r, n)); window.scrollTo({ top: 0 }); };
@@ -767,6 +767,7 @@ function PacketForm({ id, navigate }) {
     setSaving(publish ? 'publish' : 'save');
     try {
       const data = editing ? await adminApi.update(id, packet.version, toInput(form)) : await adminApi.create(toInput(form));
+      saveLook(data.packet.id, look);
       // An edit that leaves a live packet live has nothing left to publish.
       if (publish && data.packet.status !== 'ACTIVE') {
         // The packet is saved by now: a failed publish still opens it (as a
@@ -905,18 +906,12 @@ function PacketForm({ id, navigate }) {
         <div className="grid items-start gap-4 md:grid-cols-[1fr_280px]">
           <Card title="Customize design">
             <div className="space-y-4">
-              <div>
-                <p className="mb-1.5 text-[13px] font-semibold text-ink">QR identity</p>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="QR identity">
-                  <Chip active={qrStyle === 'branded'} onClick={() => setQrStyle('branded')}>Shopping bag</Chip>
-                  <Chip active={qrStyle === 'plain'} onClick={() => setQrStyle('plain')}>Plain</Chip>
-                </div>
-              </div>
-              <p className="text-[13px] leading-[1.45] text-grey">Both carry the packet&apos;s name. Once it is saved, the packet&apos;s page downloads either one as PNG or SVG and prints its poster.</p>
-              <p className="text-[13px] leading-[1.45] text-grey">The ION mark, the QR finder patterns and the quiet zone are fixed, so every code scans.</p>
+              <LookPicker look={look} onChange={setLook} labelled />
+              <p className="text-[13px] leading-[1.45] text-grey">Every look carries the packet&apos;s name and opens the same packet. Once it is saved, the packet&apos;s page and the Publisher download it as PNG or SVG and print it in every format.</p>
+              <p className="text-[13px] leading-[1.45] text-grey">The QR finder patterns and the quiet zone are fixed, so every code scans.</p>
             </div>
           </Card>
-          <QrPreview title={form.title} style={qrStyle} url={packet?.deep_link_url} />
+          <QrPreview title={form.title} look={look} url={packet?.deep_link_url} />
         </div>
       )}
 
@@ -966,13 +961,13 @@ const REGIONS = ['Bali', 'Jogja', 'Bandung', 'Palembang', 'Medan', 'Lampung'];
 
 // QrPreview: the packet's QR as it will print, with its name. Before the
 // packet is saved its link doesn't exist yet, so the code shown is a sample.
-function QrPreview({ title, style, url }) {
+function QrPreview({ title, look, url }) {
   const sample = !url;
-  const svg = useMemo(() => (style === 'branded' ? brandedQrSvg : plainQrSvg)(url || 'https://qr.ion.id/p/preview', { title: title.trim() }),
-    [style, url, title]);
+  const svg = useMemo(() => qrMarkSvg(url || 'https://qr.ion.id/p/preview', { ...look, title: title.trim() }),
+    [look, url, title]);
   return (
     <div className="flex flex-col items-center gap-3 rounded-2xl border border-line bg-brand-soft/40 p-[18px]">
-      <p className="kicker">Oleh-oleh Indonesia</p>
+      <p className="kicker">QRION</p>
       <img src={svgDataUrl(svg)} alt={`QR code for ${title || 'the packet'}`} className="w-full max-w-[220px]" />
       <p className="text-center text-[13px] text-grey">{sample ? 'Sample code: the real one links to the packet once it is saved.' : 'This packet\'s QR code.'}</p>
     </div>
@@ -1018,24 +1013,68 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// The two looks a packet's QR comes in: the branded bag or a plain code,
-// both drawn here with the packet's name above the code so printed QRs can
-// be told apart. Both open the packet's deep link.
-const QR_STYLES = [['branded', 'Branded'], ['plain', 'Plain']];
+// useLook is a packet's QR look ({mark, colour}, see brandedQr.js), as last
+// chosen for it in this browser; setting it keeps it there.
+function useLook(id) {
+  const [kept, setKept] = useState({ id, look: loadLook(id) });
+  const look = kept.id === id ? kept.look : loadLook(id);
+  const setLook = useCallback(next => { setKept({ id, look: next }); if (id) saveLook(id, next); }, [id]);
+  return [look, setLook];
+}
 
-function QrStudio({ packet, navigate, title = 'QR code', poster = true }) {
+// Segmented: one row of pill buttons, the chosen one raised.
+function Segmented({ options, value, onChange, label, disabled = false }) {
+  return (
+    <div className={cx('grid gap-1 rounded-full bg-mist p-1', disabled && 'opacity-50')} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} role="group" aria-label={label}>
+      {options.map(o => (
+        <button key={o.key} type="button" title={o.title} disabled={disabled} onClick={() => onChange(o.key)} aria-pressed={value === o.key}
+          className={cx('h-8 rounded-full px-1 text-xs font-bold transition-all', value === o.key ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey enabled:hover:text-navy')}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// LookPicker chooses the QR's look: its mark (Shop, Redeem, ION, Plain) and
+// colourway (Full colour, Navy, Reverse; a plain code is always black).
+function LookPicker({ look, onChange, labelled = false }) {
+  const plain = look.mark === 'plain';
+  const rows = [
+    ['QR identity', <Segmented key="m" label="QR identity" options={QR_MARKS} value={look.mark} onChange={mark => onChange({ ...look, mark })} />],
+    ['Colour', <Segmented key="c" label="Colour" options={QR_COLOURS} value={look.colour} disabled={plain} onChange={colour => onChange({ ...look, colour })} />],
+  ];
+  return (
+    <div className="space-y-2">
+      {rows.map(([label, control]) => (
+        <div key={label}>
+          {labelled && <p className="mb-1.5 text-[13px] font-semibold text-ink">{label}</p>}
+          {control}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// lookSuffix names a look in a file name: none for the default.
+const lookSuffix = l => (l.mark === 'plain' ? '-plain' : `${l.mark === 'shop' ? '' : `-${l.mark}`}${l.colour === 'full' ? '' : `-${l.colour}`}`);
+
+// QrStudio: a packet's QR in its look, with its link and downloads. The
+// Publisher passes the look it shares with its print formats.
+function QrStudio({ packet, navigate, title = 'QR code', poster = true, look: shared, onLook }) {
   const [size, setSize] = useState(1024);
-  const [style, setStyle] = useState('branded');
+  const [own, setOwn] = useLook(packet.id);
+  const look = shared || own;
+  const setLook = onLook || setOwn;
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const branded = style === 'branded';
-  const svg = useMemo(() => (branded ? brandedQrSvg : plainQrSvg)(packet.deep_link_url, { title: packet.title }),
-    [branded, packet.deep_link_url, packet.title]);
-  // Files named after the packet: kos-melati-paket-malam-<id>[-plain].png
-  const fileBase = [fileSlug(packet.title), packet.id].filter(Boolean).join('-') + (branded ? '' : '-plain');
+  const svg = useMemo(() => qrMarkSvg(packet.deep_link_url, { ...look, title: packet.title }),
+    [look, packet.deep_link_url, packet.title]);
+  // Files named after the packet and look: kos-melati-paket-malam-<id>[-redeem-navy].png
+  const fileBase = [fileSlug(packet.title), packet.id].filter(Boolean).join('-') + lookSuffix(look);
   const downloadPng = async () => {
     setBusy(true);
-    try { download(await brandedQrPng(svg, size), `${fileBase}-${size}.png`); } finally { setBusy(false); }
+    try { download(await svgToPng(svg, size), `${fileBase}-${size}.png`); } finally { setBusy(false); }
   };
   const downloadSvg = () => download(new Blob([svg], { type: 'image/svg+xml' }), `${fileBase}.svg`);
   const copy = async () => { await navigator.clipboard.writeText(packet.deep_link_url); setCopied(true); setTimeout(() => setCopied(false), 1500); };
@@ -1043,16 +1082,9 @@ function QrStudio({ packet, navigate, title = 'QR code', poster = true }) {
     <Card title={title} className="min-w-0 lg:sticky lg:top-24">
       <div className="space-y-4">
         {/* The code on a soft panel, as demo.ion.id frames its app previews. */}
-        <div className="grid grid-cols-2 gap-1 rounded-full bg-mist p-1">
-          {QR_STYLES.map(([id, label]) => (
-            <button key={id} type="button" onClick={() => setStyle(id)} aria-pressed={style === id}
-              className={cx('h-8 rounded-full text-xs font-bold transition-all', style === id ? 'bg-white text-navy shadow-[0_2px_8px_rgba(26,43,76,0.12)]' : 'text-grey hover:text-navy')}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <LookPicker look={look} onChange={setLook} />
         <div className="grid place-items-center rounded-2xl bg-gradient-to-br from-mist to-[#E9EEF5] p-6">
-          <div className={cx('grid w-full place-items-center rounded-2xl bg-white p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', branded ? 'max-w-[230px]' : 'max-w-[220px]')}>
+          <div className={cx('grid w-full max-w-[230px] place-items-center rounded-2xl p-3 shadow-[0_14px_40px_rgba(26,43,76,0.12)]', look.colour === 'reverse' && look.mark !== 'plain' ? 'bg-[#0D2746]' : 'bg-white')}>
             <img src={svgDataUrl(svg)} alt={`QR code for ${packet.title}`} className="w-full" />
           </div>
         </div>
@@ -1597,7 +1629,7 @@ function Poster({ id, navigate }) {
           {packet.format_type !== 'GENERAL' && <p className="mt-1 text-sm text-edge">{formatLabel(packet.format_type)}</p>}
         </header>
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-8 py-6">
-          <img src={svgDataUrl(brandedQrSvg(packet.deep_link_url))} alt="QR code" className="w-[50%]" />
+          <img src={svgDataUrl(qrMarkSvg(packet.deep_link_url, loadLook(packet.id)))} alt="QR code" className="w-[50%]" />
         </div>
         <section className="border-t-2 border-dashed border-edge px-8 py-5">
           <h2 className="text-xs font-bold tracking-widest text-grey uppercase" style={{ fontFamily: 'inherit' }}>Isi paket · In this bundle</h2>
@@ -1627,6 +1659,8 @@ function Publisher({ id, navigate }) {
   const { data: packet, error, reload, setData } = useLoad(signal => (chosen ? adminApi.get(chosen, signal) : Promise.resolve(null)), [chosen]);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(null);
+  // The look shared by the master QR and its print formats.
+  const [look, setLook] = useLook(packet?.id);
   const clearResult = useCallback(() => setResult(null), []);
   // Put the packet shown by default into the address, so pausing it (it is
   // then no longer "the first published one") keeps it on screen.
@@ -1698,10 +1732,10 @@ function Publisher({ id, navigate }) {
         <ActionResult result={result} onClose={clearResult} />
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
-            <QrStudio packet={packet} navigate={navigate} title="Master QR" poster={false} />
+            <QrStudio packet={packet} navigate={navigate} title="Master QR" poster={false} look={look} onLook={setLook} />
             <p className="px-1 text-[13px] leading-[1.45] text-grey">One code for every place it is posted. It opens the packet, so changing the products never needs a reprint.</p>
           </div>
-          <Formats packet={packet} />
+          <Formats packet={packet} look={look} />
         </div>
       </div>
     </div>
@@ -1710,13 +1744,16 @@ function Publisher({ id, navigate }) {
 
 // Formats: the packet's QR laid out for each print format, previewed, then
 // printed at its paper size or saved as a PNG.
-function Formats({ packet }) {
+function Formats({ packet, look }) {
   const [key, setKey] = useState(PRINT_FORMATS[0].key);
+  // The size picked for each design.
+  const [sizes, setSizes] = useState({});
   const [busy, setBusy] = useState(false);
-  const format = PRINT_FORMATS.find(f => f.key === key);
-  const svg = useMemo(() => formatArtSvg(packet, format), [packet, format]);
-  const mm = useMemo(() => codeWidthMm(packet, format), [packet, format]);
-  const fileBase = [fileSlug(packet.title), format.key].filter(Boolean).join('-');
+  const design = PRINT_FORMATS.find(f => f.key === key);
+  const format = useMemo(() => formatOf(design, sizes[design.key]), [design, sizes]);
+  const svg = useMemo(() => formatArtSvg(packet, format, look), [packet, format, look]);
+  const mm = useMemo(() => codeWidthMm(packet, format, look), [packet, format, look]);
+  const fileBase = [fileSlug(packet.title), format.design, format.key.toLowerCase()].filter(Boolean).join('-') + lookSuffix(look);
 
   // Prints the artwork alone, on a page of the format's size.
   const print = () => {
@@ -1729,7 +1766,7 @@ function Formats({ packet }) {
   };
   const savePng = async () => {
     setBusy(true);
-    try { download(await brandedQrPng(svg, format.px[0]), `${fileBase}-${format.px.join('x')}.png`); } finally { setBusy(false); }
+    try { download(await svgToPng(svg, format.px[0]), `${fileBase}-${format.px.join('x')}.png`); } finally { setBusy(false); }
   };
   const saveSvg = () => download(new Blob([svg], { type: 'image/svg+xml' }), `${fileBase}.svg`);
 
@@ -1739,11 +1776,16 @@ function Formats({ packet }) {
         <div className="flex flex-wrap gap-2" role="group" aria-label="Format">
           {PRINT_FORMATS.map(f => <Chip key={f.key} active={f.key === key} onClick={() => setKey(f.key)}>{f.label}</Chip>)}
         </div>
+        {design.sizes.length > 1 && (
+          <div className="max-w-[420px]">
+            <Segmented label="Size" options={design.sizes} value={format.key} onChange={k => setSizes(z => ({ ...z, [design.key]: k }))} />
+          </div>
+        )}
         <p className="text-[13px] leading-[1.45] text-grey">
           {format.note}{mm ? ` The code prints about ${mm} mm wide.` : ''}
         </p>
         <div className="grid place-items-center rounded-2xl bg-mist p-5">
-          <img src={svgDataUrl(svg)} alt={`${format.label} for ${packet.title}`}
+          <img src={svgDataUrl(svg)} alt={`${design.label} ${format.label} for ${packet.title}`}
             className="w-full max-w-[300px] rounded-sm shadow-[0_14px_40px_rgba(26,43,76,0.16)]" />
         </div>
         <div className="flex flex-wrap gap-2">
