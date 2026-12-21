@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/ion/winroom/bpp/internal/settlement"
 )
 
 // contractJSON is a confirmed order: 2 × Tax Test Cake at Rp 45,000 + PPN 12%
@@ -93,17 +95,22 @@ func TestPartialCancelOneOfTwoUnits(t *testing.T) {
 	if str(byID(t, c["settlements"], "settlement-8477dc8d")["status"]) != "COMPLETE" {
 		t.Error("original payment settlement must stay COMPLETE")
 	}
-	refund := byID(t, c["settlements"], "refund-8477dc8d-c1")
-	sa := asMap(refund["settlementAttributes"])
-	if str(refund["status"]) != "COMMITTED" || num(asMap(sa["refund"])["amount"]) != 44950 {
-		t.Errorf("refund settlement = %v", refund)
+	// The refund is recorded on the payment (IONPayment), not as a settlement.
+	if n := len(slice(c["settlements"])); n != 1 || res.RefundID != "refund-8477dc8d-c1" {
+		t.Errorf("%d settlements, refund %q: want the payment only, refund-8477dc8d-c1", n, res.RefundID)
+	}
+	pa := asMap(byID(t, c["settlements"], "settlement-8477dc8d")["settlementAttributes"])
+	ev := asMap(slice(pa["refundEvents"])[0])
+	if str(ev["id"]) != "refund-8477dc8d-c1" || num(ev["amount"]) != 44950 || str(ev["status"]) != "COMPLETED" ||
+		str(ev["reason"]) != "BUYER_CANCELLATION" || str(ev["executionReference"]) == "" {
+		t.Errorf("refund event = %v", ev)
+	}
+	if str(pa["@type"]) != "ion:IONPayment" || num(asMap(pa["refund"])["refundAmount"]) != 44950 || num(pa["amount"]) != 99900 {
+		t.Errorf("payment = %v", pa)
 	}
 	// 99,900 paid − 44,950 refunded = 54,950 still settled (49,950 owed + 5,000 fee).
-	if num(sa["settledAmount"]) != 54950 {
-		t.Errorf("settledAmount = %v, want 54950", sa["settledAmount"])
-	}
-	if str(refund["considerationId"]) != "consideration-105ad328-a1" {
-		t.Errorf("refund settlement discharges %v, want the ACTIVE consideration", refund["considerationId"])
+	if res.SettledAfter != 54950 {
+		t.Errorf("settledAfter = %v, want 54950", res.SettledAfter)
 	}
 	if res.RestoredUnits["item-cake"] != 1 {
 		t.Errorf("restored units = %v, want 1 × item-cake", res.RestoredUnits)
@@ -151,16 +158,17 @@ func TestSecondPartialCancelChainsReplacements(t *testing.T) {
 		t.Errorf("replacement consideration status = %s, want CANCELLED", code)
 	}
 	byID(t, second.Contract["consideration"], "cancellation-105ad328-c2")
-	r2 := byID(t, second.Contract["settlements"], "refund-8477dc8d-c2")
-	if second.Refund != 44950 {
-		t.Errorf("second refund = %v, want 49950 − 5000 = 44950", second.Refund)
+	if second.Refund != 44950 || second.RefundID != "refund-8477dc8d-c2" {
+		t.Errorf("second refund = %v (%s), want 49950 − 5000 = 44950", second.Refund, second.RefundID)
 	}
 	// 54,950 settled − 44,950 refunded = 10,000: the two retained fees.
-	if got := num(asMap(r2["settlementAttributes"])["settledAmount"]); got != 10000 {
-		t.Errorf("settledAmount after second cancel = %v, want 10000", got)
+	if second.SettledAfter != 10000 {
+		t.Errorf("settledAfter after second cancel = %v, want 10000", second.SettledAfter)
 	}
-	if str(r2["considerationId"]) != "consideration-105ad328-a1" {
-		t.Errorf("full cancel: considerationId = %v, want the last price consideration", r2["considerationId"])
+	// The running total of the two refunds.
+	pa := asMap(byID(t, second.Contract["settlements"], "settlement-8477dc8d")["settlementAttributes"])
+	if got := num(asMap(pa["refund"])["refundAmount"]); got != 89900 || len(slice(pa["refundEvents"])) != 2 {
+		t.Errorf("refundAmount = %v with %d events, want 89900 over 2", got, len(slice(pa["refundEvents"])))
 	}
 }
 
@@ -421,7 +429,12 @@ func TestParseISODuration(t *testing.T) {
 
 func TestRefundSource(t *testing.T) {
 	refundSource := func(res *Result) string {
-		return str(asMap(asMap(res.RefundSettlement["settlementAttributes"])["refund"])["source"])
+		for _, r := range settlement.Refunds(res.Contract) {
+			if r.ID == res.RefundID {
+				return r.Source
+			}
+		}
+		return ""
 	}
 
 	// Not reconciled yet: the gateway still holds the funds and refunds them.

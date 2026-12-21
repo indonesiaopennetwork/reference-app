@@ -1619,7 +1619,8 @@ function returnEligibility(policy, fulfillmentStatus, deliveredAt) {
   return { until, fee };
 }
 
-// A refund settlement's status (settlementAttributes.refund.status) for display.
+// A refund's status (a refund event's, or an older refund settlement's
+// settlementAttributes.refund.status) for display.
 const REFUND_STATUS = { PENDING: 'pending', INITIATED: 'initiated', PROCESSING: 'processing', COMPLETED: 'completed', COMPLETE: 'completed', FAILED: 'failed' };
 const refundStatus = (t, s) => {
   const k = String(s || '').toUpperCase();
@@ -1678,9 +1679,15 @@ function parseContractDetail(contract) {
     amount: c.considerationAttributes?.totalAmount ?? 0,
     title: c.considerationAttributes?.breakup?.[0]?.title || tNow('Cancellation fee'),
   }));
-  const refunds = (contract.settlements || [])
-    .filter(st => st.settlementAttributes?.refund)
-    .map(st => ({ id: st.id, ...st.settlementAttributes.refund }));
+  // Refunds: the refundEvents of the payment (ION Release 2 IONPayment), or
+  // the separate refund settlements of an order stored before Release 2.
+  const refunds = (contract.settlements || []).flatMap(st => {
+    const a = st.settlementAttributes || {};
+    if (a['@type'] === 'ion:IONPayment') {
+      return (a.refundEvents || []).map(ev => ({ id: ev.id, amount: ev.amount, status: ev.status }));
+    }
+    return a.refund ? [{ id: st.id, ...a.refund }] : [];
+  });
   const fullyCancelled = contract.status?.code === 'CANCELLED';
   const consAttr = consideration?.considerationAttributes || {};
   const price = consAttr.totalAmount ?? null;

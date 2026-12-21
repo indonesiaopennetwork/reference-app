@@ -74,33 +74,51 @@ consideration's `commission`, under the field names `name`, `type`, `value`,
 considerations, and an offer is rewritten when it is next saved or
 published.
 
-## One settlement object, from init to reconcile
+## The payment in order messages, and the reconciliation object
 
-The order's settlement is one `IONSettlementReconciliation` object, the
-`settlementAttributes` of the contract's payment settlement. It is built up
-through the order and sent as it stands in `/reconcile`:
+Order messages carry the payment as ION Release 2 `IONPayment`
+(`common/Payment/v1`), the `settlementAttributes` of the contract's payment
+settlement. Each share is on the account that receives it
+(`allocationFor`, `allocatedAmount`):
 
 | Step | Who | Adds or changes |
 |---|---|---|
 | `on_select` | BPP | the offers' terms, and the commission on the quoted price |
-| `init` | BAP | its `settlementAccounts` entry (`holderRole: BAP`), `method` / `paymentRail` QRIS, `collectedBy: BAP`, `timing`, `status: PENDING`, figures estimated on the quoted price |
-| `on_init` | BPP | the offers' terms as stored, the commission on its final price, its account (`holderRole: BPP`), the figures; the BAP checks the commission and logs a mismatch |
-| `confirm` | BAP | `status: PAID`, `paidAt`, `gatewayRef`; `orderAmount` is the amount paid |
-| `on_cancel`, `on_update` | BPP | the commission (on the replacement price), `commission`, `refundAmount`, `netPayable` follow cancellations and returns |
-| `/reconcile`, `/on_reconcile` | both | each participant's own figures, `orderDate`, `dueDate`, `collections`, a refund `breakup` and its own account's allocation, with `accord` in the answer |
+| `init` | BAP | its account (`holderRole: BAP`, `allocationFor: BAP`, the commission as `allocatedAmount`), `method` / `paymentRail` QRIS, `collectedBy: BAP`, `timing`, `status: PENDING`, `amount` the quoted total |
+| `on_init` | BPP | the offers' terms as stored, the commission on its final price; echoes the BAP's account and adds its own (`holderRole: BPP`, `allocationFor: BPP`, the rest); the BAP checks the commission and logs a mismatch |
+| `confirm` | BAP | `status: PAID`, `paidAt`, `gatewayRef`; `amount` is the amount paid |
+| `on_cancel`, `on_update` | BPP | each refund is a `refundEvents` entry (`COMPLETED`); `refund.refundAmount` is the running total of completed refunds, `status` becomes `PARTIALLY_REFUNDED` or `REFUNDED`, and the allocations follow the items still ordered |
 
-Until reconciliation the figures are estimates. Both apps keep this logic in
-one package, `internal/settlement` (the two copies are kept identical). Refund
-settlements stay ION TradeSettlement records.
+From `on_init` on, the BAP allocation, the BPP allocation and
+`refund.refundAmount` add up to `amount`, which stays what was paid. An
+`AUTHORIZED` payment is accepted (its `amount` counts as paid). Under
+`COST_PLUS`, the BAP's `customerCharges` stay out of `amount`, the
+allocations and the refunds. Withholding is not part of order messages.
 
-The settlement object no longer carries the terms (`finderFee`,
-`settlementBasis`, `settlementWindow`). An order placed before they moved to
-the offer still has them there (or in `contractAttributes`), and both apps
-keep using them for it: its commission, due date and completion are worked
-out as before.
+`/reconcile` and `/on_reconcile` carry the separate
+`IONSettlementReconciliation` object, built from the same figures (ion-specs
+`Settlement/v1`, "Transaction and reconciliation objects"):
 
-Both apps still accept a contract that declares an `IONPayment` (from before
-the settlement object) and convert it.
+| IONPayment | IONSettlementReconciliation |
+|---|---|
+| `amount` | `orderAmount` |
+| `allocatedAmount` on the `allocationFor: BAP` account | `commission` |
+| the `allocationFor: BPP` allocations | `netPayable` (refunds after the payout aside, see below) |
+| `refund.refundAmount` | `refundAmount`, itemized in `breakup` per refund event |
+
+Both apps keep this logic in one package, `internal/settlement` (the two
+copies are kept identical). Each refund's reconciliation state, and whether
+the provider pays it back after the payout, is the app's own bookkeeping, kept
+next to the events in the payment's `refundStates`.
+
+Orders stored before Release 2 (an `IONSettlementReconciliation` from `init`
+on, each refund a separate TradeSettlement) are still read, with the same
+figures, and go out as `IONPayment` the next time they are sent.
+
+The payment no longer carries the terms (`finderFee`, `settlementBasis`,
+`settlementWindow`). An order placed before they moved to the offer still
+has them there (or in `contractAttributes`), and both apps keep using them for
+it: its commission, due date and completion are worked out as before.
 
 ## When a contract is due
 
@@ -123,7 +141,7 @@ early.
 Each contract's payment is reconciled **once**, together with the refunds
 made before it was agreed. A refund made after the payment is agreed is
 reconciled as an **adjustment**: a settlement of its own (the refund
-settlement's `id`) with `relatedSettlementId` naming the agreed payment,
+event's `id`) with `relatedSettlementId` naming the agreed payment,
 `adjustmentType: REFUND`, the amount in `refundAmount` and `recoveryAmount`,
 and the other figures 0. It is due at once. The agreed payment itself is
 never changed. Sellers of returnable goods can avoid adjustments with
@@ -186,7 +204,7 @@ whose `settlementAttributes` is an `IONSettlementReconciliation`:
 | `orderDate`, `dueDate` | the order's creation date (Asia/Jakarta) and the payout due date |
 | `orderAmount`, `commission`, `withholdingAmount`, `refundAmount`, `netPayable` | `{value}`, plus `diffValue` (answer minus request) in a disagreeing answer |
 | `collections[]` | who collected the buyer's money: `PREPAID` into the PJP, or `COD` by the `collectedBy` party |
-| `breakup[]` | the refund, itemized per refund settlement: `CANCELLATION`, or `RETURN` once delivered |
+| `breakup[]` | the refund, itemized per refund (`referenceId` the refund event's id): `CANCELLATION`, or `RETURN` once delivered |
 | `settlementAccounts[]` | the BPP's always; the BAP's when `commission` > 0. Each participant marks its own with `holderId`, `allocationFor` and `allocatedAmount` (its share: the BPP keeps all of `netPayable`, as it has no seller accounts to split it among) |
 | `relatedSettlementId`, `adjustmentType`, `recoveryAmount` | an adjustment only (see above) |
 | `accord` | `RESPOND` and `FINAL` only: `true` accepts, `false` disputes or leaves it pending (`FINAL`: always `true`) |

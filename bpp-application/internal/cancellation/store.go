@@ -128,19 +128,18 @@ func Execute(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UU
 		return nil, ErrNotActive
 	}
 
-	if s := res.RefundSettlement; s != nil {
-		attrs, _ := json.Marshal(s["settlementAttributes"])
-		attrCtx, attrType := settlementContext, "ion:IONTradeSettlement"
-		if err := dbsqlc.New(tx).UpsertSettlement(ctx, dbsqlc.UpsertSettlementParams{
-			ID:                          str(s["id"]),
-			ContractID:                  row.ID,
-			ConsiderationID:             str(s["considerationId"]),
-			Status:                      dbsqlc.SettlementStatusCOMMITTED,
-			SettlementAttributes:        attrs,
-			SettlementAttributesContext: &attrCtx,
-			SettlementAttributesType:    &attrType,
-		}); err != nil {
-			return nil, fmt.Errorf("store refund settlement: %w", err)
+	// The payment, with the refund recorded on it, in the settlements table.
+	if res.RefundID != "" {
+		if st, pa := settlement.Of(res.Contract); st != nil {
+			attrs, _ := json.Marshal(pa)
+			attrCtx, attrType := settlement.PaymentContext, settlement.PaymentType
+			if _, err := tx.Exec(ctx,
+				`UPDATE settlements SET settlement_attributes = $3, settlement_attributes_context = $4,
+				        settlement_attributes_type = $5, updated_at = NOW()
+				  WHERE contract_id = $1 AND id = $2`,
+				row.ID, str(st["id"]), attrs, attrCtx, attrType); err != nil {
+				return nil, fmt.Errorf("store refunded payment: %w", err)
+			}
 		}
 	}
 

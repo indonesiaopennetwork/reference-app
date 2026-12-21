@@ -1072,42 +1072,30 @@ func (s *Service) storedContract(ctx context.Context, q querier, id uuid.UUID) (
 }
 
 // setSettlementState writes reconciliationId / reconciliationStatus onto the
-// given settlements of a contract -- in its stored full contract
-// (contract_attributes) and in the settlements table. An empty reconID takes
-// them off again. A settlement already AGREED (or ADJUSTED) is final and is
-// left as it is.
+// given settlements of a contract -- its payment and refunds (see
+// settlement.StateOf) -- in its stored full contract (contract_attributes)
+// and in the settlements table. An empty reconID takes them off again. A
+// settlement already AGREED (or ADJUSTED) is final and is left as it is.
 func setSettlementState(ctx context.Context, tx pgx.Tx, contractID uuid.UUID, contract map[string]any, settlementIDs []string, reconID, status string) error {
 	include := map[string]bool{}
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		a := asMap(st["settlementAttributes"])
+	for _, id := range settlementIDs {
+		a := settlement.StateOf(contract, id)
+		if a == nil || include[id] {
+			continue
+		}
 		if s := str(a["reconciliationStatus"]); s == statusAgreed || s == "ADJUSTED" {
 			continue // final: never changed
 		}
-		for _, id := range settlementIDs {
-			if str(st["id"]) == id {
-				include[id] = true
-			}
-		}
-	}
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		if include[str(st["id"])] {
-			a := asMap(st["settlementAttributes"])
-			if a == nil {
-				a = map[string]any{}
-				st["settlementAttributes"] = a
-			}
-			if reconID == "" {
-				delete(a, "reconciliationId")
-				delete(a, "reconciliationStatus")
-			} else if status == "" {
-				// last in that batch, but not reconciled by it (pending)
-				a["reconciliationId"] = reconID
-				delete(a, "reconciliationStatus")
-			} else {
-				a["reconciliationId"], a["reconciliationStatus"] = reconID, status
-			}
+		include[id] = true
+		if reconID == "" {
+			delete(a, "reconciliationId")
+			delete(a, "reconciliationStatus")
+		} else if status == "" {
+			// last in that batch, but not reconciled by it (pending)
+			a["reconciliationId"] = reconID
+			delete(a, "reconciliationStatus")
+		} else {
+			a["reconciliationId"], a["reconciliationStatus"] = reconID, status
 		}
 	}
 	if len(include) == 0 {

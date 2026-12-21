@@ -248,19 +248,13 @@ func adjustments(contract map[string]any) []Adjustment {
 		return nil
 	}
 	var out []Adjustment
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		a := asMap(st["settlementAttributes"])
-		refund := asMap(a["refund"])
-		if refund == nil || refund["refundAmount"] != nil {
-			continue // not a refund settlement (an IONPayment's own refund record)
-		}
-		switch str(a["reconciliationStatus"]) {
+	for _, r := range settlement.Refunds(contract) {
+		switch str(r.State["reconciliationStatus"]) {
 		case statusAgreed, "ADJUSTED", statusPending, stateMatched:
 			continue // agreed with the payment, or already in an exchange
 		}
-		if amt := round2(num(refund["amount"])); amt > 0 {
-			out = append(out, Adjustment{SettlementID: str(st["id"]), RelatedSettlementID: str(payment["id"]), Amount: amt})
+		if r.Amount > 0 {
+			out = append(out, Adjustment{SettlementID: r.ID, RelatedSettlementID: str(payment["id"]), Amount: r.Amount})
 		}
 	}
 	return out
@@ -489,30 +483,25 @@ func normalizeBasis(basis string) string {
 	return basis
 }
 
-// adjustmentOf is the refund settlement id of a contract as an adjustment of
-// its agreed payment, and the refund settlement's own state. ok is false when
-// the contract has no refund settlement with that id. RelatedSettlementID is
-// empty while the payment is not agreed.
+// adjustmentOf is the refund id of a contract (a refund of its payment, or a
+// separate refund settlement stored before Release 2) as an adjustment of its
+// agreed payment, and the refund's own state. ok is false when the contract
+// has no refund with that id. RelatedSettlementID is empty while the payment
+// is not agreed.
 func adjustmentOf(contract map[string]any, id string) (Adjustment, string, bool) {
 	payment, pa := settlement.Of(contract)
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		if str(st["id"]) != id {
+	for _, r := range settlement.Refunds(contract) {
+		if r.ID != id {
 			continue
 		}
-		a := asMap(st["settlementAttributes"])
-		refund := asMap(a["refund"])
-		if refund == nil {
-			return Adjustment{}, "", false
-		}
-		adj := Adjustment{SettlementID: id, Amount: round2(num(refund["amount"]))}
+		adj := Adjustment{SettlementID: id, Amount: r.Amount}
 		if payment != nil {
 			switch str(pa["reconciliationStatus"]) {
 			case statusAgreed, "ADJUSTED":
 				adj.RelatedSettlementID = str(payment["id"])
 			}
 		}
-		return adj, str(a["reconciliationStatus"]), true
+		return adj, str(r.State["reconciliationStatus"]), true
 	}
 	return Adjustment{}, "", false
 }

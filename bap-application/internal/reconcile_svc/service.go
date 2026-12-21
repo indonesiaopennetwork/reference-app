@@ -1396,43 +1396,33 @@ func (s *Service) latest(ctx context.Context, q querier, contractID string) (*st
 }
 
 // stampOwn records a new snapshot of this BAP's copy with the given
-// settlements marked reconciliationId / reconciliationStatus (or unmarked when
+// settlements -- its payment and refunds (see settlement.StateOf) -- marked reconciliationId / reconciliationStatus (or unmarked when
 // reconID is empty). A settlement already AGREED (or ADJUSTED) is final and
 // is left as it is.
 func stampOwn(ctx context.Context, tx pgx.Tx, own stored, ids []string, reconID, status string) error {
 	include := map[string]bool{}
-	for _, st := range slice(own.contract["settlements"]) {
-		a := asMap(asMap(st)["settlementAttributes"])
+	for _, id := range ids {
+		a := settlement.StateOf(own.contract, id)
+		if a == nil || include[id] {
+			continue
+		}
 		if s := str(a["reconciliationStatus"]); s == statusAgreed || s == "ADJUSTED" {
 			continue // final: never changed
 		}
-		for _, id := range ids {
-			if str(asMap(st)["id"]) == id {
-				include[id] = true
-			}
+		include[id] = true
+		if reconID == "" {
+			delete(a, "reconciliationId")
+			delete(a, "reconciliationStatus")
+		} else if status == "" {
+			// last in that batch, but not reconciled by it (pending)
+			a["reconciliationId"] = reconID
+			delete(a, "reconciliationStatus")
+		} else {
+			a["reconciliationId"], a["reconciliationStatus"] = reconID, status
 		}
 	}
 	if len(include) == 0 {
 		return nil
-	}
-	for _, st := range slice(own.contract["settlements"]) {
-		if include[str(asMap(st)["id"])] {
-			a := asMap(asMap(st)["settlementAttributes"])
-			if a == nil {
-				a = map[string]any{}
-				asMap(st)["settlementAttributes"] = a
-			}
-			if reconID == "" {
-				delete(a, "reconciliationId")
-				delete(a, "reconciliationStatus")
-			} else if status == "" {
-				// last in that batch, but not reconciled by it (pending)
-				a["reconciliationId"] = reconID
-				delete(a, "reconciliationStatus")
-			} else {
-				a["reconciliationId"], a["reconciliationStatus"] = reconID, status
-			}
-		}
 	}
 	b, err := json.Marshal(own.contract)
 	if err != nil {

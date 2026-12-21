@@ -50,7 +50,7 @@ func TestALegacyOrderGetsMissingTerms(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := settlementAttrs(t, c)
-	if got["settlementBasis"] != "AFTER_DELIVERY" || got["settlementWindow"] != "P1D" || got["@type"] != "ion:IONSettlementReconciliation" {
+	if got["settlementBasis"] != "AFTER_DELIVERY" || got["settlementWindow"] != "P1D" || got["@type"] != "ion:IONPayment" {
 		t.Errorf("missing terms not filled in: %v", got)
 	}
 }
@@ -68,7 +68,9 @@ func TestConfirmRestatesTheSellersCommission(t *testing.T) {
 	    "commission": {"type": "PERCENT", "value": 50, "amount": 10000}}}],
 	  "settlements": [{"id": "s", "considerationId": "price-1", "settlementAttributes": {
 	    "@type": "ion:IONSettlementReconciliation", "status": "PAID", "paidAt": "2026-10-19T00:00:00Z",
-	    "orderAmount": {"value": 22000}, "settlementAccounts": []}}]}`), &c)
+	    "orderAmount": {"value": 22000},
+	    "settlementAccounts": [{"holderRole": "BAP", "bankCode": "MANDIRI", "accountNumber": "1"},
+	                           {"holderRole": "BPP", "bankCode": "BCA", "accountNumber": "2"}]}}]}`), &c)
 	if err := withSettlementTerms(context.Background(), noOffers{}, &c, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +79,15 @@ func TestConfirmRestatesTheSellersCommission(t *testing.T) {
 	if got := price["buyerFinderFee"].(map[string]any)["feeAmount"]; got != 600.0 {
 		t.Errorf("commission = %v, want the seller's 3%% of 20,000, not the buyer app's 50%%", got)
 	}
-	if got := settlementAttrs(t, c)["netPayable"].(map[string]any)["value"]; got != 21400.0 {
-		t.Errorf("netPayable = %v, want 22,000 - 600", got)
+	attrs := settlementAttrs(t, c)
+	accounts := attrs["settlementAccounts"].([]any)
+	if got := accounts[1].(map[string]any)["allocatedAmount"]; got != 21400.0 {
+		t.Errorf("BPP allocation = %v, want 22,000 - 600", got)
+	}
+	if got := accounts[0].(map[string]any)["allocatedAmount"]; got != 600.0 {
+		t.Errorf("BAP allocation = %v, want the commission 600", got)
+	}
+	if attrs["@type"] != "ion:IONPayment" || attrs["amount"] != 22000.0 || attrs["orderAmount"] != nil {
+		t.Errorf("payment = %v, want IONPayment with amount 22,000", attrs)
 	}
 }

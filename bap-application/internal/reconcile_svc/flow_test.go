@@ -84,6 +84,38 @@ type flow struct {
 	s    *Service
 	pool *pgxpool.Pool
 	bpp  *fakeCaller
+	// ionPayment stores the orders as Release 2 sends them: an IONPayment
+	// with the refunds inside it (see eachFormat).
+	ionPayment bool
+}
+
+// ionPaymentFlows marks the subtests eachFormat runs on IONPayment orders.
+var ionPaymentFlows sync.Map
+
+// eachFormat runs a flow test on an order stored before Release 2
+// (IONSettlementReconciliation figures, the refund a separate settlement)
+// and on one stored as Release 2 sends it (IONPayment, the refund inside
+// it): both reconcile the same.
+func eachFormat(t *testing.T, run func(t *testing.T)) {
+	t.Run("stored-before-release2", run)
+	t.Run("ionpayment", func(t *testing.T) {
+		ionPaymentFlows.Store(t, true)
+		defer ionPaymentFlows.Delete(t)
+		run(t)
+	})
+}
+
+// lateRefund records a 10,000 refund the seller pays after the payout
+// (source PROVIDER) on c: a separate settlement, or on an IONPayment order
+// a refund event.
+func (f *flow) lateRefund(c map[string]any) {
+	if f.ionPayment {
+		settlement.AddRefund(c, "refund-late", 10000, settlement.ReasonItemReturned, settlement.SourceProvider, "GW-late", time.Now())
+		settlement.Refresh(c)
+		return
+	}
+	c["settlements"] = append(slice(c["settlements"]), map[string]any{"id": "refund-late", "status": "COMMITTED",
+		"settlementAttributes": map[string]any{"currency": "IDR", "refund": map[string]any{"amount": 10000.0, "source": "PROVIDER"}}})
 }
 
 func newFlow(t *testing.T) *flow {
@@ -97,7 +129,8 @@ func newFlow(t *testing.T) *flow {
 	}
 	s := NewService(pool, cfg, lh)
 	s.retryDelays = []time.Duration{0}
-	return &flow{t: t, ctx: context.Background(), s: s, pool: pool, bpp: bpp}
+	_, ionPayment := ionPaymentFlows.Load(t)
+	return &flow{t: t, ctx: context.Background(), s: s, pool: pool, bpp: bpp, ionPayment: ionPayment}
 }
 
 // contract stores testContract as a delivered order created at createdAt
@@ -108,6 +141,9 @@ func (f *flow) contract(createdAt time.Time) string {
 	id := uuid.NewString()
 	c["id"] = id
 	c["performance"] = []any{map[string]any{"status": map[string]any{"code": "DELIVERED"}}}
+	if f.ionPayment {
+		settlement.CurrentContext(c)
+	}
 	raw, _ := json.Marshal(c)
 	txn := uuid.New()
 	if _, err := f.pool.Exec(f.ctx, `
@@ -130,12 +166,7 @@ func (f *flow) settlementState(id, settlementID string) string {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	for _, st := range slice(own.contract["settlements"]) {
-		if str(asMap(st)["id"]) == settlementID {
-			return str(asMap(asMap(st)["settlementAttributes"])["reconciliationStatus"])
-		}
-	}
-	return ""
+	return str(settlement.StateOf(own.contract, settlementID)["reconciliationStatus"])
 }
 
 // state is a contract's payment state in this BAP's latest copy.
@@ -209,6 +240,10 @@ func (f *flow) answer(p *Message, decide func(e Entry) string) []byte {
 func agreeAll(Entry) string { return "" }
 
 func TestBppStartsAndEveryFigureMatches(t *testing.T) {
+	eachFormat(t, testBppStartsAndEveryFigureMatches)
+}
+
+func testBppStartsAndEveryFigureMatches(t *testing.T) {
 	f := newFlow(t)
 	id := f.contract(time.Now().Add(-2 * time.Hour))
 	due := f.due()
@@ -284,6 +319,10 @@ func TestBppStartsAndEveryFigureMatches(t *testing.T) {
 }
 
 func TestBapStartsAndALostFinalIsResent(t *testing.T) {
+	eachFormat(t, testBapStartsAndALostFinalIsResent)
+}
+
+func testBapStartsAndALostFinalIsResent(t *testing.T) {
 	f := newFlow(t)
 	id := f.contract(time.Now().Add(-2 * time.Hour))
 	batches, err := f.s.Send(f.ctx, testBpp, nil)
@@ -412,6 +451,10 @@ func TestAnErrorOnReconcileIsNotAnAnswer(t *testing.T) {
 }
 
 func TestARefundAfterAgreementIsProposedAsAnAdjustment(t *testing.T) {
+	eachFormat(t, testARefundAfterAgreementIsProposedAsAnAdjustment)
+}
+
+func testARefundAfterAgreementIsProposedAsAnAdjustment(t *testing.T) {
 	f := newFlow(t)
 	id := f.contract(time.Now().Add(-2 * time.Hour))
 	if _, err := f.s.Send(f.ctx, testBpp, nil); err != nil {
@@ -424,8 +467,7 @@ func TestARefundAfterAgreementIsProposedAsAnAdjustment(t *testing.T) {
 		t.Fatal("not agreed")
 	}
 	own, _ := f.s.latest(f.ctx, f.pool, id)
-	own.contract["settlements"] = append(slice(own.contract["settlements"]), map[string]any{"id": "refund-late", "status": "COMMITTED",
-		"settlementAttributes": map[string]any{"currency": "IDR", "refund": map[string]any{"amount": 10000.0, "source": "PROVIDER"}}})
+	f.lateRefund(own.contract)
 	raw, _ := json.Marshal(own.contract)
 	if _, err := f.pool.Exec(f.ctx, `
 		INSERT INTO contract_snapshots (transaction_id, contract_id, action, contract) VALUES ($1, $2, 'on_update', $3)`,
@@ -442,5 +484,15 @@ func TestARefundAfterAgreementIsProposedAsAnAdjustment(t *testing.T) {
 	}
 	if f.state(id) != statusAgreed {
 		t.Errorf("proposing the adjustment changed the agreed payment to %s", f.state(id))
+	}
+	// Agreed: the late refund is reconciled, the payment stays agreed.
+	if err := f.receive(f.answer(f.bpp.last(t), agreeAll)); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.settlementState(id, "refund-late"); got != statusAgreed {
+		t.Errorf("the agreed adjustment is %q, want AGREED", got)
+	}
+	if f.state(id) != statusAgreed {
+		t.Errorf("agreeing the adjustment changed the payment to %s", f.state(id))
 	}
 }

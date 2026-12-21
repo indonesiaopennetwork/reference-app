@@ -17,27 +17,44 @@
 // recomputed after cancellations and returns (Refresh). The settlement's
 // commission equals it.
 //
-// The settlement object is ION Release 1 IONSettlementReconciliation
-// (common/Settlement/v1), the settlementAttributes of the contract's payment
-// settlement from init to reconciliation: both participants' payout
-// accounts, the payment, and the figures:
+// The payment is ION Release 2 IONPayment (common/Payment/v1), the
+// settlementAttributes of the contract's payment settlement in every order
+// message from init on: the payment, both participants' payout accounts, and
+// what each receives (allocatedAmount):
 //
-//	init       BAP   its payout account, the payment method, status PENDING,
-//	                 estimated figures
-//	on_init    BPP   its payout account, the figures on its final price
-//	confirm    BAP   status PAID, paidAt, gatewayRef; orderAmount is the
-//	                 amount paid
+//	init       BAP   its payout account (allocationFor BAP, the commission),
+//	                 the payment method, status PENDING, amount the quoted
+//	                 total
+//	on_init    BPP   echoes the BAP's account and adds its own
+//	                 (allocationFor BPP, the rest), on its final price
+//	confirm    BAP   status PAID, paidAt, gatewayRef; amount is what was paid
 //	on_cancel, on_update
-//	           BPP   the figures follow cancellations and returns
-//	reconcile, on_reconcile
-//	           both  each participant's own figures for the payout
+//	           BPP   each refund is a refundEvents entry; refund.refundAmount
+//	                 is the running total of completed refunds, the status
+//	                 PARTIALLY_REFUNDED or REFUNDED, and the allocations
+//	                 follow (BAP + BPP + refund.refundAmount = amount)
 //
-// Orders placed before the terms moved to the offer carry them on the
-// settlement object (finderFee, settlementBasis, settlementWindow) or in
-// contractAttributes; those are still read (LegacyTerms).
+// The figures map to ION's reconciliation ones (Settlement/v1 "Transaction
+// and reconciliation objects"): amount is orderAmount, the BAP allocation the
+// commission, the BPP allocation netPayable, refund.refundAmount refundAmount.
+// Withholding is not part of order messages. /reconcile and /on_reconcile
+// carry the separate IONSettlementReconciliation object (Context, Type), built
+// from these figures by the reconciliation services.
 //
-// Until reconciliation the figures are estimates. Refunds are separate
-// settlements (ION TradeSettlement with a refund), not part of this object.
+// Under COST_PLUS the BAP's customerCharges are its own: they stay out of
+// amount, the allocations and the refunds (amount is the network order value,
+// the price considerations).
+//
+// Orders stored before Release 2 carry IONSettlementReconciliation figures
+// (orderAmount, commission, netPayable, ...) and their refunds as separate
+// settlements (ION TradeSettlement with a refund); they are still read, and
+// Normalize turns them into an IONPayment with the same figures. Orders placed
+// before the terms moved to the offer carry them on the settlement object
+// (finderFee, settlementBasis, settlementWindow) or in contractAttributes;
+// those are still read (LegacyTerms).
+//
+// Each refund's reconciliation state (and who pays it back, Source) is this
+// app's own bookkeeping, kept beside the events in the payment's refundStates.
 //
 // Shared with bap-application/internal/settlement: keep the two copies in step.
 package settlement
@@ -49,31 +66,53 @@ import (
 )
 
 const (
+	// PaymentContext and PaymentType are the payment object of order messages.
+	PaymentContext = "https://schema.ion.id/release2/schema/common/Payment/v1/context.jsonld"
+	PaymentType    = "ion:IONPayment"
+
+	// Context and Type are the reconciliation object of /reconcile and
+	// /on_reconcile (and of orders stored before Release 2).
 	Context = "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld"
 	Type    = "ion:IONSettlementReconciliation"
 
 	// contextKey is the JSON-LD @context key of the settlement object.
 	contextKey = "@context"
+
+	// refundStatesKey holds, on the payment, each refund's Source and
+	// reconciliation state by refund id (RefundEvent allows no more fields).
+	refundStatesKey = "refundStates"
 )
 
-// legacyContexts are earlier @context URLs of the settlement object: the
-// Release 1 pack, and its first location (ion-specs moved it from
-// core/reconcile/v1 to common/Settlement/v1), no longer served. An order
-// stored with one is sent on with Context.
-var legacyContexts = map[string]bool{
-	"https://schema.ion.id/release1/schema/core/reconcile/v1/context.jsonld":    true,
-	"https://schema.ion.id/release1/schema/common/Settlement/v1/context.jsonld": true,
+// Who pays a refund back: the payment gateway, from the funds it still holds,
+// or the provider itself once the payment was paid out (Refund.Source).
+const (
+	SourceGateway  = "PAYMENT_GATEWAY"
+	SourceProvider = "PROVIDER"
+)
+
+// Refund reasons (IONPayment refund.refundReason) this app gives.
+const (
+	ReasonBuyerCancellation = "BUYER_CANCELLATION"
+	ReasonItemReturned      = "ITEM_RETURNED"
+)
+
+// refundReasons are the refund.refundReason values IONPayment allows.
+var refundReasons = map[string]bool{
+	"BUYER_CANCELLATION": true, "SELLER_CANCELLATION": true, "ITEM_RETURNED": true, "ITEM_UNAVAILABLE": true,
+	"ITEM_DEFECTIVE": true, "DELIVERY_FAILED": true, "WRONG_ITEM_DELIVERED": true, "PARTIAL_FULFILMENT": true,
+	"SLA_BREACH_REBATE": true, "WEIGHT_DISPUTE_RESOLVED": true, "CUSTOMS_REJECTED": true, "OTHER": true,
 }
 
-// CurrentContext points every settlement object of the contract that still
-// carries a legacy @context at Context, so an order stored before the move
-// validates when it is sent again. It returns the contract.
+// figureKeys are the IONSettlementReconciliation figures an order stored
+// before Release 2 carries on its settlement object.
+var figureKeys = []string{"orderAmount", "commission", "withholdingAmount", "refundAmount", "netPayable"}
+
+// CurrentContext makes the contract's payment the current IONPayment
+// (Normalize), so an order stored the earlier way -- IONSettlementReconciliation
+// figures, refunds as separate settlements, an earlier @context -- is sent
+// on in the Release 2 form with the same figures. It returns the contract.
 func CurrentContext(contract map[string]any) map[string]any {
-	for _, raw := range slice(contract["settlements"]) {
-		if a := asMap(asMap(raw)["settlementAttributes"]); a != nil && legacyContexts[str(a[contextKey])] {
-			a[contextKey] = Context
-		}
-	}
+	Normalize(contract)
 	return contract
 }
 
@@ -320,7 +359,8 @@ func priceConsiderations(contract map[string]any) []map[string]any {
 }
 
 // Of returns the contract's payment settlement -- the first settlement that
-// is not a refund -- and its settlementAttributes; nil when there is none.
+// is not a separate refund (an order stored before refunds moved into the
+// payment) -- and its settlementAttributes; nil when there is none.
 func Of(contract map[string]any) (st, attrs map[string]any) {
 	for _, raw := range slice(contract["settlements"]) {
 		s := asMap(raw)
@@ -328,7 +368,7 @@ func Of(contract map[string]any) (st, attrs map[string]any) {
 			continue
 		}
 		a := asMap(s["settlementAttributes"])
-		if asMap(a["refund"]) != nil {
+		if isRefundSettlement(a) {
 			continue
 		}
 		return s, a
@@ -336,9 +376,20 @@ func Of(contract map[string]any) (st, attrs map[string]any) {
 	return nil, nil
 }
 
-// Normalize returns the contract's settlement object, first converting a
-// payment declared the earlier way (IONPayment, with the terms in
-// contractAttributes) in place. nil when the contract has no settlement.
+// isRefundSettlement reports whether a settlement object is a separate
+// refund (ION TradeSettlement with a refund), as stored before Release 2. An
+// IONPayment's own refund total is not one.
+func isRefundSettlement(attrs map[string]any) bool {
+	return asMap(attrs["refund"]) != nil && str(attrs["@type"]) != PaymentType
+}
+
+// Normalize returns the contract's payment (IONPayment), first converting in
+// place one stored the earlier way: IONSettlementReconciliation figures
+// (orderAmount, ...) or a payment settlement of an earlier kind, and the
+// separate refund settlements, which become refundEvents (their
+// reconciliation state and source kept in refundStates). A converted payment
+// gets the same figures as before (SetFigures). nil when the contract has no
+// settlement.
 func Normalize(contract map[string]any) map[string]any {
 	st, a := Of(contract)
 	if st == nil {
@@ -348,25 +399,204 @@ func Normalize(contract map[string]any) map[string]any {
 		a = map[string]any{}
 		st["settlementAttributes"] = a
 	}
-	if str(a["@type"]) == Type {
-		CurrentContext(contract)
-		return a
-	}
-	a[contextKey], a["@type"] = Context, Type
-	ca := asMap(contract["contractAttributes"])
-	for _, k := range termFields {
-		if a[k] == nil && ca[k] != nil {
-			a[k] = ca[k]
+	converted := false
+	if str(a["@type"]) != PaymentType {
+		converted = true
+		a["@type"] = PaymentType
+		if _, ok := a["amount"].(float64); !ok {
+			if v, ok := asMap(a["orderAmount"])["value"].(float64); ok {
+				a["amount"] = v
+			} else if v, ok := a["settledAmount"].(float64); ok {
+				a["amount"] = v // a payment recorded as a TradeSettlement
+			}
+		}
+		for _, k := range figureKeys {
+			delete(a, k)
+		}
+		delete(a, "settledAmount")
+		if m, ok := a["method"].(string); ok && !methods[m] {
+			delete(a, "method") // an earlier settlement's method (ONLINE, ...)
 		}
 	}
-	if v, ok := a["amount"].(float64); ok {
-		a["orderAmount"] = map[string]any{"value": v}
+	a[contextKey] = PaymentContext
+	if moveRefunds(contract, a) {
+		converted = true
 	}
-	delete(a, "amount")
-	if m, ok := a["method"].(string); ok && !methods[m] {
-		delete(a, "method") // an earlier settlement's method (ONLINE, ...)
+	if converted {
+		SetFigures(a, Compute(contract, false))
 	}
 	return a
+}
+
+// moveRefunds turns the contract's separate refund settlements (stored before
+// Release 2) into refundEvents of the payment pa, each COMPLETED, keeping its
+// id, source and reconciliation state, and removes them from the contract.
+// It reports whether there were any.
+func moveRefunds(contract, pa map[string]any) bool {
+	var keep []any
+	moved := false
+	currency := str(pa["currency"])
+	if currency == "" {
+		currency = "IDR"
+	}
+	reason := ReasonBuyerCancellation
+	if Delivered(contract) {
+		reason = ReasonItemReturned
+	}
+	for _, raw := range slice(contract["settlements"]) {
+		st := asMap(raw)
+		ra := asMap(st["settlementAttributes"])
+		if !isRefundSettlement(ra) {
+			keep = append(keep, raw)
+			continue
+		}
+		moved = true
+		id, r := str(st["id"]), asMap(ra["refund"])
+		if amount := round2(num(r["amount"])); amount > 0 {
+			ref := str(asMap(ra["gateway"])["transactionId"])
+			if ref == "" {
+				ref = id
+			}
+			ev := map[string]any{"id": id, "amount": amount, "currency": currency, "reason": reason,
+				"status": "COMPLETED", "executionReference": ref}
+			if at := str(ra["settledAt"]); at != "" {
+				ev["updatedAt"] = at
+			}
+			pa["refundEvents"] = append(slice(pa["refundEvents"]), ev)
+		}
+		state := map[string]any{}
+		if str(r["source"]) == SourceProvider {
+			state["source"] = SourceProvider
+		}
+		for _, k := range []string{"reconciliationId", "reconciliationStatus"} {
+			if v, ok := ra[k]; ok {
+				state[k] = v
+			}
+		}
+		if len(state) > 0 {
+			refundStates(pa)[id] = state
+		}
+	}
+	if moved {
+		contract["settlements"] = keep
+	}
+	return moved
+}
+
+// refundStates is the payment's refundStates, made when it has none.
+func refundStates(pa map[string]any) map[string]any {
+	m := asMap(pa[refundStatesKey])
+	if m == nil {
+		m = map[string]any{}
+		pa[refundStatesKey] = m
+	}
+	return m
+}
+
+// Refund is a completed refund of the order's payment.
+type Refund struct {
+	ID     string
+	Amount float64
+	// Source is who pays it back: SourceGateway before the payment is paid
+	// out, SourceProvider after.
+	Source string
+	// State holds its reconciliationId / reconciliationStatus; nil while it
+	// has none (see StateOf).
+	State map[string]any
+}
+
+// Refunds are the contract's completed refunds: the COMPLETED refundEvents
+// of its payment, and the separate refund settlements of an order stored
+// before Release 2.
+func Refunds(contract map[string]any) []Refund {
+	var out []Refund
+	_, pa := Of(contract)
+	states := asMap(pa[refundStatesKey])
+	for _, raw := range slice(pa["refundEvents"]) {
+		ev := asMap(raw)
+		if str(ev["status"]) != "COMPLETED" {
+			continue
+		}
+		state := asMap(states[str(ev["id"])])
+		out = append(out, Refund{ID: str(ev["id"]), Amount: round2(num(ev["amount"])), Source: sourceOf(state["source"]), State: state})
+	}
+	for _, raw := range slice(contract["settlements"]) {
+		st := asMap(raw)
+		a := asMap(st["settlementAttributes"])
+		if !isRefundSettlement(a) {
+			continue
+		}
+		r := asMap(a["refund"])
+		out = append(out, Refund{ID: str(st["id"]), Amount: round2(num(r["amount"])), Source: sourceOf(r["source"]), State: a})
+	}
+	return out
+}
+
+func sourceOf(v any) string {
+	if str(v) == SourceProvider {
+		return SourceProvider
+	}
+	return SourceGateway
+}
+
+// StateOf is the map holding the reconciliation state (reconciliationId,
+// reconciliationStatus) of the contract's payment settlement or refund id:
+// the payment's settlementAttributes, a separate refund settlement's, or the
+// refund's entry in the payment's refundStates (made when it has none). nil
+// when the contract has neither.
+func StateOf(contract map[string]any, id string) map[string]any {
+	st, pa := Of(contract)
+	if st != nil && str(st["id"]) == id {
+		if pa == nil {
+			pa = map[string]any{}
+			st["settlementAttributes"] = pa
+		}
+		return pa
+	}
+	for _, raw := range slice(contract["settlements"]) {
+		if s := asMap(raw); str(s["id"]) == id && isRefundSettlement(asMap(s["settlementAttributes"])) {
+			return asMap(s["settlementAttributes"])
+		}
+	}
+	for _, raw := range slice(pa["refundEvents"]) {
+		if str(asMap(raw)["id"]) == id {
+			states := refundStates(pa)
+			m := asMap(states[id])
+			if m == nil {
+				m = map[string]any{}
+				states[id] = m
+			}
+			return m
+		}
+	}
+	return nil
+}
+
+// AddRefund records a completed refund of amount on the contract's payment:
+// a refundEvents entry (ION RefundEvent) with id, reason (a refundReason),
+// the gateway's executionReference and at; source SourceProvider is noted
+// for a refund the provider pays itself. Refresh then puts it in the
+// payment's refund total, status and allocations. ok is false when the
+// contract has no payment.
+func AddRefund(contract map[string]any, id string, amount float64, reason, source, executionRef string, at time.Time) bool {
+	pa := Normalize(contract)
+	if pa == nil || amount <= 0 {
+		return false
+	}
+	currency := str(pa["currency"])
+	if currency == "" {
+		currency = "IDR"
+	}
+	ev := map[string]any{"id": id, "amount": round2(amount), "currency": currency, "reason": reason,
+		"status": "COMPLETED", "executionReference": executionRef, "updatedAt": at.UTC().Format(time.RFC3339)}
+	if ref := str(pa["gatewayRef"]); ref != "" {
+		ev["paymentReference"] = ref
+	}
+	pa["refundEvents"] = append(slice(pa["refundEvents"]), ev)
+	if source == SourceProvider {
+		refundStates(pa)[id] = map[string]any{"source": SourceProvider}
+	}
+	return true
 }
 
 // LegacyTerms returns the settlement terms of an order placed before they
@@ -404,10 +634,23 @@ func PaymentDetails(attrs map[string]any) map[string]any {
 	return out
 }
 
-// PaidAmount is what the buyer paid: orderAmount once the payment is PAID,
-// or the amount / settledAmount of a payment recorded the earlier way.
-// ok is false before payment.
+// PaidAmount is what the buyer paid: an IONPayment's amount once it is
+// paid (PAID, AUTHORIZED, PARTIALLY_REFUNDED, REFUNDED -- not PENDING or
+// FAILED; settledAmount when it was recorded the earlier way), or, for a
+// payment stored the earlier way, its amount / settledAmount, or orderAmount
+// once PAID. ok is false before payment.
 func PaidAmount(attrs map[string]any) (amount float64, ok bool) {
+	if str(attrs["@type"]) == PaymentType {
+		switch str(attrs["status"]) {
+		case "PENDING", "FAILED":
+			return 0, false
+		}
+		if v, ok := attrs["amount"].(float64); ok {
+			return v, true
+		}
+		v, ok := attrs["settledAmount"].(float64) // recorded the earlier way
+		return v, ok
+	}
 	if v, ok := attrs["amount"].(float64); ok {
 		return v, true
 	}
@@ -426,10 +669,10 @@ func PaidAmount(attrs map[string]any) (amount float64, ok bool) {
 // Order = Net + Commission + Withholding + Refund.
 type Amounts struct {
 	Order, Commission, Withholding, Refund, Net float64
-	// RefundIDs are the pre-payout refund settlements counted in Refund.
+	// RefundIDs are the pre-payout refunds counted in Refund.
 	RefundIDs []string
 	// RefundedAfterPayout is refunded by the BPP itself after the payout; it
-	// is outside reconciliation (ION Release 1) and only reported.
+	// is reconciled as an adjustment of the agreed payment, not in Refund.
 	RefundedAfterPayout float64
 }
 
@@ -446,18 +689,13 @@ func Compute(contract map[string]any, recomputeFee bool) Amounts {
 	if w, ok := asMap(attrs["withholdingAmount"])["value"].(float64); ok {
 		a.Withholding = w
 	}
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		refund := asMap(asMap(st["settlementAttributes"])["refund"])
-		if refund == nil {
+	for _, r := range Refunds(contract) {
+		if r.Source == SourceProvider {
+			a.RefundedAfterPayout += r.Amount
 			continue
 		}
-		if str(refund["source"]) == "PROVIDER" {
-			a.RefundedAfterPayout += num(refund["amount"])
-			continue
-		}
-		a.Refund += num(refund["amount"])
-		a.RefundIDs = append(a.RefundIDs, str(st["id"]))
+		a.Refund += r.Amount
+		a.RefundIDs = append(a.RefundIDs, r.ID)
 	}
 	if commission, ok := OfferCommissionOf(contract); ok {
 		if stated, ok := StatedCommission(contract); ok && !recomputeFee {
@@ -483,10 +721,10 @@ func Compute(contract map[string]any, recomputeFee bool) Amounts {
 }
 
 // Refresh recomputes the contract's commission and figures as it stands and
-// returns the figures: buyerFinderFee.feeAmount on its price considerations in force,
-// and orderAmount, commission, withholdingAmount, refundAmount, netPayable on
-// its settlement object. An order placed before the commission moved to the
-// offer keeps its finderFee, with feeAmount recomputed. A contract without a
+// returns them: buyerFinderFee.feeAmount on its price considerations in
+// force, and amount, the allocations and the refund on its payment
+// (SetFigures). An order placed before the commission moved to the offer
+// keeps its finderFee, with feeAmount recomputed. A contract without a
 // settlement only gets the commission.
 func Refresh(contract map[string]any) Amounts {
 	attrs := Normalize(contract)
@@ -524,13 +762,70 @@ func copyMap(m map[string]any) map[string]any {
 	return out
 }
 
-// SetFigures writes a's figures onto a settlement object.
+// SetFigures writes a's figures onto the payment (IONPayment): amount (what
+// is paid, or the order total before payment), each share on the account
+// that receives it (allocatedAmount: the commission on the BAP's account, the
+// rest on the BPP's), and, once refunded, refund.refundAmount (every completed
+// refund so far) with the status PARTIALLY_REFUNDED or REFUNDED. The
+// allocations and the refund add up to amount. Withholding is not part of
+// order messages; IONSettlementReconciliation figures stored the earlier way
+// are dropped.
 func SetFigures(attrs map[string]any, a Amounts) {
-	attrs["orderAmount"] = map[string]any{"value": a.Order}
-	attrs["commission"] = map[string]any{"value": a.Commission}
-	attrs["withholdingAmount"] = map[string]any{"value": a.Withholding}
-	attrs["refundAmount"] = map[string]any{"value": a.Refund}
-	attrs["netPayable"] = map[string]any{"value": a.Net}
+	for _, k := range figureKeys {
+		delete(attrs, k)
+	}
+	refunded := round2(a.Refund + a.RefundedAfterPayout)
+	bap := round2(math.Min(a.Commission, math.Max(0, a.Order-refunded)))
+	bpp := round2(math.Max(0, a.Order-bap-refunded))
+	attrs["amount"] = a.Order
+	for _, raw := range slice(attrs["settlementAccounts"]) {
+		acc := asMap(raw)
+		switch str(acc["holderRole"]) {
+		case "BAP":
+			acc["allocationFor"], acc["allocatedAmount"] = "BAP", bap
+		case "BPP":
+			acc["allocationFor"], acc["allocatedAmount"] = "BPP", bpp
+		}
+	}
+	status := str(attrs["status"])
+	paid := status == "PAID" || status == "PARTIALLY_REFUNDED" || status == "REFUNDED"
+	if refunded <= 0 {
+		delete(attrs, "refund")
+		if paid {
+			attrs["status"] = "PAID"
+		}
+		return
+	}
+	r := asMap(attrs["refund"])
+	if r == nil {
+		r = map[string]any{}
+	}
+	r["refundAmount"] = refunded
+	if r["refundMethod"] == nil {
+		r["refundMethod"] = "REFUND_TO_ORIGINAL"
+	}
+	if reason := lastReason(attrs); refundReasons[reason] {
+		r["refundReason"] = reason
+	}
+	attrs["refund"] = r
+	if paid {
+		if refunded >= a.Order {
+			attrs["status"] = "REFUNDED"
+		} else {
+			attrs["status"] = "PARTIALLY_REFUNDED"
+		}
+	}
+}
+
+// lastReason is the reason of the payment's latest completed refund event.
+func lastReason(attrs map[string]any) string {
+	events := slice(attrs["refundEvents"])
+	for i := len(events) - 1; i >= 0; i-- {
+		if ev := asMap(events[i]); str(ev["status"]) == "COMPLETED" {
+			return str(ev["reason"])
+		}
+	}
+	return ""
 }
 
 // SetAccount puts account (holderRole BAP or BPP) in the object's
@@ -660,8 +955,8 @@ var collectorRoles = map[string]string{"BAP": "BAP", "BPP": "BPP", "LSP": "LOGIS
 // buyer's money, as the payment fields (method, status, collectedBy,
 // gatewayRef) say. Cash on delivery is collected by the collectedBy party
 // (the BPP when unstated); any other method is prepaid into the PJP. An
-// unpaid payment is NOT_COLLECTED. orderAmount is what was paid. nil when the
-// object carries no payment status.
+// unpaid (or only AUTHORIZED) payment is NOT_COLLECTED. orderAmount is what
+// was paid. nil when the object carries no payment status.
 func Collections(attrs map[string]any, orderAmount float64) []any {
 	status := str(attrs["status"])
 	if status == "" {
@@ -676,11 +971,11 @@ func Collections(attrs map[string]any, orderAmount float64) []any {
 		}
 	}
 	switch status {
-	case "PAID":
+	case "PAID", "PARTIALLY_REFUNDED", "REFUNDED":
+		// Collected; refunds are reconciled as refundAmount, the same for an
+		// order stored before refunds moved into the payment (still PAID).
 		c["status"] = "COLLECTED"
 		c["reportedCollectedAmount"] = round2(orderAmount)
-	case "REFUNDED":
-		c["status"] = "REVERSED"
 	}
 	if ref := str(attrs["gatewayRef"]); ref != "" {
 		c["referenceId"] = ref
@@ -689,23 +984,21 @@ func Collections(attrs map[string]any, orderAmount float64) []any {
 }
 
 // RefundBreakup itemizes refundAmount: one breakup entry (includedIn
-// REFUND) per pre-payout refund settlement counted in it -- RETURN once the
-// order was delivered (Delivered), otherwise CANCELLATION -- with the refund
-// settlement's id as referenceId. nil when there is none.
+// REFUND) per pre-payout refund counted in it (Refunds) -- RETURN once the
+// order was delivered (Delivered), otherwise CANCELLATION -- with the
+// refund's id as referenceId. nil when there is none.
 func RefundBreakup(contract map[string]any) []any {
 	code := "CANCELLATION"
 	if Delivered(contract) {
 		code = "RETURN"
 	}
 	var out []any
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		refund := asMap(asMap(st["settlementAttributes"])["refund"])
-		if refund == nil || str(refund["source"]) == "PROVIDER" {
+	for _, r := range Refunds(contract) {
+		if r.Source == SourceProvider {
 			continue
 		}
 		out = append(out, map[string]any{
-			"code": code, "includedIn": "REFUND", "amount": round2(num(refund["amount"])), "referenceId": str(st["id"]),
+			"code": code, "includedIn": "REFUND", "amount": r.Amount, "referenceId": r.ID,
 		})
 	}
 	return out

@@ -487,11 +487,9 @@ func withAccord(bag map[string]any, accord bool) map[string]any {
 // would also take in a refund made since, which is an adjustment.)
 func matchedIn(contract map[string]any, reconID string) []string {
 	var ids []string
-	for _, raw := range slice(contract["settlements"]) {
-		st := asMap(raw)
-		a := asMap(st["settlementAttributes"])
-		if str(a["reconciliationStatus"]) == stateMatched && str(a["reconciliationId"]) == reconID {
-			ids = append(ids, str(st["id"]))
+	for _, r := range settlement.Refunds(contract) {
+		if str(r.State["reconciliationStatus"]) == stateMatched && str(r.State["reconciliationId"]) == reconID {
+			ids = append(ids, r.ID)
 		}
 	}
 	return ids

@@ -239,15 +239,22 @@ func withSettlementTerms(ctx context.Context, store offerterms.Store, c *Confirm
 	})
 }
 
-// fillLegacyTerms makes the payment settlement of a contract that agreed its
-// terms on the settlement object the settlement object (ION
-// IONSettlementReconciliation), with settlementBasis / settlementWindow
-// filled in when it carries none.
+// fillLegacyTerms makes the payment of a contract that agreed its terms on
+// the settlement object (or in contractAttributes) the current payment (ION
+// IONPayment), keeping those terms on it, with settlementBasis /
+// settlementWindow filled in from basis / window when it agreed none.
 func fillLegacyTerms(c *ConfirmContract, contract map[string]any, basis, window string) {
+	agreedBasis, agreedWindow, _ := settlement.LegacyTerms(contract)
 	st, _ := settlement.Of(contract)
 	attrs := settlement.Normalize(contract)
 	if attrs == nil {
 		return
+	}
+	if agreedBasis != "" {
+		basis = agreedBasis
+	}
+	if agreedWindow != "" {
+		window = agreedWindow
 	}
 	if _, ok := attrs["settlementBasis"]; !ok && basis != "" {
 		attrs["settlementBasis"] = basis

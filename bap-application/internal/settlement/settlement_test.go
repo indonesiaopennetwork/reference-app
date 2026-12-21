@@ -18,16 +18,27 @@ func contract(t *testing.T, s string) map[string]any {
 
 func value(attrs map[string]any, key string) any { return asMap(attrs[key])["value"] }
 
+// allocated is the allocatedAmount on the account of role (BAP or BPP), nil
+// when it has none.
+func allocated(attrs map[string]any, role string) any {
+	for _, raw := range slice(attrs["settlementAccounts"]) {
+		if a := asMap(raw); str(a["holderRole"]) == role {
+			return a["allocatedAmount"]
+		}
+	}
+	return nil
+}
+
 // An order as the BAP declares it in init: terms, its account, PENDING.
 const declared = `{
   "consideration": [{"id": "price-1", "considerationAttributes": {"totalAmount": 98900,
     "breakup": [{"type": "BASE_PRICE", "amount": 89000}, {"type": "TAX", "amount": 9900}]}}],
   "settlements": [{"id": "settlement-1", "settlementAttributes": {
-    "@context": "https://schema.ion.id/release2/schema/common/Settlement/v1/context.jsonld",
-    "@type": "ion:IONSettlementReconciliation",
+    "@context": "https://schema.ion.id/release2/schema/common/Payment/v1/context.jsonld",
+    "@type": "ion:IONPayment",
     "status": "PENDING", "currency": "IDR",
     "finderFee": {"feeType": "PERCENT", "feeValue": 3, "appliesTo": "ITEM_TOTAL"},
-    "settlementAccounts": [{"holderRole": "BAP", "bankCode": "MANDIRI"}]}}]}`
+    "settlementAccounts": [{"holderRole": "BAP", "bankCode": "MANDIRI"}, {"holderRole": "BPP", "bankCode": "BCA"}]}}]}`
 
 func TestRefreshEstimatesTheFiguresBeforePayment(t *testing.T) {
 	c := contract(t, declared)
@@ -36,8 +47,12 @@ func TestRefreshEstimatesTheFiguresBeforePayment(t *testing.T) {
 		t.Fatalf("figures = %+v", a)
 	}
 	_, attrs := Of(c)
-	if value(attrs, "netPayable") != 96230.0 || asMap(attrs["finderFee"])["feeAmount"] != 2670.0 {
-		t.Errorf("settlement object = %v", attrs)
+	if attrs["amount"] != 98900.0 || allocated(attrs, "BAP") != 2670.0 || allocated(attrs, "BPP") != 96230.0 ||
+		asMap(attrs["finderFee"])["feeAmount"] != 2670.0 {
+		t.Errorf("payment = %v", attrs)
+	}
+	if _, ok := PaidAmount(attrs); ok {
+		t.Error("a PENDING payment's amount is not paid yet")
 	}
 }
 
@@ -45,7 +60,7 @@ func TestRefreshFollowsAPaymentAndARefund(t *testing.T) {
 	c := contract(t, declared)
 	_, attrs := Of(c)
 	attrs["status"], attrs["paidAt"] = "PAID", "2026-10-13T10:00:00Z"
-	attrs["orderAmount"] = map[string]any{"value": 98900.0}
+	attrs["amount"] = 98900.0
 	// Half the items cancelled: the price consideration is replaced and the
 	// buyer gets a refund before payout.
 	c["consideration"] = []any{
@@ -76,14 +91,14 @@ func TestComputeKeepsTheStatedFee(t *testing.T) {
 	}
 }
 
-func TestNormalizeConvertsAnEarlierPayment(t *testing.T) {
+func TestNormalizeKeepsAnEarlierPayment(t *testing.T) {
 	c := contract(t, `{
 	  "contractAttributes": {"settlementBasis": "AFTER_DELIVERY", "settlementWindow": "P1D",
 	    "finderFee": {"feeType": "AMOUNT", "feeValue": 5000}},
 	  "settlements": [{"id": "s", "settlementAttributes": {"@type": "ion:IONPayment",
 	    "status": "PAID", "amount": 98900, "paidAt": "2026-10-13T10:00:00Z"}}]}`)
 	attrs := Normalize(c)
-	if attrs["@type"] != Type || value(attrs, "orderAmount") != 98900.0 || attrs["amount"] != nil {
+	if attrs["@type"] != PaymentType || attrs["@context"] != PaymentContext || attrs["amount"] != 98900.0 || attrs["orderAmount"] != nil {
 		t.Errorf("normalized = %v", attrs)
 	}
 	if basis, window, fee := LegacyTerms(c); basis != "AFTER_DELIVERY" || window != "P1D" || fee["feeValue"] != 5000.0 {
@@ -149,21 +164,11 @@ func TestALegacyContextIsReplaced(t *testing.T) {
 	legacy := "https://schema.ion.id/release1/schema/core/reconcile/v1/context.jsonld"
 	contract := map[string]any{"settlements": []any{
 		map[string]any{"id": "settlement-1", "settlementAttributes": map[string]any{"@context": legacy, "@type": Type}},
-		map[string]any{"id": "refund-1", "settlementAttributes": map[string]any{
-			"@context": "https://schema.ion.id/release2/schema/extension/trade/TradeSettlement/v1/context.jsonld",
-			"@type":    "ion:IONTradeSettlement", "refund": map[string]any{"amount": 10.0}}},
 	}}
 	CurrentContext(contract)
-	if got := asMap(asMap(slice(contract["settlements"])[0])["settlementAttributes"])["@context"]; got != Context {
-		t.Errorf("payment settlement @context = %v, want %v", got, Context)
-	}
-	if got := asMap(asMap(slice(contract["settlements"])[1])["settlementAttributes"])["@context"]; got == Context {
-		t.Error("a refund settlement's own @context must be kept")
-	}
-	// Normalize does it too for an object that is already the current type.
-	contract = map[string]any{"settlements": []any{map[string]any{"id": "s", "settlementAttributes": map[string]any{"@context": legacy, "@type": Type}}}}
-	if a := Normalize(contract); a["@context"] != Context {
-		t.Errorf("Normalize kept %v", a["@context"])
+	a := asMap(asMap(slice(contract["settlements"])[0])["settlementAttributes"])
+	if a["@context"] != PaymentContext || a["@type"] != PaymentType {
+		t.Errorf("payment = %v, want the current IONPayment", a)
 	}
 }
 
@@ -193,6 +198,15 @@ func TestCollections(t *testing.T) {
 	}
 	if Collections(map[string]any{}, 1) != nil {
 		t.Error("no payment status means no collections")
+	}
+	for _, status := range []string{"PARTIALLY_REFUNDED", "REFUNDED"} {
+		if c := Collections(map[string]any{"method": "QRIS", "status": status}, 98900); asMap(c[0])["status"] != "COLLECTED" ||
+			asMap(c[0])["reportedCollectedAmount"] != 98900.0 {
+			t.Errorf("%s: collections = %v, want collected (the refund is refundAmount)", status, c)
+		}
+	}
+	if c := Collections(map[string]any{"method": "QRIS", "status": "AUTHORIZED"}, 98900); asMap(c[0])["status"] != "NOT_COLLECTED" {
+		t.Errorf("AUTHORIZED: collections = %v, want not collected yet", c)
 	}
 }
 

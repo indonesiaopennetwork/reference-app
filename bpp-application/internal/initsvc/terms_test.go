@@ -96,12 +96,21 @@ func TestApplySellerTermsUsesTheStoredOfferTerms(t *testing.T) {
 			t.Errorf("settlement still carries %s", k)
 		}
 	}
-	if net := attrs["netPayable"].(map[string]any)["value"]; net != 94450.0 {
-		t.Errorf("netPayable = %v, want 98,900 - 4,450", net)
-	}
 	accounts := asSlice(attrs["settlementAccounts"])
 	if len(accounts) != 2 || accounts[1].(map[string]any)["holderRole"] != "BPP" || accounts[1].(map[string]any)["accountNumber"] != "2" {
-		t.Errorf("settlementAccounts = %v", accounts)
+		t.Fatalf("settlementAccounts = %v", accounts)
+	}
+	// Each share on the account that receives it: the BAP's echoed with the
+	// commission, this BPP's added with the rest.
+	bap, bpp := accounts[0].(map[string]any), accounts[1].(map[string]any)
+	if bap["allocationFor"] != "BAP" || bap["allocatedAmount"] != 4450.0 {
+		t.Errorf("BAP account = %v, want the commission 4,450", bap)
+	}
+	if bpp["allocationFor"] != "BPP" || bpp["allocatedAmount"] != 94450.0 || bpp["holderId"] == nil {
+		t.Errorf("BPP account = %v, want 98,900 - 4,450 and its holderId", bpp)
+	}
+	if attrs["@type"] != "ion:IONPayment" || attrs["amount"] != 98900.0 || attrs["netPayable"] != nil {
+		t.Errorf("payment = %v, want IONPayment with amount 98,900", attrs)
 	}
 }
 
@@ -116,17 +125,23 @@ func TestAnOfferWithoutStoredTermsGetsTheDefaults(t *testing.T) {
 	}
 }
 
-func TestApplySellerTermsConvertsAnIONPayment(t *testing.T) {
+// An IONPayment declared with the terms in contractAttributes (before they
+// moved to the offer) stays an IONPayment, the commission on the BAP's
+// account and the rest on this BPP's.
+func TestApplySellerTermsKeepsAnIONPayment(t *testing.T) {
 	c := InitContract{
 		ContractAttributes: json.RawMessage(`{"finderFee": {"feeType": "AMOUNT", "feeValue": 1000}}`),
 		Consideration:      []Consideration{{ID: "price-1", ConsiderationAttributes: json.RawMessage(`{"totalAmount": 5000}`)}},
-		Settlements:        []json.RawMessage{json.RawMessage(`{"id": "s", "settlementAttributes": {"@type": "ion:IONPayment", "settlementAccounts": []}}`)},
+		Settlements: []json.RawMessage{json.RawMessage(`{"id": "s", "settlementAttributes": {"@type": "ion:IONPayment",
+		  "settlementAccounts": [{"holderRole": "BAP", "bankCode": "MANDIRI", "accountNumber": "1"}]}}`)},
 	}
 	if err := applySellerTerms(context.Background(), store{}, &c, cfg); err != nil {
 		t.Fatal(err)
 	}
 	attrs := decode(t, c.Settlements[0])["settlementAttributes"].(map[string]any)
-	if attrs["@type"] != "ion:IONSettlementReconciliation" || attrs["commission"].(map[string]any)["value"] != 1000.0 {
+	accounts := asSlice(attrs["settlementAccounts"])
+	if attrs["@type"] != "ion:IONPayment" || attrs["amount"] != 5000.0 || len(accounts) != 2 ||
+		accounts[0].(map[string]any)["allocatedAmount"] != 1000.0 || accounts[1].(map[string]any)["allocatedAmount"] != 4000.0 {
 		t.Errorf("settlement = %v", attrs)
 	}
 }

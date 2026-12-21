@@ -80,8 +80,8 @@ func TestRefreshPutsTheCommissionOnThePriceAndDropsLegacyTerms(t *testing.T) {
 			t.Errorf("settlement object still carries %s", k)
 		}
 	}
-	if value(attrs, "commission") != 1950.0 {
-		t.Errorf("settlement commission = %v", value(attrs, "commission"))
+	if got := allocated(attrs, "BAP"); got != 1950.0 {
+		t.Errorf("BAP allocation = %v, want the commission 1950", got)
 	}
 }
 

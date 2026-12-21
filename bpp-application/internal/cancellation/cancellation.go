@@ -31,13 +31,10 @@ import (
 
 const (
 	considerationContext = "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld"
-	settlementContext    = "https://schema.ion.id/release2/schema/extension/trade/TradeSettlement/v1/context.jsonld"
 
 	// mockGatewayName matches the BAP's stand-in gateway: there is no real
 	// payment gateway, so a refund reference is generated here.
 	mockGatewayName = "mock-gateway"
-	// refundTimelineDays follows ION's cancel.standard policy (P3D).
-	refundTimelineDays = 3
 )
 
 // ErrNotAllowed is returned when an offer's cancellation policy forbids it.
@@ -101,9 +98,9 @@ type Result struct {
 	// SettledAfter is the amount that stays settled once Refund is paid back.
 	SettledAfter float64
 	Currency     string
-	// RefundSettlement is the settlement added to the contract, nil when
-	// nothing is refunded.
-	RefundSettlement map[string]any
+	// RefundID is the refund recorded on the contract's payment (a
+	// refundEvents entry), empty when nothing is refunded.
+	RefundID string
 	// RestoredUnits is the cancelled (or returned) quantity per resource ID.
 	RestoredUnits map[string]float64
 	// Closed maps each cancelled commitment ID to its ACTIVE replacement's ID
@@ -249,55 +246,41 @@ func Apply(contract map[string]any, items []Item, req Request, now time.Time) (*
 	}
 	c["consideration"] = considerations
 
-	// Settlements: append a settlement recording the refund. Its settledAmount
-	// is what stays settled afterwards -- the latest settled amount minus this
-	// refund (i.e. what is still owed plus any retained fees) -- and it
-	// discharges the ACTIVE price consideration (the original one once nothing
-	// remains active).
+	// The refund is recorded on the contract's payment (ION IONPayment): a
+	// completed refundEvents entry, which Refresh below adds to the running
+	// refund total (refund.refundAmount) and the status. SettledAfter is what
+	// stays paid afterwards -- what is still owed plus any retained fees.
 	if res.Refund > 0 {
-		settlements := slice(c["settlements"])
-		payment := paymentSettlement(settlements)
-		settledBefore := oldTotal
-		if len(settlements) > 0 {
-			settledBefore = settledAmount(asMap(asMap(settlements[len(settlements)-1])["settlementAttributes"]))
+		payment, pa := settlement.Of(c)
+		paid, ok := settlement.PaidAmount(pa)
+		if !ok {
+			paid = oldTotal
 		}
-		res.SettledAfter = round2(math.Max(0, settledBefore-res.Refund))
-		method, paymentID := "ONLINE", "settlement"
+		var refunded float64
+		for _, r := range settlement.Refunds(c) {
+			refunded += r.Amount
+		}
+		res.SettledAfter = round2(math.Max(0, paid-refunded-res.Refund))
+		paymentID := "settlement"
 		if payment != nil {
 			paymentID = str(payment["id"])
-			// An IONPayment method (QRIS, ...) on the settlement object is
-			// not a RetailSettlement one.
-			pa := asMap(payment["settlementAttributes"])
-			if m, typ := str(pa["method"]), str(pa["@type"]); m != "" && typ != settlement.Type && typ != "ion:IONPayment" {
-				method = m
-			}
 		}
-		res.RefundSettlement = map[string]any{
-			"id":              nextID("refund-"+strings.TrimPrefix(paymentID, "settlement-"), "c", ids),
-			"considerationId": activePriceID,
-			"status":          "COMMITTED",
-			"settlementAttributes": map[string]any{
-				"@context": settlementContext, "@type": "ion:IONTradeSettlement",
-				"method":        method,
-				"settledAt":     now.UTC().Format(time.RFC3339),
-				"settledAmount": res.SettledAfter,
-				"currency":      res.Currency,
-				"gateway":       map[string]any{"name": mockGatewayName, "transactionId": uuid.New().String()},
-				"refund": map[string]any{
-					"amount": res.Refund, "method": method,
-					"timelineDays": refundTimelineDays, "status": "INITIATED",
-					// Who pays it (RefundSource below).
-					"source": RefundSource(payment),
-				},
-			},
+		reason := settlement.ReasonBuyerCancellation
+		if req.Return {
+			reason = settlement.ReasonItemReturned
 		}
-		c["settlements"] = append(settlements, res.RefundSettlement)
+		id := nextID("refund-"+strings.TrimPrefix(paymentID, "settlement-"), "c", ids)
+		// There is no real payment gateway: the refund's execution reference
+		// is generated here.
+		if settlement.AddRefund(c, id, res.Refund, reason, RefundSource(payment), mockGatewayName+"-refund-"+uuid.New().String(), now) {
+			res.RefundID = id
+		}
 	}
 
-	// The commission and the settlement object's figures follow the items
-	// still ordered and the refund: the commission on the replacement price
-	// (from the offers' terms; finderFee.feeAmount on an earlier order),
-	// refundAmount and netPayable.
+	// The commission and the payment's figures follow the items still
+	// ordered and the refund: the commission on the replacement price (from
+	// the offers' terms; finderFee.feeAmount on an earlier order), the refund
+	// total and status, and each participant's allocation.
 	settlement.Refresh(c)
 
 	res.Full = len(remaining) == 0
@@ -808,28 +791,9 @@ func currentPrice(considerations []any) map[string]any {
 func RefundSource(payment map[string]any) string {
 	switch str(asMap(payment["settlementAttributes"])["reconciliationStatus"]) {
 	case "AGREED", "ADJUSTED":
-		return "PROVIDER"
+		return settlement.SourceProvider
 	}
-	return "PAYMENT_GATEWAY"
-}
-
-// settledAmount is what a settlement leaves settled: a refund's
-// settledAmount (ION TradeSettlement), or what the buyer paid on the
-// settlement object.
-func settledAmount(attrs map[string]any) float64 {
-	v, _ := settlement.PaidAmount(attrs)
-	return v
-}
-
-// paymentSettlement is the first settlement that is not itself a refund.
-func paymentSettlement(settlements []any) map[string]any {
-	for _, s := range settlements {
-		m := asMap(s)
-		if m != nil && asMap(m["settlementAttributes"])["refund"] == nil {
-			return m
-		}
-	}
-	return nil
+	return settlement.SourceGateway
 }
 
 // linkPerformance adds the replacement commitment wherever the old one is referenced.
@@ -875,6 +839,9 @@ func collectIDs(c map[string]any) map[string]bool {
 		for _, v := range slice(c[key]) {
 			ids[str(asMap(v)["id"])] = true
 		}
+	}
+	for _, r := range settlement.Refunds(c) {
+		ids[r.ID] = true
 	}
 	return ids
 }

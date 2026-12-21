@@ -691,17 +691,26 @@ func (s *ClientService) buildInitMessage(ctx context.Context, q *dbsqlc.Queries,
 	return json.Marshal(map[string]interface{}{"contract": contract})
 }
 
-// declareSettlement adds the order's settlement object (ION
-// IONSettlementReconciliation, see package settlement), which the BPP answers
-// in on_init: this BAP collects the buyer payment by QRIS into the PJP and
-// gives the account its commission is paid to (holderRole BAP). The
-// commission is the seller's, from the offers' terms (see package
-// settlement). The figures are estimates on the quoted price until the BPP
-// answers with its own.
+// declareSettlement adds the order's payment (ION IONPayment, see package
+// settlement), which the BPP answers in on_init: this BAP collects the buyer
+// payment by QRIS into the PJP and gives the account its commission is paid
+// to (holderRole BAP, allocationFor BAP, the commission as allocatedAmount).
+// The commission is the seller's, from the offers' terms (see package
+// settlement). amount is the quoted total until the BPP answers with its
+// final price.
 func declareSettlement(contract map[string]interface{}, cfg *config.Config) error {
 	considerationID, _, currency, err := firstConsideration(contract)
 	if err != nil {
 		return err
+	}
+	account := map[string]interface{}{
+		"holderRole":    "BAP",
+		"bankCode":      cfg.SettlementBankCode,
+		"accountNumber": cfg.SettlementAccountNumber,
+		"accountName":   cfg.SettlementAccountName,
+	}
+	if cfg.BapID != "" {
+		account["holderId"] = cfg.BapID
 	}
 	contract["settlements"] = []interface{}{
 		map[string]interface{}{
@@ -709,20 +718,15 @@ func declareSettlement(contract map[string]interface{}, cfg *config.Config) erro
 			"considerationId": considerationID,
 			"status":          "DRAFT",
 			"settlementAttributes": map[string]interface{}{
-				ldContext:     settlement.Context,
-				"@type":       settlement.Type,
-				"method":      "QRIS",
-				"paymentRail": "QRIS",
-				"collectedBy": "BAP",
-				"timing":      "ON_ORDER",
-				"status":      "PENDING",
-				"currency":    currency,
-				"settlementAccounts": []interface{}{map[string]interface{}{
-					"holderRole":    "BAP",
-					"bankCode":      cfg.SettlementBankCode,
-					"accountNumber": cfg.SettlementAccountNumber,
-					"accountName":   cfg.SettlementAccountName,
-				}},
+				ldContext:            settlement.PaymentContext,
+				"@type":              settlement.PaymentType,
+				"method":             "QRIS",
+				"paymentRail":        "QRIS",
+				"collectedBy":        "BAP",
+				"timing":             "ON_ORDER",
+				"status":             "PENDING",
+				"currency":           currency,
+				"settlementAccounts": []interface{}{account},
 			},
 		},
 	}
@@ -1070,8 +1074,9 @@ const mockGatewayName = "mock-gateway"
 // the settlement object agreed in init / on_init (a mock one carries
 // mockMethod as its method when given), which the BPP needs to
 // activate the contract on confirm: status PAID, paidAt and gatewayRef, with
-// orderAmount the consideration total paid into the PJP. The terms, accounts
-// and the finder fee the BPP stated are kept. A contract from before init
+// amount the consideration total paid into the PJP. The terms, accounts and
+// the finder fee the BPP stated are kept, and each share stays on the
+// account that receives it. A contract from before init
 // declared the settlement gets a fresh one with this BAP's account only.
 func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *dbsqlc.PaymentSession, mockMethod string) error {
 	considerationID, amount, _, err := firstConsideration(contract)
@@ -1088,7 +1093,7 @@ func attachSettlement(contract map[string]interface{}, cfg *config.Config, ps *d
 	payment["considerationId"] = considerationID
 	payment["status"] = "COMMITTED"
 	attrs["status"] = "PAID"
-	attrs["orderAmount"] = map[string]interface{}{"value": amount}
+	attrs["amount"] = amount
 	paidAt := time.Now().UTC()
 	gatewayRef := mockGatewayName + "-" + uuid.NewString()
 	if ps == nil && mockMethod != "" {
@@ -1145,7 +1150,7 @@ func (s *ClientService) RequestStatus(ctx context.Context, req *ClientRequestSta
 	}
 
 	msgJSON, _ := json.Marshal(map[string]interface{}{
-		"contract": json.RawMessage(contractPayload),
+		"contract": currentPayment(contractPayload),
 	})
 	becknReq := BecknRequest{
 		Context: s.newContext("status", req.TransactionID, msgID.String(), bppID, bppURI),
@@ -1214,6 +1219,7 @@ func (s *ClientService) Cancel(ctx context.Context, req *ClientCancelRequest) er
 		return err
 	}
 	setCancellation(contract, req.ReasonCode, activeIDs)
+	settlement.CurrentContext(contract) // an order stored before Release 2 goes out as IONPayment
 
 	msgJSON, _ := json.Marshal(map[string]interface{}{"contract": contract})
 	becknReq := BecknRequest{
@@ -1676,7 +1682,7 @@ func (s *ClientService) Update(ctx context.Context, req *ClientUpdateRequest) er
 	}
 	bppID, bppURI := s.resolveBPP(txn)
 
-	msgJSON, _ := json.Marshal(map[string]interface{}{"contract": req.Contract})
+	msgJSON, _ := json.Marshal(map[string]interface{}{"contract": currentPayment(req.Contract)})
 	becknReq := BecknRequest{
 		Context: s.newContext("update", req.TransactionID, msgID.String(), bppID, bppURI),
 		Message: json.RawMessage(msgJSON),
@@ -1693,6 +1699,22 @@ func (s *ClientService) Update(ctx context.Context, req *ClientUpdateRequest) er
 		return err
 	}
 	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "update", txnID, msgID, s.cfg.NetworkID, becknReq)
+}
+
+// currentPayment is a contract (JSON) with its payment in the Release 2
+// form (settlement.CurrentContext): an order stored before Release 2 carries
+// IONSettlementReconciliation figures and separate refund settlements. A
+// contract that does not parse is returned as is.
+func currentPayment(raw json.RawMessage) json.RawMessage {
+	var contract map[string]interface{}
+	if err := json.Unmarshal(raw, &contract); err != nil || contract == nil {
+		return raw
+	}
+	out, err := json.Marshal(settlement.CurrentContext(contract))
+	if err != nil {
+		return raw
+	}
+	return out
 }
 
 // Rate sends a Beckn rate request with the provided rating inputs.
