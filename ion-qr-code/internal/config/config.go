@@ -61,6 +61,13 @@ type Config struct {
 	// iOS/Android apps claim for Universal/App Links. Env: PUBLIC_BASE_URL
 	PublicBaseURL string
 
+	// DirectAppID, when set, makes GET /p/:id skip the scan page: every scan
+	// of an active packet goes straight to that app's web address (the same
+	// redirect as the scan page's button). Empty (the default) shows the scan
+	// page. If the app isn't active or has no web address, the scan page is
+	// shown. Env: DIRECT_APP_ID
+	DirectAppID string
+
 	// ZitadelIssuer / ZitadelInternalURL work exactly as in bpp-application
 	// (see internal/auth.NewVerifier): the issuer is the "iss" claim tokens
 	// carry, the internal URL is what this container actually dials.
@@ -157,6 +164,7 @@ func Load() (*Config, error) {
 		TenantWebBaseURL:   strings.TrimRight(getEnv("TENANT_WEB_BASE_URL", "http://localhost:3005/order"), "/"),
 
 		PublicBaseURL: strings.TrimRight(getEnv("PUBLIC_BASE_URL", "http://localhost:8088"), "/"),
+		DirectAppID:   strings.TrimSpace(os.Getenv("DIRECT_APP_ID")),
 
 		ZitadelIssuer:      os.Getenv("ZITADEL_ISSUER"),
 		ZitadelInternalURL: os.Getenv("ZITADEL_INTERNAL_URL"),

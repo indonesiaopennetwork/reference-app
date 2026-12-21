@@ -190,6 +190,14 @@ resource "google_cloud_run_v2_service" "qr_service" {
         name  = "PUBLIC_BASE_URL"
         value = local.qr_public_base_url
       }
+      dynamic "env" {
+        # Skip the scan page: every scan goes straight to this app.
+        for_each = var.qr_direct_app_id != "" ? [1] : []
+        content {
+          name  = "DIRECT_APP_ID"
+          value = var.qr_direct_app_id
+        }
+      }
 
       # --- Admin auth (Zitadel) ---
       env {

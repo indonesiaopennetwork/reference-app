@@ -43,12 +43,14 @@ type Handler struct {
 	lh      *logharbour.Logger
 	limiter *ratelimit.Limiter // scan-logging limit per IP
 
+	directApp string // DIRECT_APP_ID: skip the scan page, go to this app
+
 	appleAASA  []byte // nil when not configured
 	assetLinks []byte // nil when not configured
 }
 
 func NewHandler(cfg *config.Config, pool *pgxpool.Pool, scans *scansvc.Service, lh *logharbour.Logger, limiter *ratelimit.Limiter) *Handler {
-	h := &Handler{pool: pool, scans: scans, lh: lh, limiter: limiter}
+	h := &Handler{pool: pool, scans: scans, lh: lh, limiter: limiter, directApp: cfg.DirectAppID}
 	if len(cfg.AppleAppIDs) > 0 {
 		h.appleAASA = mustJSON(appleAppSiteAssociation(cfg.AppleAppIDs))
 	}
@@ -118,6 +120,9 @@ func (h *Handler) HandleDeepLink(c *gin.Context) {
 	var scanID string
 	if logScan {
 		scanID = h.record(c, id, scansvc.TargetScanPage, userAgent)
+	}
+	if h.directApp != "" && h.openDirect(c, id, scanID) {
+		return
 	}
 	lastApp, _ := c.Cookie(lastAppCookie)
 	view, err := h.scanPage(ctx, id, scanID, lastApp)
@@ -204,6 +209,34 @@ func (h *Handler) HandleOpen(c *gin.Context) {
 		target, _ = openURL(deref(app.WebBaseUrl), id, scanID.String())
 	}
 	c.Redirect(http.StatusFound, target)
+}
+
+// openDirect sends the buyer straight to the DIRECT_APP_ID app's QR page,
+// noting it on the scan. It reports false (nothing written) when the app is
+// not offered or its address is unusable, so the scan page is shown instead.
+func (h *Handler) openDirect(c *gin.Context, packetID, scanID string) bool {
+	ctx := c.Request.Context()
+	q := sqlc.New(h.pool)
+	app, err := q.GetScanPageApp(ctx, h.directApp)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			h.lh.WithModule("redirectsvc").Err().Error(err).Log("direct app lookup failed")
+		}
+		return false
+	}
+	target, err := openURL(deref(app.WebBaseUrl), packetID, scanID)
+	if err != nil {
+		h.lh.WithModule("redirectsvc").Warn().Error(err).Log("direct app web address unusable: app " + app.ID)
+		return false
+	}
+	if id, err := uuid.Parse(scanID); err == nil {
+		// Telemetry only: the buyer goes on even if it fails.
+		if err := q.SetScanApp(ctx, sqlc.SetScanAppParams{AppID: &app.ID, ID: id, PacketID: packetID}); err != nil {
+			h.lh.WithModule("redirectsvc").Err().Error(err).Log("scan app update failed")
+		}
+	}
+	c.Redirect(http.StatusFound, target)
+	return true
 }
 
 // record stores a REDIRECT scan, returning its id ("" on failure: the

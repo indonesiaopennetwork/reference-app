@@ -481,3 +481,9 @@ variable "bpp_settlement_account_name" {
   type    = string
   default = ""
 }
+
+variable "qr_direct_app_id" {
+  description = "Optional subscriber ID of a buyer app. When set, scanning a QR skips the scan page and goes straight to that app's web address (it must be active with a web address on the console's Apps page). Empty = show the scan page."
+  type        = string
+  default     = ""
+}
