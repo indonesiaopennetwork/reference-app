@@ -6,6 +6,8 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/remiges-tech/logharbour/logharbour"
 
@@ -313,16 +315,16 @@ func (h *ClientHandler) HandleRequestStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "STATUS_SENT"})
 }
 
-// HandleCancel triggers a Beckn cancel request.
+// HandleCancel asks for a preview of cancelling the whole order.
 //
-//	@Summary		Cancel the whole order (Beckn cancel)
+//	@Summary		Preview cancelling the whole order (Beckn cancel, try true)
 //	@ID				cancelOrder
-//	@Description	Declares the cancellation (reason and every still-active commitment) in the latest contract's contractAttributes.cancellation, checks the offers' cancellation cut-off, sets the status to CANCEL_SENT and sends Beckn cancel via onix-bap; the result arrives via /api/webhook/on_cancel (status CANCELLED). Unlike /cancel-items, reason_code is not checked against the known list. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Description	Declares the cancellation (reason and every still-active commitment) in the latest contract's contractAttributes.cancellation, checks the offers' cancellation cut-off and sends Beckn cancel with context.try true via onix-bap: a preview. The BPP's answer (refund, fees, the cancelled contract) arrives via /api/webhook/on_cancel and is listed by GET /api/v1/previews; nothing is cancelled until POST /api/v1/previews/{id}/accept. The transaction status does not change. Unlike /cancel-items, reason_code is not checked against the known list. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
 //	@Tags			order actions
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body ClientCancelRequest true "Request body"
-//	@Success		200 {object} ActionStatusResponse "Cancel sent (status CANCEL_SENT)."
+//	@Success		200 {object} PreviewSentResponse "Preview asked for."
 //	@Failure		400 {object} ErrorResponse "Request body missing, not JSON, or missing a required field."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Failure		500 {object} ErrorResponse "Transaction/snapshot not found, cancellation not allowed by the offer policy, DB error, or adapter failure."
@@ -334,25 +336,27 @@ func (h *ClientHandler) HandleCancel(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.svc.Cancel(c.Request.Context(), &req); err != nil {
+	id, err := h.svc.Cancel(c.Request.Context(), &req)
+	if err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("cancel failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "CANCEL_SENT"})
+	c.JSON(http.StatusOK, previewSent("cancel", id))
 }
 
-// HandleCancelItems cancels some or all of an order's items: a full cancellation
-// goes out as Beckn cancel, a partial one as Beckn update.
+// HandleCancelItems asks for a preview of cancelling some or all of an
+// order's items: a full cancellation goes out as Beckn cancel, a partial one
+// as Beckn update.
 //
-//	@Summary		Cancel some or all items
+//	@Summary		Preview cancelling some or all items
 //	@ID				cancelItems
-//	@Description	Validates the items against the latest contract (active commitments, quantities, cancellation cut-off, known reason code). If they add up to everything still active it behaves like POST /api/v1/cancel (Beckn cancel, status CANCEL_SENT); otherwise it lowers the quantities (or closes the commitments), declares the partial cancellation and sends Beckn update (status UPDATE_SENT). The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Description	Validates the items against the latest contract (active commitments, quantities, cancellation cut-off, known reason code). If they add up to everything still active it behaves like POST /api/v1/cancel (Beckn cancel); otherwise it lowers the quantities (or closes the commitments), declares the partial cancellation and sends Beckn update. Either goes out with context.try true: a preview, accepted or declined through /api/v1/previews. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
 //	@Tags			order actions
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body ClientCancelItemsRequest true "Request body"
-//	@Success		200 {object} CancelItemsResponse "Cancel or update sent; status says which."
+//	@Success		200 {object} PreviewSentResponse "Preview asked for; action says cancel or update."
 //	@Failure		400 {object} ErrorResponse "Invalid body, or any failure while validating or sending (unknown commitment, too many units, cut-off passed, unknown reason, snapshot missing, adapter failure). All errors are reported as 400."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Security		BearerAuth
@@ -363,25 +367,26 @@ func (h *ClientHandler) HandleCancelItems(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	status, err := h.svc.CancelItems(c.Request.Context(), &req)
+	action, id, err := h.svc.CancelItems(c.Request.Context(), &req)
 	if err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("cancel items failed")
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": status})
+	c.JSON(http.StatusOK, previewSent(action, id))
 }
 
-// HandleReturnItems requests a return of some or all of a delivered order's items.
+// HandleReturnItems asks for a preview of returning some or all of a
+// delivered order's items.
 //
-//	@Summary		Return some or all delivered items
+//	@Summary		Preview returning some or all delivered items
 //	@ID				returnItems
-//	@Description	Checks each item against its offer's return policy (returns allowed, order delivered, still inside the return window counted from delivery), lowers the returned quantities (or closes the commitments), adds a RETURN performance with status Return_Initiated and sends Beckn update via onix-bap (status UPDATE_SENT). The BPP's decision arrives via /api/webhook/on_update. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Description	Checks each item against its offer's return policy (returns allowed, order delivered, still inside the return window counted from delivery), lowers the returned quantities (or closes the commitments), adds a RETURN performance with status Return_Initiated and sends Beckn update with context.try true via onix-bap: a preview. The BPP's decision (Return_Approved with the restocking fee and refund, or Return_Rejected) arrives via /api/webhook/on_update and is accepted or declined through /api/v1/previews. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
 //	@Tags			order actions
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body ClientReturnItemsRequest true "Request body"
-//	@Success		200 {object} ReturnItemsResponse "Update sent."
+//	@Success		200 {object} PreviewSentResponse "Preview asked for."
 //	@Failure		400 {object} ErrorResponse "Invalid body, or any failure while validating or sending (unknown commitment, not returnable, window closed, too many units, adapter failure). All errors are reported as 400."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Security		BearerAuth
@@ -392,25 +397,25 @@ func (h *ClientHandler) HandleReturnItems(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	status, err := h.svc.ReturnItems(c.Request.Context(), &req)
+	id, err := h.svc.ReturnItems(c.Request.Context(), &req)
 	if err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("return items failed")
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": status})
+	c.JSON(http.StatusOK, previewSent("update", id))
 }
 
-// HandleUpdate triggers a Beckn update request.
+// HandleUpdate asks for a preview of a raw contract update.
 //
-//	@Summary		Send a raw contract update (Beckn update)
+//	@Summary		Preview a raw contract update (Beckn update, try true)
 //	@ID				updateOrder
-//	@Description	Sends the given contract as-is as Beckn update via onix-bap and sets the status to UPDATE_SENT. The BPP's answer arrives via /api/webhook/on_update. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Description	Sends the given contract as-is as Beckn update with context.try true via onix-bap: a preview. The BPP's answer arrives via /api/webhook/on_update and is accepted or declined through /api/v1/previews. The transaction status does not change. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
 //	@Tags			order actions
 //	@Accept			json
 //	@Produce		json
 //	@Param			request body ClientUpdateRequest true "Request body"
-//	@Success		200 {object} ActionStatusResponse "Update sent (status UPDATE_SENT)."
+//	@Success		200 {object} PreviewSentResponse "Preview asked for."
 //	@Failure		400 {object} ErrorResponse "Request body missing, not JSON, or missing a required field."
 //	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
 //	@Failure		500 {object} ErrorResponse "Transaction or snapshot not found, database error, or the adapter call failed / returned non-200 (the error text says which)."
@@ -422,12 +427,104 @@ func (h *ClientHandler) HandleUpdate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := h.svc.Update(c.Request.Context(), &req); err != nil {
+	id, err := h.svc.Update(c.Request.Context(), &req)
+	if err != nil {
 		h.lh.WithModule("client_handler").Err().Error(err).Log("update failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": "UPDATE_SENT"})
+	c.JSON(http.StatusOK, previewSent("update", id))
+}
+
+func previewSent(action string, id uuid.UUID) gin.H {
+	return gin.H{"status": "PREVIEW_SENT", "action": action, "preview_id": id.String()}
+}
+
+// HandleListPreviews lists an order's previews still to be dealt with.
+//
+//	@Summary		List an order's open previews
+//	@ID				listPreviews
+//	@Description	The order's cancel / update previews that are waiting for the BPP (SENT), waiting for the buyer (RECEIVED, with the BPP's preview contract) or were refused (FAILED, with the reason), newest first. started_by BPP marks a change the BPP proposed on its own (an on_update with try true). The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Tags			order actions
+//	@Produce		json
+//	@Param			transaction_id query string true "Transaction id" format(uuid)
+//	@Success		200 {object} PreviewListResponse "Open previews."
+//	@Failure		400 {object} ErrorResponse "transaction_id missing or not a UUID."
+//	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
+//	@Failure		500 {object} ErrorResponse "Database error."
+//	@Security		BearerAuth
+//	@Router			/api/v1/previews [get]
+func (h *ClientHandler) HandleListPreviews(c *gin.Context) {
+	txnID, err := uuid.Parse(c.Query("transaction_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "transaction_id must be a UUID"})
+		return
+	}
+	list, err := h.svc.ListPreviews(c.Request.Context(), txnID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"previews": list})
+}
+
+// HandleAcceptPreview commits a preview the buyer accepted.
+//
+//	@Summary		Accept a preview (commit)
+//	@ID				acceptPreview
+//	@Description	Sends the previewed cancel / update again with context.try false and context.requestDigest, the BLAKE2b-512 digest of the preview body as received; the status becomes CANCEL_SENT or UPDATE_SENT and the result arrives via the on_cancel / on_update webhook. If the BPP refuses the commit (e.g. the order changed since the preview), the preview is marked FAILED, the status goes back and the error is returned. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Tags			order actions
+//	@Produce		json
+//	@Param			id path string true "Preview id (preview_id)" format(uuid)
+//	@Success		200 {object} ActionStatusResponse "Commit sent."
+//	@Failure		400 {object} ErrorResponse "Unknown id, or the preview is not waiting for the buyer."
+//	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
+//	@Failure		502 {object} ErrorResponse "The BPP refused the commit or could not be reached."
+//	@Security		BearerAuth
+//	@Router			/api/v1/previews/{id}/accept [post]
+func (h *ClientHandler) HandleAcceptPreview(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id must be a UUID"})
+		return
+	}
+	status, err := h.svc.AcceptPreview(c.Request.Context(), id)
+	if err != nil {
+		h.lh.WithModule("client_handler").Err().Error(err).Log("accept preview failed")
+		code := http.StatusBadGateway
+		if errors.Is(err, ErrPreviewNotReady) || errors.Is(err, pgx.ErrNoRows) {
+			code = http.StatusBadRequest
+		}
+		c.JSON(code, gin.H{"error": nackReason(err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": status})
+}
+
+// HandleDeclinePreview closes a preview without committing it.
+//
+//	@Summary		Decline a preview
+//	@ID				declinePreview
+//	@Description	Marks the preview DECLINED; nothing is sent and the order stays as it is. The bearer token is optional: without one the request is served anonymously; one that fails verification is rejected with 401.
+//	@Tags			order actions
+//	@Produce		json
+//	@Param			id path string true "Preview id (preview_id)" format(uuid)
+//	@Success		200 {object} PreviewDeclinedResponse "Declined."
+//	@Failure		400 {object} ErrorResponse "Unknown id, or the preview was already answered."
+//	@Failure		401 {object} ErrorResponse "A bearer token was sent but failed verification (no token is fine)."
+//	@Security		BearerAuth
+//	@Router			/api/v1/previews/{id}/decline [post]
+func (h *ClientHandler) HandleDeclinePreview(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "id must be a UUID"})
+		return
+	}
+	if err := h.svc.DeclinePreview(c.Request.Context(), id); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"state": "DECLINED"})
 }
 
 // HandleRate submits ratings for a completed order.

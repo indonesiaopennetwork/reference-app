@@ -82,7 +82,9 @@ func (s *Service) RefreshStatus(ctx context.Context, txnID, guestToken string) (
 }
 
 // Cancel sends Beckn cancel for every item still active, with the buyer's
-// reason. The seller's cancellation policy decides (on_cancel).
+// reason. The seller's cancellation policy decides (on_cancel). The buyer
+// confirmed on the order page, which shows no preview, so the cancel preview
+// (context.try true) is committed as soon as it arrives.
 func (s *Service) Cancel(ctx context.Context, txnID, guestToken string, req CancelRequest) (*OrderView, error) {
 	o, err := s.placedOrder(ctx, txnID, guestToken)
 	if err != nil {
@@ -92,7 +94,7 @@ func (s *Service) Cancel(ctx context.Context, txnID, guestToken string, req Canc
 		_, _ = s.pool.Exec(ctx, `UPDATE transactions SET status = 'CANCELLED', updated_at = now() WHERE transaction_id = $1`, o.txnID)
 		return s.Order(ctx, txnID, guestToken)
 	}
-	if err := s.beckn.Cancel(ctx, &clientsvc.ClientCancelRequest{TransactionID: txnID, ReasonCode: req.ReasonCode}); err != nil {
+	if err := s.beckn.CancelConfirmed(ctx, &clientsvc.ClientCancelRequest{TransactionID: txnID, ReasonCode: req.ReasonCode}, 20*time.Second); err != nil {
 		// The seller's cancellation policy is checked before anything is sent.
 		if errors.Is(err, clientsvc.ErrCancelNotAllowed) {
 			return nil, newErr(409, "CANCEL_NOT_ALLOWED", err.Error())

@@ -14,6 +14,9 @@ type BecknContext struct {
 	BppURI        string `json:"bppUri"`
 	TTL           string `json:"ttl,omitempty"`
 	NetworkID     string `json:"networkId"`
+	// Try true marks a preview: the result the BPP would apply, nothing
+	// changed yet (see internal/preview).
+	Try *bool `json:"try,omitempty"`
 }
 
 type OnCancelRequest struct {

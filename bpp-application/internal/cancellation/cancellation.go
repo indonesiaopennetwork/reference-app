@@ -106,6 +106,9 @@ type Result struct {
 	// Closed maps each cancelled commitment ID to its ACTIVE replacement's ID
 	// ("" when nothing of it remains).
 	Closed map[string]string
+	// ContractUpdatedAt is the stored contract's updated_at the result was
+	// worked out from (set by Preview and Execute).
+	ContractUpdatedAt time.Time
 }
 
 // Apply cancels items (all active commitments when items is empty) for req's

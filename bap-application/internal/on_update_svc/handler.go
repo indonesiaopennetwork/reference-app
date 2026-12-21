@@ -2,6 +2,7 @@ package onupdatesvc
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -34,8 +35,13 @@ func NewHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *
 //	@Security
 //	@Router			/api/webhook/on_update [post]
 func (h *Handler) Handle(c *gin.Context) {
+	// The body is kept as received: a preview's digest is over these bytes.
 	var req OnUpdateRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	raw, err := c.GetRawData()
+	if err == nil {
+		err = json.Unmarshal(raw, &req)
+	}
+	if err != nil {
 		h.lh.WithModule("on_update_handler").Err().Error(err).Log("invalid on_update body")
 		c.JSON(http.StatusBadRequest, buildNACK(BecknContext{}, err.Error()))
 		return
@@ -44,7 +50,7 @@ func (h *Handler) Handle(c *gin.Context) {
 		Context: ackCtx(req.Context),
 		Message: ACKMessage{ACK: ACKStatus{Status: "ACK"}},
 	})
-	go func() { h.svc.Process(context.Background(), &req) }()
+	go func() { h.svc.Process(context.Background(), &req, raw) }()
 }
 
 func ackCtx(in BecknContext) BecknContext {

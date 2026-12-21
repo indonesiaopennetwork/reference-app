@@ -2,6 +2,7 @@ package updatesvc
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -9,6 +10,7 @@ import (
 	"github.com/remiges-tech/logharbour/logharbour"
 
 	"github.com/ion/winroom/bpp/internal/config"
+	"github.com/ion/winroom/bpp/internal/preview"
 )
 
 type Handler struct {
@@ -43,6 +45,23 @@ func (h *Handler) Handle(c *gin.Context) {
 	if req.Context.BapURI == "" {
 		c.JSON(http.StatusBadRequest, buildNACK(req.Context, "bapUri required"))
 		return
+	}
+	// A commit must name the preview the buyer accepted; check it before
+	// the ACK so a missing, unknown or stale digest is refused at once.
+	if !preview.IsPreview(req.Context.Try) {
+		if err := h.svc.checkCommit(c.Request.Context(), &req); err != nil {
+			h.lh.WithModule("updatesvc").Warn().Error(err).Log("update commit refused")
+			status, nack := http.StatusBadRequest, buildNACK(req.Context, err.Error())
+			var rej *preview.Rejection
+			if errors.As(err, &rej) {
+				nack.Message.Error = &NACKError{Code: rej.Code, Message: rej.Message}
+			} else {
+				status = http.StatusInternalServerError
+				nack.Message.Error = &NACKError{Code: "NET_INTERNAL_ERROR", Message: err.Error()}
+			}
+			c.JSON(status, nack)
+			return
+		}
 	}
 	c.JSON(http.StatusOK, BecknACK{Context: req.Context, Message: ACKMessage{ACK: ACKStatus{Status: "ACK"}}})
 	go func() { h.svc.Process(context.Background(), &req) }()

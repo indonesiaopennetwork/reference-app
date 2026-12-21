@@ -1741,15 +1741,151 @@ const ACTION_LABELS = {
   reconcile: { icon: '🏦', label: 'Seller Settlement', color: 'text-emerald-400' },
 };
 
+// What a preview (the BPP's on_cancel / on_update with try true) would change,
+// compared with the order as it is: the refund this change adds, any new fee,
+// the new total and, for a return, the seller's decision.
+function previewSummary(previewContract, current) {
+  const next = parseContractDetail(previewContract);
+  if (!next) return null;
+  const sum = list => (list || []).reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const feeIds = new Set((current?.fees || []).map(f => f.id));
+  const known = new Set((current?.returns || []).map(r => `${r.id}:${r.code}`));
+  return {
+    refund: Math.max(0, sum(next.refunds) - sum(current?.refunds)),
+    fees: next.fees.filter(f => !feeIds.has(f.id)),
+    total: next.price,
+    currency: next.currency,
+    cancelsAll: next.statusCode === 'CANCELLED',
+    returnOutcome: next.returns.find(r => !known.has(`${r.id}:${r.code}`)),
+  };
+}
+
+// An order's open previews (cancel / partial cancel / return / a change the
+// seller proposes): the seller's answer -- refund, fees, new total -- with
+// Confirm and Keep order. Nothing changes on the order until Confirm (the
+// BAP then commits with the preview's digest). previewKey reloads the list;
+// onOpenChange says whether one is open; onCommitted runs after a commit.
+function ChangePreviews({ txnId, order, previewKey, onOpenChange, onCommitted }) {
+  const { t } = useI18n();
+  const [list, setList] = useState([]);
+  const [tick, setTick] = useState(0);
+  const [busy, setBusy] = useState(null);
+  useEffect(() => {
+    let live = true;
+    apiFetch(`/previews?transaction_id=${encodeURIComponent(txnId)}`)
+      .then(r => r.ok ? r.json() : { previews: [] })
+      .then(d => { if (live) setList(d.previews || []); })
+      .catch(() => { });
+    return () => { live = false; };
+  }, [txnId, previewKey, tick]);
+  useEffect(() => { onOpenChange?.(list.length > 0); }, [list.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Waiting for the seller's answer: check again shortly.
+  useEffect(() => {
+    if (!list.some(p => p.state === 'SENT')) return;
+    const timer = setTimeout(() => setTick(k => k + 1), 1500);
+    return () => clearTimeout(timer);
+  }, [list]);
+
+  const answer = async (p, how) => {
+    setBusy(p.id);
+    try {
+      const r = await apiFetch(`/previews/${p.id}/${how}`, { method: 'POST' });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      if (how === 'accept') onCommitted?.();
+    } catch (e) {
+      alert(t('The seller did not accept it: {error}', { error: e.message }));
+    } finally {
+      setBusy(null);
+      setTick(k => k + 1);
+    }
+  };
+
+  if (!list.length) return null;
+  return (
+    <div className="divide-y divide-white/[0.06] border-b border-white/[0.06]">
+      {list.map(p => {
+        const age = (Date.now() - new Date(p.created_at).getTime()) / 1000;
+        const sum = p.preview_contract ? previewSummary(p.preview_contract, order) : null;
+        const isReturn = !!sum?.returnOutcome;
+        const title = p.started_by === 'BPP' ? t('The seller proposes a change')
+          : p.action === 'cancel' ? t('Cancellation quote')
+          : isReturn ? t('Return quote') : t('Change quote');
+        if (p.state === 'SENT') {
+          return (
+            <div key={p.id} className="px-4 py-3 text-xs flex items-center gap-2 text-amber-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span className="flex-1">{age > 30 ? t('The seller has not answered yet.') : t('Asking the seller for the refund and fees…')}</span>
+              {age > 30 && <button onClick={() => answer(p, 'decline')} disabled={busy === p.id}
+                className="px-2 py-1 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5">{t('Dismiss')}</button>}
+            </div>
+          );
+        }
+        if (p.state === 'FAILED') {
+          return (
+            <div key={p.id} className="px-4 py-3 text-xs flex items-start gap-2 text-rose-300">
+              <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              <span className="flex-1">{title}: {p.error || t('the seller refused it')}</span>
+              <button onClick={() => answer(p, 'decline')} disabled={busy === p.id}
+                className="px-2 py-1 rounded-lg border border-white/10 text-slate-300 hover:bg-white/5">{t('Dismiss')}</button>
+            </div>
+          );
+        }
+        const rejected = sum?.returnOutcome?.code === 'Return_Rejected';
+        return (
+          <div key={p.id} className="px-4 py-3 space-y-2" style={{ background: 'rgba(245,158,11,0.05)' }}>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-amber-300">{title}</p>
+            {sum && (
+              <div className="space-y-1 text-xs">
+                {rejected && (
+                  <p className="text-rose-300">{t('The seller rejects this return')}{sum.returnOutcome.reason ? ` — ${sum.returnOutcome.reason}` : ''}</p>
+                )}
+                {sum.fees.map(f => (
+                  <div key={f.id} className="flex justify-between"><span className="text-slate-400">{f.title}</span>
+                    <span className="text-amber-400">{fmtIDR(f.amount, sum.currency)}</span></div>
+                ))}
+                {!rejected && (
+                  <div className="flex justify-between"><span className="text-slate-400">{t('You get back')}</span>
+                    <span className="text-emerald-400 font-semibold">{fmtIDR(sum.refund, sum.currency)}</span></div>
+                )}
+                {!sum.cancelsAll && sum.total != null && (
+                  <div className="flex justify-between"><span className="text-slate-400">{t('New order total')}</span>
+                    <span className="text-slate-200">{fmtIDR(sum.total, sum.currency)}</span></div>
+                )}
+                {sum.cancelsAll && <p className="text-slate-400">{t('The whole order will be cancelled.')}</p>}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={() => answer(p, 'decline')} disabled={!!busy}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-300 border border-white/10 hover:bg-white/5 disabled:opacity-50">
+                {p.started_by === 'BPP' ? t('Decline') : t('Keep order as is')}
+              </button>
+              {!rejected && (
+                <button onClick={() => answer(p, 'accept')} disabled={!!busy}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-amber-600 hover:bg-amber-500 disabled:opacity-50">
+                  {busy === p.id ? t('Sending…') : p.started_by === 'BPP' ? t('Accept') : t('Confirm')}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // Items of a confirmed order with per-item cancellation: pick a quantity and
 // cancel it, or cancel the whole order. Cancelling everything still active
 // goes out as Beckn cancel, anything less as a partial-cancellation update --
-// the BAP decides (/cancel-items). onChanged is called once a request is sent.
+// the BAP decides (/cancel-items). Either is first a preview: the seller's
+// refund and fees show in ChangePreviews, and nothing happens until the
+// buyer confirms there. onChanged is called once a change is committed.
 function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
   const { t } = useI18n();
   const [cancelQty, setCancelQty] = useState({});   // commitmentId → units to cancel / return
   const [cancelling, setCancelling] = useState(null); // commitmentId | 'ALL' | null
   const [cancelReason, setCancelReason] = useState('');
+  const [previewKey, setPreviewKey] = useState(0);
+  const [previewOpen, setPreviewOpen] = useState(false);
   // Delivered orders switch from cancellation to returns (offer return policy).
   const delivered = stageRank(order.fulfillmentStatus) >= 3;
 
@@ -1765,14 +1901,15 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
   const returnOpen = txnStatus === 'CONFIRMED' || txnStatus === 'COMPLETE';
   const canReturn = delivered && returnOpen && returnable.length > 0;
 
+  // Both ask the seller for a preview first (refund, fees); the buyer
+  // confirms or keeps the order in ChangePreviews.
   const returnItems = async (items, key) => {
-    if (!window.confirm(key === 'ALL' ? t('Return all items?') : t('Return the selected quantity of this item?'))) return;
     setCancelling(key);
     try {
       const r = await apiFetch('/return-items', { method: 'POST', body: JSON.stringify({ transaction_id: txnId, items }) });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
       setCancelQty({});
-      onChanged?.();
+      setPreviewKey(k => k + 1);
     } catch (e) {
       alert(t('Return failed: {error}', { error: e.message }));
     } finally {
@@ -1782,8 +1919,6 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
 
   const cancelItems = async (items, key) => {
     if (!cancelReason) { alert(t('Please choose a reason for cancelling.')); return; }
-    const whole = key === 'ALL';
-    if (!window.confirm(whole ? t('Cancel the entire order?') : t('Cancel the selected quantity of this item?'))) return;
     setCancelling(key);
     try {
       const r = await apiFetch('/cancel-items', {
@@ -1792,7 +1927,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
       setCancelQty({});
-      onChanged?.();
+      setPreviewKey(k => k + 1);
     } catch (e) {
       alert(t('Cancel failed: {error}', { error: e.message }));
     } finally {
@@ -1809,6 +1944,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
           <span className="ml-auto flex items-center gap-1 text-[10px] text-amber-400"><Loader2 className="w-3 h-3 animate-spin" /> {t('Updating…')}</span>
         )}
       </div>
+      <ChangePreviews txnId={txnId} order={order} previewKey={previewKey} onOpenChange={setPreviewOpen} onCommitted={onChanged} />
       <div className="divide-y divide-white/[0.04]">
         {keyedRows(order.items, item => item.id).map(([key, item]) => {
           const q = Math.min(cancelQty[item.id] ?? 1, item.qty);
@@ -1856,7 +1992,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
                           onClick={() => setCancelQty(m => ({ ...m, [item.id]: q + 1 }))}><Plus className="w-3 h-3" /></button>
                       </div>
                     )}
-                    <button disabled={!!cancelling}
+                    <button disabled={!!cancelling || previewOpen}
                       onClick={() => returnItems([{ commitment_id: item.id, quantity: q }], item.id)}
                       className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-purple-300 border border-purple-500/30 hover:bg-purple-500/10 disabled:opacity-50">
                       {cancelling === item.id ? t('Requesting…') : item.qty > 1 ? t('Return {n}', { n: q }) : t('Return item')}
@@ -1875,7 +2011,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
                         onClick={() => setCancelQty(m => ({ ...m, [item.id]: q + 1 }))}><Plus className="w-3 h-3" /></button>
                     </div>
                   )}
-                  <button disabled={!!cancelling}
+                  <button disabled={!!cancelling || previewOpen}
                     onClick={() => cancelItems([{ commitment_id: item.id, quantity: q }], item.id)}
                     className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-300 border border-rose-500/30 hover:bg-rose-500/10 disabled:opacity-50">
                     {cancelling === item.id ? t('Cancelling…') : item.qty > 1 ? t('Cancel {n}', { n: q }) : t('Cancel item')}
@@ -1889,7 +2025,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
       {canCancel && (
         <div className="px-4 py-2.5 border-t border-white/[0.06] flex flex-wrap items-center justify-end gap-2">
           <CancelReasonSelect value={cancelReason} onChange={setCancelReason} allowedLists={cancellable.map(it => it.allowedReasons)} />
-          {cancellable.length === activeItems.length && <button disabled={!!cancelling}
+          {cancellable.length === activeItems.length && <button disabled={!!cancelling || previewOpen}
             onClick={() => cancelItems(activeItems.map(it => ({ commitment_id: it.id, quantity: it.qty })), 'ALL')}
             className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 disabled:opacity-50">
             {cancelling === 'ALL' ? t('Cancelling…') : t('Cancel entire order')}
@@ -1898,7 +2034,7 @@ function OrderItemsCard({ txnId, order, txnStatus, deliveredAt, onChanged }) {
       )}
       {canReturn && returnable.length === activeItems.length && activeItems.length > 1 && (
         <div className="px-4 py-2.5 border-t border-white/[0.06] flex justify-end">
-          <button disabled={!!cancelling}
+          <button disabled={!!cancelling || previewOpen}
             onClick={() => returnItems(activeItems.map(it => ({ commitment_id: it.id, quantity: it.qty })), 'ALL')}
             className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-500 disabled:opacity-50">
             {cancelling === 'ALL' ? t('Requesting…') : t('Return all items')}

@@ -60,43 +60,20 @@ func normalizeSettlementBasis(c map[string]any) map[string]any {
 	return c
 }
 
+// Preview works out what Execute would do -- the resulting contract, fee and
+// refund -- and saves nothing (a request with context.try true). The result's
+// ContractUpdatedAt is the contract's updated_at it was worked out from.
+func Preview(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, items []Item, req Request) (*Result, error) {
+	_, res, err := prepare(ctx, pool, bppID, txID, items, req)
+	return res, err
+}
+
 // Execute cancels items (everything when empty) for req's reason on the
 // transaction's ACTIVE contract and persists the outcome in one transaction: the new contract
 // state (contract_attributes, and status CANCELLED when full), the refund
 // settlement, and the stock returned by the cancelled units.
 func Execute(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, items []Item, req Request) (*Result, error) {
-	row, err := dbsqlc.New(pool).GetActiveContractByTxnID(ctx, dbsqlc.GetActiveContractByTxnIDParams{TransactionID: txID, BppID: bppID})
-	if err != nil {
-		return nil, fmt.Errorf("contract not found: %w", err)
-	}
-	// A delivered contract may already be COMPLETE (its settlement basis
-	// event has passed); it can still be returned.
-	if row.Status != dbsqlc.ContractStatusACTIVE && !(req.Return && row.Status == dbsqlc.ContractStatusCOMPLETE) {
-		return nil, fmt.Errorf("%w (status %s)", ErrNotActive, row.Status)
-	}
-	contract, err := LatestContract(ctx, pool, txID, row.ContractAttributes)
-	if err != nil {
-		return nil, err
-	}
-	contract["id"] = row.ID.String()
-	contract["status"] = map[string]any{"code": string(row.Status)}
-
-	// The seller's dashboard records fulfillment progress in
-	// contract_performances; check the cutoff against the furthest stage.
-	if rows, err := pool.Query(ctx, `SELECT status_code FROM contract_performances WHERE contract_id = $1`, row.ID); err == nil {
-		for rows.Next() {
-			var code string
-			if rows.Scan(&code) == nil && StageRank(code) > StageRank(req.FulfillmentStatus) {
-				req.FulfillmentStatus = code
-			}
-		}
-		rows.Close()
-	}
-
-	if req.Return {
-		req.DeliveredAt = deliveredAt(ctx, pool, row.ID)
-	}
-	res, err := Apply(contract, items, req, time.Now())
+	row, res, err := prepare(ctx, pool, bppID, txID, items, req)
 	if err != nil {
 		return nil, err
 	}
@@ -176,6 +153,47 @@ func Execute(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UU
 	return res, nil
 }
 
+// prepare loads the contract and applies the change to a copy of it.
+func prepare(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, items []Item, req Request) (dbsqlc.GetActiveContractByTxnIDRow, *Result, error) {
+	row, err := dbsqlc.New(pool).GetActiveContractByTxnID(ctx, dbsqlc.GetActiveContractByTxnIDParams{TransactionID: txID, BppID: bppID})
+	if err != nil {
+		return row, nil, fmt.Errorf("contract not found: %w", err)
+	}
+	// A delivered contract may already be COMPLETE (its settlement basis
+	// event has passed); it can still be returned.
+	if row.Status != dbsqlc.ContractStatusACTIVE && !(req.Return && row.Status == dbsqlc.ContractStatusCOMPLETE) {
+		return row, nil, fmt.Errorf("%w (status %s)", ErrNotActive, row.Status)
+	}
+	contract, err := LatestContract(ctx, pool, txID, row.ContractAttributes)
+	if err != nil {
+		return row, nil, err
+	}
+	contract["id"] = row.ID.String()
+	contract["status"] = map[string]any{"code": string(row.Status)}
+
+	// The seller's dashboard records fulfillment progress in
+	// contract_performances; check the cutoff against the furthest stage.
+	if rows, err := pool.Query(ctx, `SELECT status_code FROM contract_performances WHERE contract_id = $1`, row.ID); err == nil {
+		for rows.Next() {
+			var code string
+			if rows.Scan(&code) == nil && StageRank(code) > StageRank(req.FulfillmentStatus) {
+				req.FulfillmentStatus = code
+			}
+		}
+		rows.Close()
+	}
+
+	if req.Return {
+		req.DeliveredAt = deliveredAt(ctx, pool, row.ID)
+	}
+	res, err := Apply(contract, items, req, time.Now())
+	if err != nil {
+		return row, nil, err
+	}
+	res.ContractUpdatedAt = row.UpdatedAt.Time
+	return row, res, nil
+}
+
 func commitmentByID(contract map[string]any, id string) map[string]any {
 	for _, cm := range slice(contract["commitments"]) {
 		if m := asMap(cm); str(m["id"]) == id {
@@ -200,20 +218,38 @@ func deliveredAt(ctx context.Context, pool *pgxpool.Pool, contractID uuid.UUID) 
 // latest state (the RETURN performance as Return_Rejected, with the reason)
 // and returns that contract for on_update.
 func StoreRejectedReturn(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, perf map[string]any, reason string) (map[string]any, error) {
-	row, err := dbsqlc.New(pool).GetActiveContractByTxnID(ctx, dbsqlc.GetActiveContractByTxnIDParams{TransactionID: txID, BppID: bppID})
-	if err != nil {
-		return nil, fmt.Errorf("contract not found: %w", err)
-	}
-	stored, err := LatestContract(ctx, pool, txID, row.ContractAttributes)
+	c, row, err := rejectedReturn(ctx, pool, bppID, txID, perf, reason)
 	if err != nil {
 		return nil, err
 	}
-	stored["id"] = row.ID.String()
-	stored["status"] = map[string]any{"code": string(row.Status)}
-	c := RejectReturn(stored, perf, reason)
 	b, _ := json.Marshal(c)
 	if _, err := pool.Exec(ctx, `UPDATE contracts SET contract_attributes = $1, updated_at = NOW() WHERE id = $2 AND bpp_id = $3`, b, row.ID, bppID); err != nil {
 		return nil, fmt.Errorf("store rejected return: %w", err)
 	}
 	return c, nil
+}
+
+// PreviewRejectedReturn is StoreRejectedReturn without saving anything (a
+// preview, context.try true); it also returns the stored contract's
+// updated_at the answer was worked out from.
+func PreviewRejectedReturn(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, perf map[string]any, reason string) (map[string]any, time.Time, error) {
+	c, row, err := rejectedReturn(ctx, pool, bppID, txID, perf, reason)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return c, row.UpdatedAt.Time, nil
+}
+
+func rejectedReturn(ctx context.Context, pool *pgxpool.Pool, bppID string, txID uuid.UUID, perf map[string]any, reason string) (map[string]any, dbsqlc.GetActiveContractByTxnIDRow, error) {
+	row, err := dbsqlc.New(pool).GetActiveContractByTxnID(ctx, dbsqlc.GetActiveContractByTxnIDParams{TransactionID: txID, BppID: bppID})
+	if err != nil {
+		return nil, row, fmt.Errorf("contract not found: %w", err)
+	}
+	stored, err := LatestContract(ctx, pool, txID, row.ContractAttributes)
+	if err != nil {
+		return nil, row, err
+	}
+	stored["id"] = row.ID.String()
+	stored["status"] = map[string]any{"code": string(row.Status)}
+	return RejectReturn(stored, perf, reason), row, nil
 }

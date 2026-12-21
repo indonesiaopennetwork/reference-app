@@ -3,6 +3,8 @@ package clientsvc
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/ion/winroom/bap/internal/preview"
 )
 
 // SelectItem represents a single line in a select request.
@@ -123,6 +125,11 @@ type BecknContext struct {
 	BppURI        string `json:"bppUri,omitempty"`
 	TTL           string `json:"ttl,omitempty" example:"PT30S"`
 	NetworkID     string `json:"networkId"`
+	// Try, on cancel and update only: true asks for a preview, false
+	// commits (see previews.go).
+	Try *bool `json:"try,omitempty"`
+	// RequestDigest, on a commit, is the digest of the preview the buyer accepted.
+	RequestDigest *preview.RequestDigest `json:"requestDigest,omitempty"`
 }
 
 // ClientDiscoverRequest — carries the optional free-text search term from the frontend.

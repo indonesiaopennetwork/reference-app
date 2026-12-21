@@ -1170,21 +1170,16 @@ func (s *ClientService) RequestStatus(ctx context.Context, req *ClientRequestSta
 	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "status", txnID, msgID, s.cfg.NetworkID, becknReq)
 }
 
-// Cancel sends a Beckn cancel request for an active transaction.
-func (s *ClientService) Cancel(ctx context.Context, req *ClientCancelRequest) error {
+// Cancel asks the BPP for a preview of cancelling everything still active
+// (Beckn cancel with context.try true) and returns the preview's id. Nothing
+// is cancelled until the buyer accepts the preview (AcceptPreview).
+func (s *ClientService) Cancel(ctx context.Context, req *ClientCancelRequest) (uuid.UUID, error) {
 	txnID, _ := uuid.Parse(req.TransactionID)
-	msgID := uuid.New()
 	q := dbsqlc.New(s.pool)
-
-	txn, err := q.GetTransaction(ctx, txnID)
-	if err != nil {
-		return fmt.Errorf("transaction %s not found: %w", req.TransactionID, err)
-	}
-	bppID, bppURI := s.resolveBPP(txn)
 
 	snapshot, err := q.GetLatestContractSnapshot(ctx, txnID)
 	if err != nil {
-		return fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
+		return uuid.Nil, fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
 	}
 
 	// Extract the full contract from the snapshot so the adapter gets
@@ -1207,7 +1202,7 @@ func (s *ClientService) Cancel(ctx context.Context, req *ClientCancelRequest) er
 	// contractAttributes.cancellation): every still-active commitment.
 	var contract map[string]interface{}
 	if err := json.Unmarshal(contractPayload, &contract); err != nil || contract == nil {
-		return fmt.Errorf("parse contract snapshot: %v", err)
+		return uuid.Nil, fmt.Errorf("parse contract snapshot: %v", err)
 	}
 	var activeIDs []string
 	for _, raw := range asSlice(contract["commitments"]) {
@@ -1216,47 +1211,36 @@ func (s *ClientService) Cancel(ctx context.Context, req *ClientCancelRequest) er
 		}
 	}
 	if err := checkCancellationCutoff(contract, activeIDs); err != nil {
-		return err
+		return uuid.Nil, err
 	}
 	setCancellation(contract, req.ReasonCode, activeIDs)
 	settlement.CurrentContext(contract) // an order stored before Release 2 goes out as IONPayment
 
-	msgJSON, _ := json.Marshal(map[string]interface{}{"contract": contract})
-	becknReq := BecknRequest{
-		Context: s.newContext("cancel", req.TransactionID, msgID.String(), bppID, bppURI),
-		Message: json.RawMessage(msgJSON),
-	}
-	err = q.UpsertTransaction(ctx, dbsqlc.UpsertTransactionParams{
-		TransactionID: txnID,
-		BapID:         s.cfg.BapID,
-		NetworkID:     &s.cfg.NetworkID,
-		BppID:         &bppID,
-		BppUri:        &bppURI,
-		Status:        dbsqlc.TransactionStatusCANCELSENT,
-	})
+	contractJSON, err := json.Marshal(contract)
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
-	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "cancel", txnID, msgID, s.cfg.NetworkID, becknReq)
+	return s.sendPreview(ctx, txnID, "cancel", contractJSON)
 }
 
 // CancelItems cancels the requested units of a confirmed order. When they add
 // up to everything still active it sends /cancel; otherwise it sends /update
 // with the latest contract, each chosen commitment's quantity lowered by the
 // cancelled units (or its status CLOSED when all of it goes) -- the BPP turns
-// that difference into a partial cancellation. Returns the new transaction status.
-func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsRequest) (string, error) {
+// that difference into a partial cancellation. Either goes out as a preview
+// (context.try true); returns the action and the preview's id.
+func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsRequest) (string, uuid.UUID, error) {
 	txnID, err := uuid.Parse(req.TransactionID)
 	if err != nil {
-		return "", fmt.Errorf("invalid transaction_id: %w", err)
+		return "", uuid.Nil, fmt.Errorf("invalid transaction_id: %w", err)
 	}
 	snapshot, err := dbsqlc.New(s.pool).GetLatestContractSnapshot(ctx, txnID)
 	if err != nil {
-		return "", fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
+		return "", uuid.Nil, fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
 	}
 	var contract map[string]interface{}
 	if err := json.Unmarshal(unwrapContract(snapshot.Contract), &contract); err != nil || contract == nil {
-		return "", fmt.Errorf("parse contract snapshot: %v", err)
+		return "", uuid.Nil, fmt.Errorf("parse contract snapshot: %v", err)
 	}
 
 	active := map[string]map[string]interface{}{}
@@ -1271,7 +1255,7 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 	for _, it := range req.Items {
 		cm, ok := active[it.CommitmentID]
 		if !ok {
-			return "", fmt.Errorf("commitment %q is not an active item of this order", it.CommitmentID)
+			return "", uuid.Nil, fmt.Errorf("commitment %q is not an active item of this order", it.CommitmentID)
 		}
 		have := commitmentQuantity(cm)
 		q := it.Quantity
@@ -1279,7 +1263,7 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 			q = have
 		}
 		if cancelQty[it.CommitmentID]+q > have {
-			return "", fmt.Errorf("cannot cancel %v of %q: only %v ordered", q, it.CommitmentID, have)
+			return "", uuid.Nil, fmt.Errorf("cannot cancel %v of %q: only %v ordered", q, it.CommitmentID, have)
 		}
 		cancelQty[it.CommitmentID] += q
 	}
@@ -1289,7 +1273,7 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 		chosen = append(chosen, id)
 	}
 	if err := checkCancellationCutoff(contract, chosen); err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
 
 	full := true
@@ -1300,13 +1284,11 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 		}
 	}
 	if _, ok := cancellationReasons[req.ReasonCode]; !ok {
-		return "", fmt.Errorf("unknown cancellation reason %q", req.ReasonCode)
+		return "", uuid.Nil, fmt.Errorf("unknown cancellation reason %q", req.ReasonCode)
 	}
 	if full {
-		if err := s.Cancel(ctx, &ClientCancelRequest{TransactionID: req.TransactionID, ReasonCode: req.ReasonCode}); err != nil {
-			return "", err
-		}
-		return string(dbsqlc.TransactionStatusCANCELSENT), nil
+		id, err := s.Cancel(ctx, &ClientCancelRequest{TransactionID: req.TransactionID, ReasonCode: req.ReasonCode})
+		return "cancel", id, err
 	}
 
 	var cancelledIDs []string
@@ -1323,12 +1305,10 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 	setCancellation(contract, req.ReasonCode, cancelledIDs)
 	contractJSON, err := json.Marshal(contract)
 	if err != nil {
-		return "", err
+		return "", uuid.Nil, err
 	}
-	if err := s.Update(ctx, &ClientUpdateRequest{TransactionID: req.TransactionID, Contract: contractJSON}); err != nil {
-		return "", err
-	}
-	return string(dbsqlc.TransactionStatusUPDATESENT), nil
+	id, err := s.Update(ctx, &ClientUpdateRequest{TransactionID: req.TransactionID, Contract: contractJSON})
+	return "update", id, err
 }
 
 // ReturnItems requests a return of the given units of a delivered order: it
@@ -1337,19 +1317,20 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 // contract, the returned quantities lowered (or CLOSED when all of an item
 // goes back) and a new RETURN performance (Return_Initiated). The BPP applies
 // the same policy and answers Return_Approved -- with the restocking fee and
-// refund -- or Return_Rejected.
-func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsRequest) (string, error) {
+// refund -- or Return_Rejected. It goes out as a preview (context.try true);
+// returns the preview's id.
+func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsRequest) (uuid.UUID, error) {
 	txnID, err := uuid.Parse(req.TransactionID)
 	if err != nil {
-		return "", fmt.Errorf("invalid transaction_id: %w", err)
+		return uuid.Nil, fmt.Errorf("invalid transaction_id: %w", err)
 	}
 	snapshot, err := dbsqlc.New(s.pool).GetLatestContractSnapshot(ctx, txnID)
 	if err != nil {
-		return "", fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
+		return uuid.Nil, fmt.Errorf("no snapshot for txn %s: %w", txnID, err)
 	}
 	var contract map[string]interface{}
 	if err := json.Unmarshal(unwrapContract(snapshot.Contract), &contract); err != nil || contract == nil {
-		return "", fmt.Errorf("parse contract snapshot: %v", err)
+		return uuid.Nil, fmt.Errorf("parse contract snapshot: %v", err)
 	}
 
 	stage, _ := fulfillmentStage(contract)
@@ -1364,10 +1345,10 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 	for _, it := range req.Items {
 		cm, ok := active[it.CommitmentID]
 		if !ok {
-			return "", fmt.Errorf("commitment %q is not an active item of this order", it.CommitmentID)
+			return uuid.Nil, fmt.Errorf("commitment %q is not an active item of this order", it.CommitmentID)
 		}
 		if err := returnBlocked(cm, stage, delivered, time.Now()); err != nil {
-			return "", fmt.Errorf("%s cannot be returned: %v", it.CommitmentID, err)
+			return uuid.Nil, fmt.Errorf("%s cannot be returned: %v", it.CommitmentID, err)
 		}
 		have := commitmentQuantity(cm)
 		q := it.Quantity
@@ -1375,7 +1356,7 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 			q = have
 		}
 		if returnQty[it.CommitmentID]+q > have {
-			return "", fmt.Errorf("cannot return %v of %q: only %v ordered", q, it.CommitmentID, have)
+			return uuid.Nil, fmt.Errorf("cannot return %v of %q: only %v ordered", q, it.CommitmentID, have)
 		}
 		returnQty[it.CommitmentID] += q
 	}
@@ -1416,12 +1397,9 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 
 	contractJSON, err := json.Marshal(contract)
 	if err != nil {
-		return "", err
+		return uuid.Nil, err
 	}
-	if err := s.Update(ctx, &ClientUpdateRequest{TransactionID: req.TransactionID, Contract: contractJSON}); err != nil {
-		return "", err
-	}
-	return string(dbsqlc.TransactionStatusUPDATESENT), nil
+	return s.Update(ctx, &ClientUpdateRequest{TransactionID: req.TransactionID, Contract: contractJSON})
 }
 
 // deliveredAt is when this BAP first saw the order as Delivered (the earliest
@@ -1670,35 +1648,15 @@ func asObj(v interface{}) map[string]interface{} { m, _ := v.(map[string]interfa
 func asSlice(v interface{}) []interface{}        { s, _ := v.([]interface{}); return s }
 func asStr(v interface{}) string                 { s, _ := v.(string); return s }
 
-// Update sends a Beckn update request with partial contract changes.
-func (s *ClientService) Update(ctx context.Context, req *ClientUpdateRequest) error {
-	txnID, _ := uuid.Parse(req.TransactionID)
-	msgID := uuid.New()
-	q := dbsqlc.New(s.pool)
-
-	txn, err := q.GetTransaction(ctx, txnID)
+// Update asks the BPP for a preview of the given contract as an update
+// (Beckn update with context.try true) and returns the preview's id. Nothing
+// changes until the buyer accepts the preview (AcceptPreview).
+func (s *ClientService) Update(ctx context.Context, req *ClientUpdateRequest) (uuid.UUID, error) {
+	txnID, err := uuid.Parse(req.TransactionID)
 	if err != nil {
-		return fmt.Errorf("transaction %s not found: %w", req.TransactionID, err)
+		return uuid.Nil, fmt.Errorf("invalid transaction_id: %w", err)
 	}
-	bppID, bppURI := s.resolveBPP(txn)
-
-	msgJSON, _ := json.Marshal(map[string]interface{}{"contract": currentPayment(req.Contract)})
-	becknReq := BecknRequest{
-		Context: s.newContext("update", req.TransactionID, msgID.String(), bppID, bppURI),
-		Message: json.RawMessage(msgJSON),
-	}
-	err = q.UpsertTransaction(ctx, dbsqlc.UpsertTransactionParams{
-		TransactionID: txnID,
-		BapID:         s.cfg.BapID,
-		NetworkID:     &s.cfg.NetworkID,
-		BppID:         &bppID,
-		BppUri:        &bppURI,
-		Status:        dbsqlc.TransactionStatusUPDATESENT,
-	})
-	if err != nil {
-		return err
-	}
-	return s.sendToBPP(ctx, s.cfg.BapCallerURL, "update", txnID, msgID, s.cfg.NetworkID, becknReq)
+	return s.sendPreview(ctx, txnID, "update", currentPayment(req.Contract))
 }
 
 // currentPayment is a contract (JSON) with its payment in the Release 2

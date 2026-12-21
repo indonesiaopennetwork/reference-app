@@ -20,6 +20,7 @@ import (
 	"github.com/ion/winroom/bpp/internal/cancellation"
 	"github.com/ion/winroom/bpp/internal/config"
 	"github.com/ion/winroom/bpp/internal/httpclient"
+	"github.com/ion/winroom/bpp/internal/preview"
 )
 
 type Service struct {
@@ -37,6 +38,12 @@ func NewService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *
 // commitment CLOSED, price consideration CANCELLED, cancellation fee and
 // refund settlement added, stock restored) and fires on_cancel to the BAP.
 // Partial cancellations arrive as /update instead (see updatesvc).
+//
+// With context.try true it is a preview: the same result is worked out and
+// sent in on_cancel with try true, nothing is saved, and the digest of the
+// on_cancel body is recorded for the commit (see internal/preview). A commit
+// reaches Process only once the handler has checked its requestDigest.
+// on_cancel carries the request's messageId and repeats its try.
 // Both the inbound cancel and the outbound on_cancel are written to beckn_message_log.
 func (s *Service) Process(ctx context.Context, req *CancelRequest) {
 	start := time.Now()
@@ -45,11 +52,16 @@ func (s *Service) Process(ctx context.Context, req *CancelRequest) {
 	txID, txErr := uuid.Parse(req.Context.TransactionID)
 	inboundMsgID, _ := uuid.Parse(req.Context.MessageID)
 	reqJSON, _ := json.Marshal(req)
+	try := preview.IsPreview(req.Context.Try)
 
 	var res *cancellation.Result
 	err := txErr
 	if err != nil {
 		err = fmt.Errorf("invalid transactionId: %w", err)
+	} else if try {
+		if res, err = cancellation.Preview(ctx, s.pool, s.cfg.BppID, txID, nil, s.cancelRequest(req)); err != nil {
+			err = fmt.Errorf("cancel preview failed: %w", err)
+		}
 	} else if res, err = cancellation.Execute(ctx, s.pool, s.cfg.BppID, txID, nil, s.cancelRequest(req)); err != nil {
 		err = fmt.Errorf("cancel failed: %w", err)
 	}
@@ -82,7 +94,11 @@ func (s *Service) Process(ctx context.Context, req *CancelRequest) {
 
 	contractJSON, _ := json.Marshal(res.Contract)
 
-	outMsgID := uuid.New()
+	// The callback answers the request: same messageId, same try.
+	outMsgID := inboundMsgID
+	if outMsgID == uuid.Nil {
+		outMsgID = uuid.New()
+	}
 	onCancelReq := OnCancelRequest{
 		Context: BecknContext{
 			Version:       req.Context.Version,
@@ -96,11 +112,49 @@ func (s *Service) Process(ctx context.Context, req *CancelRequest) {
 			BppURI:        req.Context.BppURI,
 			TTL:           req.Context.TTL,
 			NetworkID:     req.Context.NetworkID,
+			Try:           &try,
 		},
 		Message: OnCancelMessage{Contract: contractJSON},
 	}
+	body, _ := json.Marshal(onCancelReq)
+	if try {
+		if err := preview.Save(ctx, s.pool, txID, "cancel", outMsgID.String(), preview.Digest(body), req.Message.Contract, res.ContractUpdatedAt); err != nil {
+			s.lh.WithModule("cancelsvc").Err().Error(err).Log("record cancel preview failed")
+			return
+		}
+	}
 
-	s.callOnCancel(ctx, txID, outMsgID, req.Context.BapURI, onCancelReq)
+	s.callOnCancel(ctx, txID, outMsgID, req.Context.BapURI, onCancelReq, body)
+}
+
+// checkCommit checks a commit's requestDigest (internal/preview.Commit) and
+// uses the preview up; a refused commit is logged as a NACKed INBOUND cancel.
+func (s *Service) checkCommit(ctx context.Context, req *CancelRequest) error {
+	txID, err := uuid.Parse(req.Context.TransactionID)
+	if err != nil {
+		return &preview.Rejection{Code: "CTX_INVALID_FIELD", Message: "invalid transactionId"}
+	}
+	err = preview.Commit(ctx, s.pool, s.cfg.BppID, txID, "cancel", req.Context.RequestDigest, req.Message.Contract)
+	if err != nil {
+		msgID, _ := uuid.Parse(req.Context.MessageID)
+		reqJSON, _ := json.Marshal(req)
+		s.writeMessageLog(ctx, dbsqlc.InsertMessageLogParams{
+			TransactionID:  uuidToPgtype(txID, true),
+			MessageID:      msgID,
+			Action:         dbsqlc.BecknActionCancel,
+			Direction:      dbsqlc.MessageDirectionINBOUND,
+			Url:            strPtr("/webhook/cancel"),
+			BapID:          strPtr(req.Context.BapID),
+			BapUri:         strPtr(req.Context.BapURI),
+			BppID:          strPtr(req.Context.BppID),
+			BppUri:         strPtr(req.Context.BppURI),
+			NetworkID:      strPtr(req.Context.NetworkID),
+			AckStatus:      dbsqlc.NullAckStatus{AckStatus: dbsqlc.AckStatusNACK, Valid: true},
+			RequestPayload: reqJSON,
+			ErrorMessage:   errStrPtr(err),
+		})
+	}
+	return err
 }
 
 // cancelRequest reads the reason the BAP declared in the cancel contract's
@@ -112,9 +166,9 @@ func (s *Service) cancelRequest(req *CancelRequest) cancellation.Request {
 }
 
 // callOnCancel POSTs on_cancel through the ONIX BPP caller and logs the OUTBOUND entry.
-func (s *Service) callOnCancel(ctx context.Context, txID, msgID uuid.UUID, bapURI string, req OnCancelRequest) {
+// body is req as sent (a preview's digest is over these exact bytes).
+func (s *Service) callOnCancel(ctx context.Context, txID, msgID uuid.UUID, bapURI string, req OnCancelRequest, body []byte) {
 	start := time.Now()
-	body, _ := json.Marshal(req)
 	url, err := s.resolveOnCancelURL(bapURI)
 
 	var (

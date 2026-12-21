@@ -32,15 +32,40 @@ type ActionStatusResponse struct {
 	Status string `json:"status" enums:"INIT_SENT,CONFIRM_SENT,STATUS_SENT,CANCEL_SENT,UPDATE_SENT,RATE_SENT,SUPPORT_SENT" validate:"required"`
 }
 
-// CancelItemsResponse is POST /api/v1/cancel-items's answer: CANCEL_SENT when
-// everything still active was cancelled (Beckn cancel), else UPDATE_SENT.
-type CancelItemsResponse struct {
-	Status string `json:"status" enums:"CANCEL_SENT,UPDATE_SENT" validate:"required"`
+// PreviewSentResponse is the answer of POST /api/v1/cancel, /cancel-items,
+// /return-items and /update: a preview (context.try true) was asked for.
+type PreviewSentResponse struct {
+	Status string `json:"status" enums:"PREVIEW_SENT" validate:"required"`
+	// The Beckn action used: cancel (everything still active) or update.
+	Action string `json:"action" enums:"cancel,update" validate:"required"`
+	// The preview's id (its messageId), for /api/v1/previews/{id}/accept or /decline.
+	PreviewID string `json:"preview_id" format:"uuid" validate:"required"`
 }
 
-// ReturnItemsResponse is POST /api/v1/return-items's answer.
-type ReturnItemsResponse struct {
-	Status string `json:"status" enums:"UPDATE_SENT" validate:"required"`
+// PreviewListResponse is GET /api/v1/previews's answer.
+type PreviewListResponse struct {
+	Previews []PreviewItem `json:"previews" validate:"required"`
+}
+
+// PreviewItem is one preview (internal/preview.Preview).
+type PreviewItem struct {
+	ID            string `json:"id" format:"uuid" validate:"required"`
+	TransactionID string `json:"transaction_id" format:"uuid" validate:"required"`
+	Action        string `json:"action" enums:"cancel,update" validate:"required"`
+	// BAP: the buyer asked for it; BPP: the seller proposed it (on_update with try true).
+	StartedBy string `json:"started_by" enums:"BAP,BPP" validate:"required"`
+	State     string `json:"state" enums:"SENT,RECEIVED,FAILED" validate:"required"`
+	// The contract as it would be after the change (from the BPP's preview).
+	PreviewContract json.RawMessage `json:"preview_contract,omitempty" swaggertype:"object"`
+	// Why the BPP refused (FAILED).
+	Error     string `json:"error,omitempty"`
+	CreatedAt string `json:"created_at" format:"date-time" validate:"required"`
+	UpdatedAt string `json:"updated_at" format:"date-time" validate:"required"`
+}
+
+// PreviewDeclinedResponse is POST /api/v1/previews/{id}/decline's answer.
+type PreviewDeclinedResponse struct {
+	State string `json:"state" enums:"DECLINED" validate:"required"`
 }
 
 // DemoCatalogItem is one product of the hard-coded demo catalog

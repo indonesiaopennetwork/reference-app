@@ -120,6 +120,26 @@ The payment no longer carries the terms (`finderFee`, `settlementBasis`,
 has them there (or in `contractAttributes`), and both apps keep using them for
 it: its commission, due date and completion are worked out as before.
 
+## Cancel and update: preview, then commit
+
+`context.try` and `context.requestDigest` (ion-beckn.yaml; Release 2
+`flows/trade/R2-lifecycle-rules.md`, "Quantity, cancellation and
+substitution"). Every cancel, partial cancel (update) and return (update)
+happens in two steps:
+
+| Step | Message | What happens |
+|---|---|---|
+| Preview | `cancel` / `update`, `try: true` | The BPP works out the result (refund, fees, new total, a return's approval or rejection) and sends it in `on_cancel` / `on_update` with `try: true` and the request's `messageId`. Nothing is saved: not the contract, stock, refund or settlement. The BPP records the BLAKE2b-512 digest of the body it sent (`change_previews`). |
+| The buyer decides | | The buyer app shows the preview (refund, fee, new total) with Confirm and Keep order. The BAP keeps the preview body exactly as received. |
+| Commit | `cancel` / `update`, `try: false`, `requestDigest: {"digest": "BLAKE-512=<base64>"}` | The BAP sends the same contract again with the digest of that body. The BPP checks it before the ACK: missing, unknown, already used, for another contract, or made before the order changed since is a NACK (HTTP 400, with the reason). Otherwise it applies the change and answers with `try: false` and the commit's `messageId`. |
+
+A BPP may also send an `on_update` preview of its own (`try: true`, its own
+`messageId`); the buyer accepts it the same way (an `update` commit with its
+digest and contract). This BPP does not send any yet.
+
+The QR guest order page shows no preview: the buyer confirms there, and the
+BAP commits the cancel preview as soon as it arrives.
+
 ## When a contract is due
 
 A contract is due at `basis event + settlementWindow` -- with several offers,

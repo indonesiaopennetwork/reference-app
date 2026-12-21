@@ -1,6 +1,10 @@
 package updatesvc
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/ion/winroom/bpp/internal/preview"
+)
 
 type BecknContext struct {
 	Version       string `json:"version"`
@@ -14,11 +18,17 @@ type BecknContext struct {
 	BppURI        string `json:"bppUri"`
 	TTL           string `json:"ttl,omitempty"`
 	NetworkID     string `json:"networkId"`
+	// Try true asks for a preview: the result comes back in the callback
+	// (with try true) and nothing changes. Absent or false is a commit.
+	Try *bool `json:"try,omitempty"`
+	// RequestDigest, on a commit, is the digest of the preview callback body
+	// the buyer accepted (see internal/preview).
+	RequestDigest *preview.RequestDigest `json:"requestDigest,omitempty"`
 }
 
 type UpdateRequest struct {
-	Context BecknContext   `json:"context"`
-	Message UpdateMessage  `json:"message"`
+	Context BecknContext  `json:"context"`
+	Message UpdateMessage `json:"message"`
 }
 
 // UpdateMessage carries a partial contract update.
@@ -27,8 +37,8 @@ type UpdateMessage struct {
 }
 
 type OnUpdateRequest struct {
-	Context BecknContext     `json:"context"`
-	Message OnUpdateMessage  `json:"message"`
+	Context BecknContext    `json:"context"`
+	Message OnUpdateMessage `json:"message"`
 }
 
 type OnUpdateMessage struct {
@@ -41,7 +51,14 @@ type BecknACK struct {
 }
 
 type ACKMessage struct {
-	ACK ACKStatus `json:"ack"`
+	ACK   ACKStatus  `json:"ack"`
+	Error *NACKError `json:"error,omitempty"`
+}
+
+// NACKError says why a request was refused (Beckn Error: code and message).
+type NACKError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 type ACKStatus struct {
