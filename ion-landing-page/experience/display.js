@@ -65,17 +65,14 @@ function attract(s) {
 }
 
 
-/* ---------- boot / setup screen: scan, confirm every screen is alive, then start ---------- */
+/* ---------- boot / start screen: scan with a phone, then tap Start on the phone. Steps stay beside the QR on every slide. ---------- */
 function boot(s) {
   let raf, nodes = [], burst = 0, was = false, i = 0, tm;
-  const rows = [['bootTv', 'bootTvOk', 1.0], ['bootSrv', 'bootSrvOk', 1.7], ['bootCtl', '', 0]];
-  const row = (r, k) => `<div class="brow rise" id="br${k}" style="--d:${.55 + k * .22}s"><div class="bic">${k < 2 ? `<u class="sp" style="--o:${r[2]}s"></u><b class="tk" style="--o:${r[2]}s">${icon('check', 26, 'stroke-width="6"')}</b>` : `<u class="sp"></u><b class="tk">${icon('check', 26, 'stroke-width="6"')}</b>`}</div>
-    <div class="blab"><span>${U(r[0])}</span><em id="bs${k}">${k < 2 ? U(r[1]) : U('bootCtlWait')}</em></div></div>`;
   const thumb = (src, n, k) => `<div class="tn" style="--d:${k * .09}s"><div><img src="assets/img/${src}.jpg" alt="" onerror="this.remove()"><b>${n[0]}</b></div><span>${n}</span></div>`;
   const slides = [
     `<div class="eyebrow">${U('brand')} · ${U('bootEyebrow')}</div>
       <h1 class="bt"><span class="a"><span>${U('bootTitle')}</span></span><span class="b"><span>${U('bootReadyTitle')}</span></span></h1>
-      <div class="brows">${rows.map(row).join('')}</div>`,
+      <p class="bp bs0">${U('bootSub0')}</p>`,
     `<div class="eyebrow">${U('bootInside')}</div><h2 class="bh">${U('bootTwoTitle')}</h2><p class="bp">${U('bootTwoSub')}</p>
       <div class="two"><div class="pc"><div class="ib">${icon('store', 64)}</div><b>${U('seller')}</b><span>${U('sellerSub')}</span><em>${U('bootSix')}</em></div>
       <div class="link"><i></i><u></u></div>
@@ -92,16 +89,17 @@ function boot(s) {
       <div class="bl"><div class="bslides">${slides.map((h, k) => `<div class="bsl ${k ? '' : 'on'}">${h}</div>`).join('')}</div>
         <div class="bdots">${slides.map((_, k) => `<i class="${k ? '' : 'on'}"></i>`).join('')}</div>
         <div class="bstat"><div class="bready"><div class="pl">${icon('check', 30, 'stroke-width="5"')}</div><div><b>${U('bootReadySub')}</b><span>${U('bootKey')}</span></div></div>
-          <div class="bchips"><span class="ok">${U('bootTv')}</span><span class="ok">${U('bootSrv')}</span><span id="bc2">${U('bootCtl')}</span></div></div></div>
+          <div class="bchips"><span id="bc2">${U('bootPhoneWait')}</span></div></div></div>
       <div class="br"><div class="qrw rise" style="--d:.5s"><div class="qrcard"><div id="bq"></div><div class="sw"></div><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i>
         <div class="qrok">${icon('check', 150, 'stroke-width="5"')}</div></div></div>
-        <div class="bcap rise" style="--d:.9s"><b>${U('bootScan')}</b><span id="burl"></span><em id="bcode"></em><small>${LOCAL ? U('bootWifi') : U('bootOnline')}</small></div></div></div>`,
+        <div class="bcap rise" style="--d:.9s"><ol class="bsteps">${[1, 2, 3].map(k => `<li><i>${k}</i><span>${U('bootStep' + k)}</span></li>`).join('')}</ol><span id="burl"></span><em id="bcode"></em><small>${LOCAL ? U('bootWifi') : U('bootOnline')}</small></div></div></div>`,
     init(el, q) {
       bootQR($('#bq', el), $('#burl', el), $('#bcode', el));
       const sl = $$('.bsl', el), dots = $$('.bdots i', el);
       const show = k => { sl.forEach((x, j) => x.classList.toggle('on', j === k)); dots.forEach((x, j) => x.classList.toggle('on', j === k)); el.dataset.sl = k; };
       const next = () => { i = (i + 1) % sl.length; show(i); tm = setTimeout(next, i === 0 ? 11000 : 8000); };
       tm = setTimeout(next, 11000);
+      this.hold = on => { clearTimeout(tm); if (on) { i = 0; show(0); } else tm = setTimeout(next, 11000); }; // a phone is linked: stay on the first slide
       const cv = $('#bnet', el), cx = cv.getContext('2d');
       for (let n = 0; n < 64; n++) nodes.push({ x: Math.random() * 1920, y: Math.random() * 1080, vx: (Math.random() - .5) * .45, vy: (Math.random() - .5) * .45, r: 2 + Math.random() * 2.6, p: Math.random() * 6 });
       const hub = { x: 1510, y: 556 }; // centre of the QR card (canvas = stage coordinates)
@@ -125,9 +123,8 @@ function boot(s) {
       el = el || sceneEl.firstElementChild;
       const on = q.ctl > 0; this.on = on;
       el.classList.toggle('ready', on);
-      const txt = on ? U('bootCtlOk') + (q.ctl > 1 ? ' · ' + fill(U('bootDevices'), { n: q.ctl }) : '') : U('bootCtlWait');
-      const c = $('#bs2', el); if (c) c.textContent = txt;
-      const ch = $('#bc2', el); if (ch) { ch.textContent = U('bootCtl') + (on ? ' · ' + U('bootCtlOk') : ''); ch.classList.toggle('ok', on); }
+      const ch = $('#bc2', el); if (ch) { ch.textContent = on ? U('bootPhoneOk') + (q.ctl > 1 ? ' · ' + fill(U('bootDevices'), { n: q.ctl }) : '') : U('bootPhoneWait'); ch.classList.toggle('ok', on); }
+      if (on !== was && this.hold) this.hold(on);
       if (on && !was && this.burstNow) this.burstNow(); was = on;
     },
     destroy() { cancelAnimationFrame(raf); clearTimeout(tm); },
@@ -166,7 +163,7 @@ function meet(s) {
 }
 
 function routeDetail(se, rid) {
-  if (!rid) return `<div class="empty">${LG() === 'id' ? 'Pilih jalur di tablet' : 'Choose a route on the tablet'}</div>`;
+  if (!rid) return `<div class="empty">${LG() === 'id' ? 'Pilih jalur di ponsel' : 'Choose a route on your phone'}</div>`;
   const r = routes[rid];
   return `<div class="k">${T(r.kind)}</div><h3>${r.label}</h3><p>${T(r.what)}</p>
     <div class="row"><small>${U('suitable')}</small><div>${T(r.fit)}</div></div>
