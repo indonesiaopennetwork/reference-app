@@ -743,7 +743,7 @@ func (h *Handler) triggerUnsolicitedOnStatus(contractID uuid.UUID, status string
 		if isReturnStatus {
 			for _, p := range perfs {
 				if perf, ok := p.(map[string]interface{}); ok {
-					if attrs, ok := perf["performanceAttributes"].(map[string]interface{}); ok && attrs["type"] == "RETURN" {
+					if cancellation.IsReturn(perf) {
 						perf["status"] = map[string]interface{}{"code": status}
 						foundReturn = true
 					}

@@ -344,38 +344,121 @@ func ItemsFromUpdate(stored, requested map[string]any) []Item {
 	return items
 }
 
-// ReturnRequest finds the CN's return request in an update: a RETURN
-// performance (performanceAttributes.type RETURN) that the stored contract
-// doesn't have yet. It returns that performance and the items to return --
-// commitments whose quantity the update lowers or marks CLOSED, else every
-// commitment the performance lists, in full. perf is nil for other updates.
-func ReturnRequest(stored, requested map[string]any) (perf map[string]any, items []Item) {
+// IsReturn reports whether a performance is a return leg: Release 2 marks it
+// performanceAttributes.performancePurpose RETURN; older BAPs (ours before
+// Release 2) mark it performanceAttributes.type RETURN.
+func IsReturn(perf map[string]any) bool {
+	a := asMap(perf["performanceAttributes"])
+	return str(a["performancePurpose"]) == "RETURN" || str(a["type"]) == "RETURN"
+}
+
+// ReturnRequest finds the CN's return request in an update: a return
+// performance (see IsReturn) that the stored contract doesn't have yet. perf
+// is nil for other updates.
+//
+// The items to return are, in order of preference:
+//   - performanceAttributes.commitmentAllocations (Release 2), per commitment;
+//   - commitments whose quantity the update lowers or marks CLOSED (our BAP
+//     before Release 2);
+//   - every commitment the performance lists in commitmentIds, in full.
+//
+// err (wrapping ErrReturnRejected) explains why the request can't be a valid
+// return: relatedPerformanceId must name a delivered forward performance of
+// the stored contract (required with performancePurpose RETURN; checked when
+// present on an old-style return), and every allocation must name an active
+// commitment with a positive quantity no larger than what is active. perf is
+// still returned with err, so the refusal can be answered.
+func ReturnRequest(stored, requested map[string]any) (perf map[string]any, items []Item, err error) {
 	known := collectPerformanceIDs(stored)
 	for _, p := range slice(requested["performance"]) {
-		pm := asMap(p)
-		if pm != nil && str(asMap(pm["performanceAttributes"])["type"]) == "RETURN" && !known[str(pm["id"])] {
+		if pm := asMap(p); pm != nil && IsReturn(pm) && !known[str(pm["id"])] {
 			perf = pm
 			break
 		}
 	}
 	if perf == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	items = ItemsFromUpdate(stored, requested)
-	if len(items) == 0 {
-		storedActive := map[string]map[string]any{}
-		for _, cm := range slice(stored["commitments"]) {
-			if m := asMap(cm); m != nil && commitmentCode(m) != "CLOSED" {
-				storedActive[str(m["id"])] = m
-			}
-		}
-		for _, id := range slice(perf["commitmentIds"]) {
-			if st, ok := storedActive[str(id)]; ok {
-				items = append(items, Item{CommitmentID: str(id), Quantity: commitmentQty(st)})
-			}
+	attrs := asMap(perf["performanceAttributes"])
+	related := str(attrs["relatedPerformanceId"])
+	if related == "" && str(attrs["performancePurpose"]) == "RETURN" {
+		return perf, nil, fmt.Errorf("%w: relatedPerformanceId is missing -- it must name the delivered performance being returned", ErrReturnRejected)
+	}
+	if related != "" {
+		if err := checkRelatedPerformance(stored, related); err != nil {
+			return perf, nil, err
 		}
 	}
-	return perf, items
+
+	storedActive := map[string]map[string]any{}
+	for _, cm := range slice(stored["commitments"]) {
+		if m := asMap(cm); m != nil && commitmentCode(m) != "CLOSED" {
+			storedActive[str(m["id"])] = m
+		}
+	}
+	if allocs := slice(attrs["commitmentAllocations"]); len(allocs) > 0 {
+		qty := map[string]float64{}
+		var order []string
+		for _, a := range allocs {
+			am := asMap(a)
+			id := str(am["commitmentId"])
+			if _, ok := storedActive[id]; !ok {
+				return perf, nil, fmt.Errorf("%w: commitmentAllocations names %q, which is not an active commitment of this contract", ErrReturnRejected, id)
+			}
+			q := allocationQty(am["quantity"])
+			if q <= 0 {
+				return perf, nil, fmt.Errorf("%w: commitmentAllocations for %q has no positive quantity", ErrReturnRejected, id)
+			}
+			if _, seen := qty[id]; !seen {
+				order = append(order, id)
+			}
+			qty[id] += q
+		}
+		for _, id := range order {
+			if have := commitmentQty(storedActive[id]); qty[id] > have {
+				return perf, nil, fmt.Errorf("%w: cannot return %v of commitment %q: only %v active", ErrReturnRejected, qty[id], id, have)
+			}
+			items = append(items, Item{CommitmentID: id, Quantity: qty[id]})
+		}
+		return perf, items, nil
+	}
+	if items = ItemsFromUpdate(stored, requested); len(items) > 0 {
+		return perf, items, nil
+	}
+	for _, id := range slice(perf["commitmentIds"]) {
+		if st, ok := storedActive[str(id)]; ok {
+			items = append(items, Item{CommitmentID: str(id), Quantity: commitmentQty(st)})
+		}
+	}
+	return perf, items, nil
+}
+
+// checkRelatedPerformance checks that id is a forward (not return, replacement
+// or RTO) performance of the stored contract that has been delivered.
+func checkRelatedPerformance(stored map[string]any, id string) error {
+	for _, p := range slice(stored["performance"]) {
+		pm := asMap(p)
+		if str(pm["id"]) != id {
+			continue
+		}
+		if purpose := str(asMap(pm["performanceAttributes"])["performancePurpose"]); IsReturn(pm) || (purpose != "" && purpose != "FORWARD") {
+			return fmt.Errorf("%w: relatedPerformanceId %q is not a forward delivery", ErrReturnRejected, id)
+		}
+		if code := str(asMap(pm["status"])["code"]); !strings.EqualFold(code, "DELIVERED") {
+			return fmt.Errorf("%w: performance %q is not delivered (status %q)", ErrReturnRejected, id, code)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: relatedPerformanceId %q is not a performance of this contract", ErrReturnRejected, id)
+}
+
+// allocationQty reads a commitmentAllocations quantity: a Quantity object
+// ({"unitQuantity": n, ...}, as in Release 2) or a plain number.
+func allocationQty(v any) float64 {
+	if m := asMap(v); m != nil {
+		return num(m["unitQuantity"])
+	}
+	return num(v)
 }
 
 // RejectReturn records a refused return on a copy of stored: the CN's RETURN

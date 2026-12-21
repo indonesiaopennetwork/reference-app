@@ -3,6 +3,7 @@ package cancellation
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -404,12 +405,125 @@ func TestReturnRequestDetection(t *testing.T) {
 	requested, _ := deepCopy(stored)
 	requested["performance"] = append(slice(requested["performance"]), perf)
 	setCommitmentQty(asMap(slice(requested["commitments"])[0]), 1)
-	p, items := ReturnRequest(stored, requested)
-	if p == nil || len(items) != 1 || items[0].Quantity != 1 {
-		t.Errorf("perf=%v items=%v, want the RETURN performance and 1 unit", p, items)
+	p, items, err := ReturnRequest(stored, requested)
+	if err != nil || p == nil || len(items) != 1 || items[0].Quantity != 1 {
+		t.Errorf("perf=%v items=%v err=%v, want the RETURN performance and 1 unit", p, items, err)
 	}
-	if p, _ := ReturnRequest(stored, stored); p != nil {
+	if p, _, _ := ReturnRequest(stored, stored); p != nil {
 		t.Error("an update without a new RETURN performance is not a return request")
+	}
+}
+
+// r2Return is a Release 2 return of qty units of commitment-cake against the
+// delivered forward performance related.
+func r2Return(related string, qty any) map[string]any {
+	attrs := map[string]any{"performancePurpose": "RETURN",
+		"commitmentAllocations": []any{map[string]any{"commitmentId": "commitment-cake", "resourceId": "item-cake", "quantity": qty}}}
+	if related != "" {
+		attrs["relatedPerformanceId"] = related
+	}
+	return map[string]any{"id": "PERF-RETURN-01", "commitmentIds": []any{"commitment-cake"},
+		"status": map[string]any{"code": "RETURN_REQUESTED"}, "performanceAttributes": attrs}
+}
+
+func withPerformance(t *testing.T, stored, perf map[string]any) map[string]any {
+	t.Helper()
+	requested, _ := deepCopy(stored)
+	requested["performance"] = append(slice(requested["performance"]), perf)
+	return requested
+}
+
+func TestReleaseTwoReturnTakesItemsFromAllocations(t *testing.T) {
+	stored, _ := delivered(t)
+	forward := str(asMap(slice(stored["performance"])[0])["id"])
+	for name, qty := range map[string]any{
+		"Quantity object": map[string]any{"unitQuantity": 1.0, "unitCode": "EA"},
+		"plain number":    1.0,
+	} {
+		// The commitment keeps its quantity, as in the ION example: only the
+		// allocation says how much comes back.
+		p, items, err := ReturnRequest(stored, withPerformance(t, stored, r2Return(forward, qty)))
+		if err != nil || p == nil || len(items) != 1 || items[0] != (Item{CommitmentID: "commitment-cake", Quantity: 1}) {
+			t.Errorf("%s: perf=%v items=%v err=%v, want 1 unit of commitment-cake", name, p != nil, items, err)
+		}
+	}
+}
+
+func TestReleaseTwoReturnIsRejectedWhenItCannotBeTrue(t *testing.T) {
+	stored, oldStyle := delivered(t)
+	forward := str(asMap(slice(stored["performance"])[0])["id"])
+	withReturn, _ := deepCopy(stored)
+	approved, _ := deepCopyMap(oldStyle)
+	approved["status"] = map[string]any{"code": "Return_Approved"}
+	withReturn["performance"] = append(slice(withReturn["performance"]), approved)
+	notDelivered, _ := delivered(t)
+	asMap(slice(notDelivered["performance"])[0])["status"] = map[string]any{"code": "Shipped"}
+
+	for name, c := range map[string]struct {
+		stored map[string]any
+		perf   map[string]any
+	}{
+		"no relatedPerformanceId":           {stored, r2Return("", 1.0)},
+		"unknown relatedPerformanceId":      {stored, r2Return("PERF-NOPE", 1.0)},
+		"related to a return, not forward":  {withReturn, r2Return("return-1", 1.0)},
+		"related performance not delivered": {notDelivered, r2Return(forward, 1.0)},
+		"more units than ordered":           {stored, r2Return(forward, 3.0)},
+		"no quantity":                       {stored, r2Return(forward, map[string]any{"unitCode": "EA"})},
+	} {
+		p, items, err := ReturnRequest(c.stored, withPerformance(t, c.stored, c.perf))
+		if p == nil || items != nil || !errors.Is(err, ErrReturnRejected) {
+			t.Errorf("%s: perf=%v items=%v err=%v, want the performance and ErrReturnRejected", name, p != nil, items, err)
+		}
+	}
+
+	bad := r2Return(forward, 1.0)
+	asMap(slice(asMap(bad["performanceAttributes"])["commitmentAllocations"])[0])["commitmentId"] = "commitment-nope"
+	if _, _, err := ReturnRequest(stored, withPerformance(t, stored, bad)); !errors.Is(err, ErrReturnRejected) {
+		t.Errorf("allocation to an unknown commitment: err=%v, want ErrReturnRejected", err)
+	}
+
+	// An old-style return (type RETURN) with no relatedPerformanceId is still a
+	// return: every commitment it lists, in full.
+	oldStyle["commitmentIds"] = []any{"commitment-cake"}
+	if _, items, err := ReturnRequest(stored, withPerformance(t, stored, oldStyle)); err != nil || len(items) != 1 || items[0].Quantity != 2 {
+		t.Errorf("old-style return: items=%v err=%v, want both units and no error", items, err)
+	}
+}
+
+// The ION Release 2 storefront example return/01-update-preview.json (copied
+// to testdata): the BPP holds the contract without PERF-RETURN-01.
+func TestIONReleaseTwoReturnExampleIsAReturn(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ion-r2-return-01-update-preview.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var msg struct {
+		Message struct {
+			Contract map[string]any `json:"contract"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		t.Fatal(err)
+	}
+	requested := msg.Message.Contract
+	stored, _ := deepCopy(requested)
+	var keep []any
+	for _, p := range slice(stored["performance"]) {
+		if str(asMap(p)["id"]) != "PERF-RETURN-01" {
+			keep = append(keep, p)
+		}
+	}
+	stored["performance"] = keep
+
+	p, items, err := ReturnRequest(stored, requested)
+	if err != nil || p == nil || str(p["id"]) != "PERF-RETURN-01" {
+		t.Fatalf("perf=%v err=%v, want PERF-RETURN-01 detected as a return", p, err)
+	}
+	if len(items) != 1 || items[0] != (Item{CommitmentID: "L01", Quantity: 1}) {
+		t.Errorf("items=%v, want 1 unit of L01", items)
+	}
+	if got := ItemsFromUpdate(stored, requested); len(got) != 0 {
+		t.Errorf("the example is not a partial cancellation, got %v", got)
 	}
 }
 

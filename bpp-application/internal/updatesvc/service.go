@@ -37,14 +37,15 @@ func NewService(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logger) *
 
 // Process handles /update and fires on_update to the BAP.
 //
-// An update that adds a RETURN performance is a return request: the offer's
-// policies.returns decides it (see internal/cancellation.Apply with Return).
+// An update that adds a return performance (performanceAttributes
+// performancePurpose RETURN, or type RETURN from older BAPs) is a return
+// request: see cancellation.ReturnRequest for the items and checks, and the
+// offer's policies.returns decides it (internal/cancellation.Apply with Return).
 //
 // An update that lowers an active commitment's quantity or marks it CLOSED is a
 // partial cancellation (full cancellations use /cancel): it goes through
 // internal/cancellation, and on_update carries the resulting contract. Any
-// other update -- e.g. a return request, which adds a RETURN performance -- is
-// stored as the contract's latest state and echoed back as before.
+// other update is stored as the contract's latest state and echoed back as before.
 //
 // With context.try true it is a preview: the same answer is worked out and
 // sent in on_update with try true, nothing is saved, and the digest of the
@@ -180,16 +181,19 @@ func (s *Service) apply(ctx context.Context, txID uuid.UUID, txErr error, req *U
 		}
 		// A return request: accepted or rejected by the offer's return policy
 		// alone -- a rejection is still answered (Return_Rejected + reason).
-		if perf, items := cancellation.ReturnRequest(stored, requested); perf != nil {
+		if perf, items, rerr := cancellation.ReturnRequest(stored, requested); perf != nil {
 			var res *cancellation.Result
-			err := errors.New("the return request lists no items to return")
-			if len(items) > 0 {
+			err := rerr
+			if err == nil && len(items) == 0 {
+				err = errors.New("the return request lists no items to return")
+			}
+			if err == nil {
 				res, err = cancel(ctx, s.pool, s.cfg.BppID, txID, items, cancellation.Request{
 					Return: true, ReturnPerformance: perf,
 				})
 			}
 			if err != nil {
-				if res == nil && (len(items) == 0 || errors.Is(err, cancellation.ErrReturnRejected)) {
+				if res == nil && (len(items) == 0 || rerr != nil || errors.Is(err, cancellation.ErrReturnRejected)) {
 					if try {
 						rejected, at, rerr := cancellation.PreviewRejectedReturn(ctx, s.pool, s.cfg.BppID, txID, perf, err.Error())
 						if rerr != nil {

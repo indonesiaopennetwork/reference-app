@@ -1314,8 +1314,10 @@ func (s *ClientService) CancelItems(ctx context.Context, req *ClientCancelItemsR
 // ReturnItems requests a return of the given units of a delivered order: it
 // checks each item's offer policies.returns (allowed, delivered, still inside
 // the window counted from delivery) and sends /update with the latest
-// contract, the returned quantities lowered (or CLOSED when all of an item
-// goes back) and a new RETURN performance (Return_Initiated). The BPP applies
+// contract plus a new return performance (Return_Initiated): Release 2's
+// performancePurpose RETURN, relatedPerformanceId (the delivered performance)
+// and commitmentAllocations (the units going back), with type RETURN kept for
+// BPPs that predate Release 2. Commitment quantities are unchanged. The BPP applies
 // the same policy and answers Return_Approved -- with the restocking fee and
 // refund -- or Return_Rejected. It goes out as a preview (context.try true);
 // returns the preview's id.
@@ -1361,17 +1363,28 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 		returnQty[it.CommitmentID] += q
 	}
 
+	// Release 2: the return is a new performance with performancePurpose
+	// RETURN, linked to the delivered forward performance (relatedPerformanceId)
+	// and saying exactly what comes back (commitmentAllocations). Commitments
+	// keep their quantities -- the BPP's on_update carries the result.
+	// type RETURN stays for BPPs that predate Release 2.
 	var ids []string
-	for id, q := range returnQty {
+	for id := range returnQty {
 		ids = append(ids, id)
-		cm := active[id]
-		if remaining := commitmentQuantity(cm) - q; remaining > 0 {
-			setCommitmentQuantity(cm, remaining)
-		} else {
-			cm["status"] = map[string]interface{}{"descriptor": map[string]interface{}{"code": "CLOSED", "name": "Returned"}}
-		}
 	}
 	sort.Strings(ids)
+	related := forwardPerformanceID(contract, ids)
+	if related == "" {
+		return uuid.Nil, errors.New("this order has no delivered performance to return")
+	}
+	allocations := make([]interface{}, 0, len(ids))
+	for _, id := range ids {
+		allocations = append(allocations, map[string]interface{}{
+			"commitmentId": id,
+			"resourceId":   commitmentResourceID(active[id]),
+			"quantity":     map[string]interface{}{"unitQuantity": returnQty[id], "unitCode": commitmentUnitCode(active[id])},
+		})
+	}
 
 	perfIDs := map[string]bool{}
 	for _, p := range asSlice(contract["performance"]) {
@@ -1390,6 +1403,9 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 		"performanceAttributes": map[string]interface{}{
 			ldContext:                   "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
 			"@type":                     "ion:IONTradePerformance",
+			"performancePurpose":        "RETURN",
+			"relatedPerformanceId":      related,
+			"commitmentAllocations":     allocations,
 			"type":                      "RETURN",
 			"supportedPerformanceModes": []string{"DELIVERY"},
 		},
@@ -1400,6 +1416,66 @@ func (s *ClientService) ReturnItems(ctx context.Context, req *ClientReturnItemsR
 		return uuid.Nil, err
 	}
 	return s.Update(ctx, &ClientUpdateRequest{TransactionID: req.TransactionID, Contract: contractJSON})
+}
+
+// isReturnPerformance reports whether a performance is a return leg:
+// performancePurpose RETURN (Release 2) or type RETURN (before Release 2).
+func isReturnPerformance(p map[string]interface{}) bool {
+	a := asObj(p["performanceAttributes"])
+	return asStr(a["performancePurpose"]) == "RETURN" || asStr(a["type"]) == "RETURN"
+}
+
+// forwardPerformanceID is the delivered forward performance being returned:
+// the first one listing any of commitmentIDs, else the first delivered one.
+func forwardPerformanceID(contract map[string]interface{}, commitmentIDs []string) string {
+	want := map[string]bool{}
+	for _, id := range commitmentIDs {
+		want[id] = true
+	}
+	first := ""
+	for _, raw := range asSlice(contract["performance"]) {
+		p := asObj(raw)
+		purpose := asStr(asObj(p["performanceAttributes"])["performancePurpose"])
+		if p == nil || isReturnPerformance(p) || (purpose != "" && purpose != "FORWARD") ||
+			!strings.EqualFold(asStr(asObj(p["status"])["code"]), "DELIVERED") {
+			continue
+		}
+		for _, id := range asSlice(p["commitmentIds"]) {
+			if want[asStr(id)] {
+				return asStr(p["id"])
+			}
+		}
+		if first == "" {
+			first = asStr(p["id"])
+		}
+	}
+	return first
+}
+
+// commitmentResourceID is the resource a commitment is for.
+func commitmentResourceID(cm map[string]interface{}) string {
+	if rs := asSlice(cm["resources"]); len(rs) > 0 {
+		if id := asStr(asObj(rs[0])["id"]); id != "" {
+			return id
+		}
+	}
+	if ids := asSlice(asObj(cm["offer"])["resourceIds"]); len(ids) > 0 {
+		return asStr(ids[0])
+	}
+	return ""
+}
+
+// commitmentUnitCode is the unit the commitment's quantity is in (EA by default).
+func commitmentUnitCode(cm map[string]interface{}) string {
+	if rs := asSlice(cm["resources"]); len(rs) > 0 {
+		if u := asStr(asObj(asObj(rs[0])["quantity"])["unitCode"]); u != "" {
+			return u
+		}
+	}
+	if u := asStr(asObj(asObj(cm["commitmentAttributes"])["quantity"])["unitCode"]); u != "" {
+		return u
+	}
+	return "EA"
 }
 
 // deliveredAt is when this BAP first saw the order as Delivered (the earliest

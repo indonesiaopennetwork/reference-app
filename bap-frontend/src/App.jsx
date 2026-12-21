@@ -1525,6 +1525,10 @@ const CANCEL_REASONS = [
   ['QUALITY_ISSUE_AT_PREVIEW', 'Quality issue at preview'],
 ];
 
+// A return leg: performancePurpose RETURN (ION Release 2) or type RETURN (older BAPs).
+const isReturnPerformance = p =>
+  p?.performanceAttributes?.performancePurpose === 'RETURN' || p?.performanceAttributes?.type === 'RETURN';
+
 // Fulfillment stage of a performance status code (PENDING → Packed → Shipped
 // → Delivered; returns only follow delivery).
 const stageRank = code => {
@@ -1705,9 +1709,9 @@ function parseContractDetail(contract) {
   // Performance (replaces fulfillments in Beckn v2)
   const performances = contract.performance || [];
   let fulfillmentStatus = performances[0]?.status?.code || '';
-  const returnPerformance = performances.find(p => p.performanceAttributes?.type === 'RETURN');
+  const returnPerformance = performances.find(isReturnPerformance);
   // Every return request and its policy outcome (Return_Approved / Return_Rejected + reason).
-  const returns = performances.filter(p => p.performanceAttributes?.type === 'RETURN').map(p => ({
+  const returns = performances.filter(isReturnPerformance).map(p => ({
     id: p.id, code: p.status?.code || '', reason: p.status?.shortDesc || '',
     items: (p.commitmentIds || []).map(id => commitments.find(c => c.id === id)?.resources?.[0]?.descriptor?.name
       || commitments.find(c => c.id === id)?.offer?.descriptor?.name || id),

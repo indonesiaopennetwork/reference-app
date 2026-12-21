@@ -232,7 +232,8 @@ func (h *ClientHandler) HandleListOrders(c *gin.Context) {
 					Code string `json:"code"`
 				} `json:"status"`
 				PerformanceAttributes struct {
-					Type string `json:"type"`
+					Type               string `json:"type"`
+					PerformancePurpose string `json:"performancePurpose"`
 				} `json:"performanceAttributes"`
 			} `json:"performance"`
 		}
@@ -253,7 +254,7 @@ func (h *ClientHandler) HandleListOrders(c *gin.Context) {
 
 				// Extract return status if any
 				for _, p := range contractData.Performance {
-					if p.PerformanceAttributes.Type == "RETURN" && p.Status.Code != "" {
+					if (p.PerformanceAttributes.Type == "RETURN" || p.PerformanceAttributes.PerformancePurpose == "RETURN") && p.Status.Code != "" {
 						item.Status = p.Status.Code
 					}
 				}

@@ -796,6 +796,10 @@ function DeliveryAddressCard({ delivery }) {
   )
 }
 
+// A return leg: performancePurpose RETURN (ION Release 2) or type RETURN (older BAPs).
+const isReturnPerformance = p =>
+  p?.performanceAttributes?.performancePurpose === 'RETURN' || p?.performanceAttributes?.type === 'RETURN'
+
 function OrderDetailDrawer({ order, onClose }) {
   const { t } = useI18n()
   const { data, loading, reload } = useApi(order?.id ? `/orders/${order.id}` : null, [order?.id], { live: true })
@@ -808,8 +812,8 @@ function OrderDetailDrawer({ order, onClose }) {
   const performances = contractAttrs?.performance || [];
   // Returns are decided by the offer's return policy when the buyer requests
   // them -- the seller only sees the outcome.
-  const returnPerfs = performances.filter(p => p.performanceAttributes?.type === 'RETURN');
-  const deliveryPerf = performances.find(p => p.performanceAttributes?.type !== 'RETURN');
+  const returnPerfs = performances.filter(isReturnPerformance);
+  const deliveryPerf = performances.find(p => !isReturnPerformance(p));
   const deliveryStatus = deliveryPerf?.status?.code;
 
   const updateStatus = async (status) => {

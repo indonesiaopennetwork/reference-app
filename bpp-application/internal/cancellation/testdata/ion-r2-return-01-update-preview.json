@@ -1,0 +1,441 @@
+{
+  "context": {
+    "action": "update",
+    "version": "2.0.0",
+    "bapId": "buyerapp.ion.id",
+    "bapUri": "https://buyerapp.ion.id/beckn",
+    "bppId": "sellerapp.ion.id",
+    "bppUri": "https://sellerapp.ion.id/beckn",
+    "networkId": "ion.id",
+    "transactionId": "9fdb667c-76c6-456a-9742-ba9caa5eb765",
+    "messageId": "682c4cdd-6b81-5b53-9d4a-e2203628c5e0",
+    "timestamp": "2026-09-20T11:00:00+07:00",
+    "ttl": "PT30S",
+    "try": true
+  },
+  "message": {
+    "contract": {
+      "id": "4f9c2b7e-1a3d-4e5f-8b6a-9c0d1e2f3a4b",
+      "status": {
+        "code": "ACTIVE"
+      },
+      "participants": [
+        {
+          "id": "PROV-NUSANTARA-HOME-SUDIRMAN-001",
+          "participantAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeParticipant/v1/context.jsonld",
+            "@type": "ion:IONTradeParticipant",
+            "role": "PROVIDER"
+          }
+        },
+        {
+          "id": "PERSON-BUYER-001",
+          "participantAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeParticipant/v1/context.jsonld",
+            "@type": "ion:IONTradeParticipant",
+            "role": "BUYER",
+            "person": {
+              "id": "PERSON-BUYER-001",
+              "name": "Ahmad Fauzi",
+              "telephone": "+628123456789",
+              "email": "ahmad@example.com"
+            },
+            "billingAddress": {
+              "addressCountry": "ID",
+              "addressRegion": "DKI Jakarta",
+              "addressLocality": "Jakarta Selatan",
+              "streetAddress": "Jl. Jend. Sudirman",
+              "extendedAddress": "No. 45, Gedung Sudirman Plaza",
+              "postalCode": "12190",
+              "provinsiCode": "BPS-31",
+              "kabupatenCode": "3171",
+              "addressType": "APARTMENT"
+            }
+          }
+        }
+      ],
+      "commitments": [
+        {
+          "id": "L01",
+          "status": {
+            "descriptor": {
+              "code": "ACTIVE"
+            }
+          },
+          "offer": {
+            "id": "OFFER-MUG-001",
+            "resourceIds": [
+              "MUG-CERAMIC-300ML"
+            ],
+            "provider": {
+              "id": "PROV-NUSANTARA-HOME-SUDIRMAN-001",
+              "descriptor": {
+                "name": "Nusantara Home Sudirman"
+              },
+              "providerAttributes": {
+                "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeProvider/v1/context.jsonld",
+                "@type": "ion:IONTradeProvider",
+                "providerLocations": [
+                  {
+                    "id": "FC-NUSANTARA-HOME-SUDIRMAN-001",
+                    "geo": {
+                      "type": "Point",
+                      "coordinates": [
+                        106.8111,
+                        -6.2604
+                      ]
+                    },
+                    "address": {
+                      "streetAddress": "Jl. Jend. Sudirman",
+                      "addressLocality": "Jakarta Selatan",
+                      "addressRegion": "DKI Jakarta",
+                      "postalCode": "12190",
+                      "addressCountry": "ID"
+                    }
+                  }
+                ]
+              }
+            },
+            "considerations": [
+              {
+                "id": "CONSID-OFFER-MUG-001",
+                "considerationAttributes": {
+                  "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+                  "@type": "ion:IONTradeConsideration",
+                  "currency": "IDR",
+                  "totalAmount": 89000,
+                  "breakup": [
+                    {
+                      "title": "Harga",
+                      "amount": 89000,
+                      "type": "BASE_PRICE"
+                    }
+                  ],
+                  "buyerFinderFee": {
+                    "feeType": "PERCENT",
+                    "feeValue": 3,
+                    "appliesTo": "ITEM_TOTAL"
+                  }
+                }
+              }
+            ],
+            "offerAttributes": {
+              "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
+              "@type": "ion:IONTradeOffer",
+              "policies": {
+                "returns": {
+                  "allowed": true,
+                  "policyRef": "ion://policy/return.standard.7d-sellerpays"
+                },
+                "cancellation": {
+                  "policyRef": "ion://policy/cancel.prepacked.free"
+                },
+                "warranty": {
+                  "policyRef": "ion://policy/warranty.standard.none"
+                },
+                "dispute": {
+                  "policyRef": "ion://policy/dispute.consumer.bpsk"
+                },
+                "grievanceSla": {
+                  "policyRef": "ion://policy/grievance-sla.consumer.standard"
+                },
+                "paymentTerms": {
+                  "policyRef": "ion://policy/payment-terms.upfront.full"
+                },
+                "settlement": {
+                  "settlementBasis": "AFTER_DELIVERY",
+                  "settlementWindow": "P1D"
+                }
+              }
+            }
+          },
+          "resources": [
+            {
+              "resource": {
+                "id": "MUG-CERAMIC-300ML"
+              },
+              "quantity": {
+                "unitQuantity": 1,
+                "unitCode": "EA"
+              }
+            }
+          ],
+          "commitmentAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeCommitment/v1/context.jsonld",
+            "@type": "ion:IONTradeCommitment"
+          }
+        }
+      ],
+      "consideration": [
+        {
+          "id": "CONSID-001",
+          "status": {
+            "code": "ACTIVE"
+          },
+          "considerationAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld",
+            "@type": "ion:IONTradeConsideration",
+            "totalAmount": 98790,
+            "currency": "IDR",
+            "paymentMethods": [
+              "PREPAID",
+              "COD",
+              "QR_CODE"
+            ],
+            "breakup": [
+              {
+                "title": "Ceramic Mug 300 ml",
+                "commitmentId": "L01",
+                "resourceId": "MUG-CERAMIC-300ML",
+                "amount": 89000,
+                "type": "BASE_PRICE"
+              },
+              {
+                "title": "Ongkos Kirim",
+                "amount": 0,
+                "type": "DELIVERY_CHARGE"
+              },
+              {
+                "title": "PPN 11%",
+                "amount": 9790,
+                "type": "TAX",
+                "taxDetail": {
+                  "rate": 0.11,
+                  "included": false,
+                  "taxableBase": 89000,
+                  "taxRegime": "PPN",
+                  "taxCategory": "BKP"
+                }
+              }
+            ],
+            "buyerFinderFee": {
+              "feeAmount": 2670
+            }
+          }
+        }
+      ],
+      "performance": [
+        {
+          "id": "PERF-001",
+          "commitmentIds": [
+            "L01"
+          ],
+          "status": {
+            "code": "DELIVERED"
+          },
+          "performanceAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
+            "@type": "ion:IONTradePerformance",
+            "fulfillingLocationId": "FC-NUSANTARA-HOME-SUDIRMAN-001",
+            "performanceMode": "DELIVERY",
+            "sla": {
+              "min": "PT5M",
+              "max": "PT2H",
+              "unitBasis": "ORDER_CONFIRMATION"
+            },
+            "deliveryOtp": "482930",
+            "stops": [
+              {
+                "id": "STOP-ORIGIN-001",
+                "type": "START",
+                "location": {
+                  "geo": {
+                    "type": "Point",
+                    "coordinates": [
+                      106.8111,
+                      -6.2604
+                    ]
+                  },
+                  "address": {
+                    "streetAddress": "Jl. Jend. Sudirman",
+                    "addressLocality": "Jakarta Selatan",
+                    "addressRegion": "DKI Jakarta",
+                    "postalCode": "12190",
+                    "addressCountry": "ID"
+                  }
+                }
+              },
+              {
+                "type": "END",
+                "location": {
+                  "geo": {
+                    "type": "Point",
+                    "coordinates": [
+                      106.807,
+                      -6.2271
+                    ]
+                  },
+                  "address": {
+                    "streetAddress": "No. 45, Gedung Sudirman Plaza, Jl. Jend. Sudirman",
+                    "addressLocality": "Jakarta Selatan",
+                    "addressRegion": "DKI Jakarta",
+                    "postalCode": "12190",
+                    "addressCountry": "ID"
+                  },
+                  "ionAddressAttributes": {
+                    "provinsiCode": "BPS-31",
+                    "kabupatenCode": "3171",
+                    "kelurahan": "Senayan",
+                    "kecamatan": "Kebayoran Baru",
+                    "@context": "https://schema.ion.id/release2/schema/common/Address/v1/context.jsonld",
+                    "@type": "ion:IONAddress"
+                  }
+                },
+                "contact": {
+                  "name": "Ahmad Fauzi",
+                  "phone": "+628123456789"
+                }
+              }
+            ],
+            "supportedPerformanceModes": [
+              "DELIVERY"
+            ]
+          }
+        },
+        {
+          "id": "PERF-RETURN-01",
+          "commitmentIds": [
+            "L01"
+          ],
+          "status": {
+            "code": "RETURN_REQUESTED",
+            "shortDesc": "Buyer requests return"
+          },
+          "performanceAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
+            "@type": "ion:IONTradePerformance",
+            "fulfillingLocationId": "FC-NUSANTARA-HOME-SUDIRMAN-001",
+            "performanceMode": "DELIVERY",
+            "sla": {
+              "min": "PT5M",
+              "max": "PT2H",
+              "unitBasis": "ORDER_CONFIRMATION"
+            },
+            "stops": [
+              {
+                "type": "START",
+                "location": {
+                  "geo": {
+                    "type": "Point",
+                    "coordinates": [
+                      106.807,
+                      -6.2271
+                    ]
+                  },
+                  "address": {
+                    "streetAddress": "No. 45, Gedung Sudirman Plaza, Jl. Jend. Sudirman",
+                    "addressLocality": "Jakarta Selatan",
+                    "addressRegion": "DKI Jakarta",
+                    "postalCode": "12190",
+                    "addressCountry": "ID"
+                  },
+                  "ionAddressAttributes": {
+                    "provinsiCode": "BPS-31",
+                    "kabupatenCode": "3171",
+                    "kelurahan": "Senayan",
+                    "kecamatan": "Kebayoran Baru",
+                    "@context": "https://schema.ion.id/release2/schema/common/Address/v1/context.jsonld",
+                    "@type": "ion:IONAddress"
+                  }
+                },
+                "contact": {
+                  "name": "Ahmad Fauzi",
+                  "phone": "+628123456789"
+                }
+              },
+              {
+                "id": "STOP-ORIGIN-001",
+                "type": "END",
+                "location": {
+                  "geo": {
+                    "type": "Point",
+                    "coordinates": [
+                      106.8111,
+                      -6.2604
+                    ]
+                  },
+                  "address": {
+                    "streetAddress": "Jl. Jend. Sudirman",
+                    "addressLocality": "Jakarta Selatan",
+                    "addressRegion": "DKI Jakarta",
+                    "postalCode": "12190",
+                    "addressCountry": "ID"
+                  }
+                }
+              }
+            ],
+            "supportedPerformanceModes": [
+              "DELIVERY"
+            ],
+            "performancePurpose": "RETURN",
+            "relatedPerformanceId": "PERF-001",
+            "commitmentAllocations": [
+              {
+                "commitmentId": "L01",
+                "resourceId": "MUG-CERAMIC-300ML",
+                "quantity": {
+                  "unitQuantity": 1,
+                  "unitCode": "EA"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "settlements": [
+        {
+          "id": "SETTLEMENT-001",
+          "considerationId": "CONSID-001",
+          "status": "COMMITTED",
+          "settlementAttributes": {
+            "@context": "https://schema.ion.id/release2/schema/common/Payment/v1/context.jsonld",
+            "@type": "ion:IONPayment",
+            "method": "QRIS",
+            "paymentRail": "QRIS",
+            "collectedBy": "BAP",
+            "timing": "ON_ORDER",
+            "status": "PAID",
+            "methodDetail": {
+              "qrisType": "DYNAMIC",
+              "qrisString": "00020101021226580014ID.CO.BCA.WWW011893600014301234560208INV00010303UMI51440014ID.CO.QRIS.WWW0215ID20200340123450303UMI5204581253033605405987905802ID5916NUSANTARA HOME6013JAKARTA PUSAT61051219062560703A016304CCE8",
+              "merchantId": "QRIS-NUSANTARA-HOME-SUDIRMAN-001",
+              "expiresAt": "2026-09-19T10:45:00.000+07:00"
+            },
+            "paidAt": "2026-09-19T10:32:15.000+07:00",
+            "gatewayRef": "GW-QRIS-2026041900001",
+            "currency": "IDR",
+            "amount": 98790,
+            "settlementAccounts": [
+              {
+                "holderRole": "BAP",
+                "allocationFor": "BAP",
+                "allocatedAmount": 2670,
+                "bankCode": "MANDIRI",
+                "accountNumber": "1370098765432",
+                "accountName": "PT Buyer App Indonesia"
+              },
+              {
+                "holderRole": "BPP",
+                "allocationFor": "BPP",
+                "allocatedAmount": 96120,
+                "bankCode": "BCA",
+                "accountNumber": "8730012345",
+                "accountName": "PT Seller App Indonesia"
+              }
+            ]
+          }
+        }
+      ],
+      "contractAttributes": {
+        "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeContract/v1/context.jsonld",
+        "@type": "ion:IONTradeContract",
+        "invoicePreferences": {
+          "invoiceType": "RECEIPT"
+        },
+        "deliveryPreferences": {
+          "leaveAtDoor": true
+        }
+      }
+    }
+  }
+}

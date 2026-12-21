@@ -62,8 +62,9 @@ type DeliveryGeo struct {
 type deliveryContractWire struct {
 	Performance []struct {
 		PerformanceAttributes struct {
-			Type            string `json:"type"`
-			DeliveryDetails *struct {
+			Type               string `json:"type"`
+			PerformancePurpose string `json:"performancePurpose"`
+			DeliveryDetails    *struct {
 				Address DeliveryPostalAddress `json:"address"`
 				Contact DeliveryContact       `json:"contact"`
 			} `json:"deliveryDetails"`
@@ -85,7 +86,7 @@ type deliveryContractWire struct {
 }
 
 // deliveryAddressFromContract returns the buyer's delivery address from the
-// first non-RETURN performance of a stored contract, or nil when it has none.
+// first performance that is not a return leg (performancePurpose or type RETURN) of a stored contract, or nil when it has none.
 func deliveryAddressFromContract(contract json.RawMessage) *DeliveryAddress {
 	if len(contract) == 0 {
 		return nil
@@ -96,7 +97,7 @@ func deliveryAddressFromContract(contract json.RawMessage) *DeliveryAddress {
 	}
 	for _, p := range c.Performance {
 		attrs := p.PerformanceAttributes
-		if attrs.Type == "RETURN" {
+		if attrs.Type == "RETURN" || attrs.PerformancePurpose == "RETURN" {
 			continue
 		}
 		for _, s := range attrs.Stops {
