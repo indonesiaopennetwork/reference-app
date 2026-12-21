@@ -4,7 +4,7 @@
 export const rupiah = n =>
   n == null ? '—' : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n);
 
-export const formatDistance = m => (m == null ? null : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+export const formatDistance = m => (m == null ? null : m < 1000 ? `${Math.round(m)} m` : m < 10000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en-US')} km`);
 
 // [city, pattern]: the cities oleh-oleh packets come from, as the console's
 // collection (oleh-oleh-frontend/src/qr/cities.js), checked on whole words.

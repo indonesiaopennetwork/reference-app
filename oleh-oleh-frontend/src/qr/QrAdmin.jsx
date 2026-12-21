@@ -890,13 +890,15 @@ function PacketForm({ id, navigate }) {
                 <p className="mt-1 text-[13px] leading-[1.45] text-grey">{form.allow_node_as_delivery ? 'To the traveller\'s address, priced by the seller at checkout.' : 'Not offered: tap Delivery above to offer it.'}</p>
               </div>
             </div>
-            <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
-            <Field label="Minimum order" htmlFor="minb" error={err('min_basket_value')} hint="The smallest order a traveller can place. 0 for none." className="max-w-xs">
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-grey">Rp</span>
-                <input id="minb" type="number" min="0" step="500" className={cx(inputClass(err('min_basket_value')), 'pl-10')} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
-              </div>
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <RadiusControl value={Number(form.radius_meters)} error={err('radius_meters')} onChange={v => set('radius_meters', v)} />
+              <Field label="Minimum order" htmlFor="minb" error={err('min_basket_value')} hint="The smallest order a traveller can place. 0 for none.">
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-grey">Rp</span>
+                  <input id="minb" type="number" min="0" step="500" className={cx(inputClass(err('min_basket_value')), 'pl-10')} value={form.min_basket_value} onChange={e => set('min_basket_value', e.target.value)} />
+                </div>
+              </Field>
+            </div>
             <p className="text-[13px] leading-[1.45] text-grey">These are promises to the traveller. The seller confirms stock, price and delivery again at checkout.</p>
           </div>
         </Card>
@@ -974,17 +976,21 @@ function QrPreview({ title, look, url }) {
   );
 }
 
-// RadiusControl: how far from the merchant a buyer may be to order.
+// RadiusControl: how far from the merchant a buyer may be to order, typed in
+// km (0.1 to 1,000); the form keeps meters. The typed text is kept as is so
+// "1." or an empty box can be edited freely.
 function RadiusControl({ value, error, onChange }) {
+  const [text, setText] = useState(() => String(value / 1000));
+  const typed = text.trim() === '' ? NaN : Math.round(Number(text) * 1000);
+  const shown = typed === value || (Number.isNaN(typed) && !value) ? text : String(value / 1000);
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between">
-        <label htmlFor="radius" className="text-xs font-semibold text-grey">Delivery range <span className="font-normal text-grey">(merchant to buyer)</span></label>
-        <span className="text-sm font-semibold text-brand-dark">{formatDistance(value)}</span>
+    <Field label="Delivery range" htmlFor="radius" error={error} hint="From the merchant to the buyer, 0.1 to 1,000 km.">
+      <div className="relative">
+        <input id="radius" type="number" inputMode="decimal" min="0.1" max="1000" step="0.1" className={cx(inputClass(error), 'pr-12')} value={shown}
+          onChange={e => { setText(e.target.value); const m = Math.round(Number(e.target.value) * 1000); onChange(e.target.value.trim() === '' || Number.isNaN(m) ? 0 : m); }} />
+        <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-grey">km</span>
       </div>
-      <input id="radius" type="range" min="100" max="25000" step="100" className="w-full accent-brand" value={value} onChange={e => onChange(Number(e.target.value))} />
-      {error && <p className="mt-1 text-xs font-semibold text-rose-700">{error}</p>}
-    </div>
+    </Field>
   );
 }
 

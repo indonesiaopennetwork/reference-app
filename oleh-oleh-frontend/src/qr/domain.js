@@ -49,7 +49,7 @@ export function validatePacketForm(f) {
   if (!f.title.trim()) e.title = 'Give the packet a name';
   else if (f.title.length > 120) e.title = 'Max 120 characters';
   const r = Number(f.radius_meters);
-  if (!Number.isInteger(r) || r < 100 || r > 25000) e.radius_meters = 'Whole meters, 100 to 25000';
+  if (!Number.isInteger(r) || r < 100 || r > 1000000) e.radius_meters = 'Enter 0.1 to 1,000 km';
   const mb = Number(f.min_basket_value);
   if (Number.isNaN(mb) || mb < 0) e.min_basket_value = 'Must be 0 or more';
   else if (Math.abs(mb * 100 - Math.round(mb * 100)) > 1e-6) e.min_basket_value = 'At most 2 decimals';
@@ -91,7 +91,7 @@ export function serverFieldErrors(err) {
 export const rupiah = n =>
   n == null ? '—' : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n);
 
-export const formatDistance = m => (m == null ? null : m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+export const formatDistance = m => (m == null ? null : m < 1000 ? `${Math.round(m)} m` : m < 10000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000).toLocaleString('en-US')} km`);
 
 export const shortTime = iso => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 

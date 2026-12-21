@@ -5035,7 +5035,7 @@ function QrPacketsPage() {
 
 function QrPacketEditor({ id, onDone }) {
   const { t } = useI18n()
-  const [form, setForm] = useState({ title: '', format_type: 'GENERAL', allow_node_as_delivery: true, radius_meters: 3000, min_basket_value: 0 })
+  const [form, setForm] = useState({ title: '', format_type: 'GENERAL', allow_node_as_delivery: true, radius_km: 3, min_basket_value: 0 })
   const [picked, setPicked] = useState([])
   const [version, setVersion] = useState(null)
   const [loadingPacket, setLoadingPacket] = useState(!!id)
@@ -5049,7 +5049,7 @@ function QrPacketEditor({ id, onDone }) {
     apiFetch(`/qr/packets/${id}`).then(p => {
       setForm({
         title: p.title, format_type: p.format_type || 'GENERAL', allow_node_as_delivery: p.allow_node_as_delivery,
-        radius_meters: p.radius_meters, min_basket_value: p.min_basket_value,
+        radius_km: p.radius_meters / 1000, min_basket_value: p.min_basket_value,
       })
       setPicked(p.items || [])
       setVersion(p.version)
@@ -5071,11 +5071,16 @@ function QrPacketEditor({ id, onDone }) {
   })
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }))
 
+  // The range is typed in km and sent in meters (radius_meters), 0.1 to 1,000 km.
+  const radiusMeters = String(form.radius_km).trim() === '' ? NaN : Math.round(Number(form.radius_km) * 1000)
+  const radiusOk = Number.isFinite(radiusMeters) && radiusMeters >= 100 && radiusMeters <= 1000000
+
   const save = async () => {
     setSaving(true); setErr(null)
+    const { radius_km: _km, ...rest } = form
     const body = {
-      ...form,
-      radius_meters: Number(form.radius_meters) || 0,
+      ...rest,
+      radius_meters: radiusMeters,
       min_basket_value: Number(form.min_basket_value) || 0,
       items: picked.map(({ catalog_id, resource_id }) => ({ catalog_id, resource_id })),
     }
@@ -5089,7 +5094,7 @@ function QrPacketEditor({ id, onDone }) {
 
   const labelCls = 'block text-xs font-semibold text-slate-400 mb-1.5'
   const inputCls = 'w-full bg-slate-900 border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-cyan-500/40 focus:bg-slate-800 transition-all'
-  const canSave = form.title.trim() && picked.length > 0 && !saving && !loadingPacket
+  const canSave = form.title.trim() && picked.length > 0 && radiusOk && !saving && !loadingPacket
 
   return (
     <div>
@@ -5121,8 +5126,9 @@ function QrPacketEditor({ id, onDone }) {
                   </select>
                 </div>
                 <div>
-                  <label className={labelCls}>{t('Delivery radius (m)')}</label>
-                  <input type="number" min={100} max={25000} step={100} className={inputCls} value={form.radius_meters} onChange={e => set('radius_meters', e.target.value)} />
+                  <label className={labelCls}>{t('Delivery range (km)')}</label>
+                  <input type="number" inputMode="decimal" min={0.1} max={1000} step={0.1} aria-invalid={!radiusOk} className={inputCls} value={form.radius_km} onChange={e => set('radius_km', e.target.value)} />
+                  {!radiusOk && <p className="mt-1 text-xs text-red-400">{t('Enter 0.1 to 1,000 km')}</p>}
                 </div>
                 <div>
                   <label className={labelCls}>{t('Minimum order (IDR)')}</label>
