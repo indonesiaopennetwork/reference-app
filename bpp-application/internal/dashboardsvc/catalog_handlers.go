@@ -696,6 +696,9 @@ func (h *Handler) insertOffer(ctx context.Context, q *dbsqlc.Queries, catalogID,
 	d := offerterms.FromConfig(h.cfg)
 	origAttrs := offer.OfferAttributes
 	offer.OfferAttributes = offerterms.FillAttributes(offer.OfferAttributes, d)
+	if len(offer.Considerations) > 0 { // Release 2 offerAttributes.price, from the price
+		offer.OfferAttributes = offerterms.FillPrice(offer.OfferAttributes, offer.Considerations[0].ConsiderationAttributes)
+	}
 	oAttrsCtx, oAttrsType := extractContextType(offer.OfferAttributes)
 	var validityStart, validityEnd pgtype.Timestamptz
 	if offer.Validity != nil {
@@ -759,7 +762,7 @@ func (h *Handler) insertOffer(ctx context.Context, q *dbsqlc.Queries, catalogID,
 //	@Param			id	path	string	true	"Catalog id, without the <bppId>/ prefix"
 //	@Param			body	body	PublishCatalogRequest	false	"Optional publish options"
 //	@Success		200	{object}	PublishCatalogResponse	"Accepted by the publish endpoint"
-//	@Failure		400	{object}	auth.ErrorResponse	"CDS_PUBLISH_URL not configured, or catalog has no products or offers to publish"
+//	@Failure		400	{object}	auth.ErrorResponse	"CDS_PUBLISH_URL not configured, catalog has no products or offers to publish, or an offer has no price (offers without a price ...: <offer ids>) -- each offer needs a consideration with currency and totalAmount for offerAttributes.price (ION-R2-TRD-0004)"
 //	@Failure		401	{object}	auth.ErrorResponse	"Bearer token missing (missing bearer token), or invalid or expired (invalid or expired token)"
 //	@Failure		403	{object}	auth.NoProviderResponse	"Valid token, but no seller profile (users row) for it; call POST /api/v1/auth/bootstrap"
 //	@Failure		404	{object}	auth.ErrorResponse	"Catalog doesn't exist, is deleted, or belongs to another seller (catalog not found)"
@@ -993,6 +996,10 @@ func (h *Handler) publishCatalogToCDS(ctx context.Context, catalogID string, for
 	// catalog and relaying the CDS's own cryptic schema-validation error.
 	if len(becknCat.Resources) == 0 && len(becknCat.Offers) == 0 {
 		return publishResult{http.StatusBadRequest, gin.H{"error": "catalog has no products or offers to publish"}}
+	}
+	// Release 2 (ION-R2-TRD-0004): every offer needs a price to publish.
+	if err := catalog.CheckPrices(becknCat); err != nil {
+		return publishResult{http.StatusBadRequest, gin.H{"error": err.Error()}}
 	}
 
 	// Forward to CDS using the same CDSCatalog stripping logic.
@@ -1610,6 +1617,9 @@ func (h *Handler) HandleAddOffer(c *gin.Context) {
 	d := offerterms.FromConfig(h.cfg)
 	origAttrs := req.OfferAttributes
 	req.OfferAttributes = offerterms.FillAttributes(req.OfferAttributes, d)
+	if len(req.Considerations) > 0 { // Release 2 offerAttributes.price, from the price
+		req.OfferAttributes = offerterms.FillPrice(req.OfferAttributes, req.Considerations[0].ConsiderationAttributes)
+	}
 	oAttrsCtx, oAttrsType := extractContextType(req.OfferAttributes)
 	var validityStart, validityEnd pgtype.Timestamptz
 	if req.Validity != nil {

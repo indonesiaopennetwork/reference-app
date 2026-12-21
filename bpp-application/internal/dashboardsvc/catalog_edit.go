@@ -297,6 +297,10 @@ func (h *Handler) HandleUpdateOffer(c *gin.Context) {
 	d := offerterms.FromConfig(h.cfg)
 	origAttrs := req.OfferAttributes
 	req.OfferAttributes = offerterms.FillAttributes(req.OfferAttributes, d)
+	// Keep offerAttributes.price (Release 2) in step with the edited price.
+	if len(req.Considerations) > 0 {
+		req.OfferAttributes = offerterms.FillPrice(req.OfferAttributes, req.Considerations[0].ConsiderationAttributes)
+	}
 	oAttrsCtx, oAttrsType := extractContextType(req.OfferAttributes)
 	var vs, ve pgtype.Timestamptz
 	if req.Validity != nil {

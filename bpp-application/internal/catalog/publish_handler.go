@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ import (
 const (
 	msgIDInvalidRequest = 1001
 	msgIDPublishFailed  = 1002
+	msgIDUnpricedOffers = 1003
 )
 
 // PublishHandler handles POST /v1/catalog/publish — the provider-facing catalog publish endpoint.
@@ -43,14 +45,14 @@ func NewPublishHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Lo
 //
 //	@Summary		Provider catalog publish (no auth)
 //	@ID			providerPublishCatalog
-//	@Description	Provider-facing publish API with no auth middleware. For each catalog it upserts the provider (replacing its locations) and the catalog, and replaces the catalog's resources and offers in one DB transaction; offers without terms get this BPP's default terms.
+//	@Description	Provider-facing publish API with no auth middleware. For each catalog it upserts the provider (replacing its locations) and the catalog, and replaces the catalog's resources and offers in one DB transaction; offers without terms get this BPP's default terms, and every offer gets offerAttributes.price (ION Release 2, ION-R2-TRD-0004) worked out from its first consideration: value is totalAmount, one UNIT component, and a negative DISCOUNT when the breakup has DISCOUNT lines.
 //	@Description	It then POSTs one catalog/publish request (onix-catalog-publish shape, catalog ids namespaced as <bppId>/<catalogId>) to CDS_PUBLISH_URL, signed when a BPP private key is set; when CDS_PUBLISH_URL is empty the forward is skipped and the call still ACKs. Inbound and outbound messages are logged to beckn_message_log.
 //	@Tags			catalogs
 //	@Accept			json
 //	@Produce		json
 //	@Param			body	body		ProviderPublishRequest		true	"Catalogs to save and publish"
 //	@Success		200		{object}	PublishAckResponse			"Saved, and forwarded when configured"
-//	@Failure		400		{object}	server.WscErrorResponse	"Body is not valid JSON, or catalogs is missing or empty (msgid 1001, errcode missing)"
+//	@Failure		400		{object}	server.WscErrorResponse	"Body is not valid JSON, or catalogs is missing or empty (msgid 1001, errcode missing); or a Trade offer has no price -- no consideration with currency and totalAmount to build offerAttributes.price from (msgid 1003, errcode missing, vals = the offer ids; nothing is saved)"
 //	@Failure		500		{object}	server.WscErrorResponse	"DB save failed, or the CDS forward failed (transport error or non-2xx reply): msgid 1002, errcode database_error"
 //	@Security
 //	@Router			/api/v1/catalog/publish [post]
@@ -63,6 +65,14 @@ func (h *PublishHandler) Handle(c *gin.Context, _ *service.Service) {
 	}
 
 	ack, err := h.publishSvc.Publish(c.Request.Context(), &req)
+	var unpriced *UnpricedOffersError
+	if errors.As(err, &unpriced) {
+		h.lh.WithModule("catalog.handler").Warn().Error(err).Log("catalog publish refused")
+		c.JSON(http.StatusBadRequest, wscutils.NewResponse(wscutils.ErrorStatus, nil, []wscutils.ErrorMessage{
+			wscutils.BuildErrorMessage(msgIDUnpricedOffers, wscutils.ErrcodeMissing, "offers.considerations", unpriced.OfferIDs...),
+		}))
+		return
+	}
 	if err != nil {
 		h.lh.WithModule("catalog.handler").Err().Error(err).Log("catalog publish failed")
 		c.JSON(http.StatusInternalServerError, wscutils.NewErrorResponse(msgIDPublishFailed, wscutils.ErrcodeDatabaseError))

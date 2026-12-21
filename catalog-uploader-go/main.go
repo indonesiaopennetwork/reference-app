@@ -228,6 +228,16 @@ func main() {
 			"offerAttributes": map[string]any{
 				"@type":   "ion:IONTradeOffer",
 				ldContext: "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
+				// Release 2 catalogue price (ION-R2-TRD-0004): the tax-inclusive
+				// selling price, equal to the consideration's totalAmount, as one
+				// UNIT component (the CSV has no discount column).
+				"price": map[string]any{
+					"currency": currency,
+					"value":    price,
+					"components": []map[string]any{
+						{"type": "UNIT", "currency": currency, "value": price},
+					},
+				},
 				"policies": map[string]any{
 					"returns": map[string]any{
 						"allowed": false,

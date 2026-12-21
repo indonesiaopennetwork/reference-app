@@ -3,6 +3,8 @@ package catalog
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/ion/winroom/bpp/internal/offerterms"
 )
 
 // ProviderPublishRequest is what a provider sends to POST /v1/catalog/publish.
@@ -81,9 +83,66 @@ func ToCDSCatalog(cat Catalog) CDSCatalog {
 		Descriptor: cat.Descriptor,
 		Provider:   cat.Provider,
 		Resources:  cdsResources,
-		Offers:     cat.Offers,
+		Offers:     offersWithPrice(cat.Offers),
 		Validity:   cat.Validity,
 	}
+}
+
+// offersWithPrice is a copy of offers with each one's offerAttributes.price
+// worked out from its first consideration (offerterms.FillPrice), so every
+// published offer carries the Release 2 catalogue price (ION-R2-TRD-0004)
+// whatever its source: the publish API, the uploader or the dashboard.
+func offersWithPrice(offers []Offer) []Offer {
+	if offers == nil {
+		return nil
+	}
+	out := make([]Offer, len(offers))
+	for i, o := range offers {
+		if len(o.Considerations) > 0 {
+			o.OfferAttributes = offerterms.FillPrice(o.OfferAttributes, o.Considerations[0].ConsiderationAttributes)
+		}
+		out[i] = o
+	}
+	return out
+}
+
+// UnpricedOffersError is returned when a catalog has Trade offers
+// (offerAttributes @type ion:IONTradeOffer) whose price can't be worked out:
+// no consideration, or one without currency and totalAmount. Release 2
+// (ION-R2-TRD-0004) rejects such a catalog, and such an offer can't be
+// quoted on select either, so it isn't published.
+type UnpricedOffersError struct{ OfferIDs []string }
+
+func (e *UnpricedOffersError) Error() string {
+	return "offers without a price (a consideration with currency and totalAmount is needed for offerAttributes.price, ION-R2-TRD-0004): " +
+		strings.Join(e.OfferIDs, ", ")
+}
+
+// CheckPrices returns an *UnpricedOffersError naming every Trade offer of
+// the catalogs whose catalogue price can't be worked out, or nil.
+func CheckPrices(catalogs ...Catalog) error {
+	var ids []string
+	for _, cat := range catalogs {
+		for _, o := range cat.Offers {
+			var attrs struct {
+				Type string `json:"@type"`
+			}
+			if json.Unmarshal(o.OfferAttributes, &attrs) != nil || attrs.Type != "ion:IONTradeOffer" {
+				continue
+			}
+			var cons map[string]any
+			if len(o.Considerations) > 0 {
+				_ = json.Unmarshal(o.Considerations[0].ConsiderationAttributes, &cons)
+			}
+			if _, ok := offerterms.Price(cons); !ok {
+				ids = append(ids, o.ID)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		return &UnpricedOffersError{OfferIDs: ids}
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +250,7 @@ func ToOnixCatalog(cat Catalog, bppID, bppURI string) OnixCatalog {
 		Descriptor: cat.Descriptor,
 		Provider:   cat.Provider,
 		Resources:  resources,
-		Offers:     cat.Offers,
+		Offers:     offersWithPrice(cat.Offers),
 		Validity:   cat.Validity,
 	}
 }

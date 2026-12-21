@@ -73,6 +73,10 @@ func (s *PublishService) Publish(ctx context.Context, req *ProviderPublishReques
 		})
 	}()
 
+	if err = CheckPrices(req.Catalogs...); err != nil {
+		return nil, err
+	}
+
 	if err = s.saveToDB(ctx, req); err != nil {
 		return nil, fmt.Errorf("save catalogs to DB: %w", err)
 	}
@@ -373,6 +377,9 @@ func replaceOffers(ctx context.Context, q *dbsqlc.Queries, bppID, catalogID stri
 
 		origAttrs := offer.OfferAttributes
 		offer.OfferAttributes = offerterms.FillAttributes(offer.OfferAttributes, d)
+		if len(offer.Considerations) > 0 {
+			offer.OfferAttributes = offerterms.FillPrice(offer.OfferAttributes, offer.Considerations[0].ConsiderationAttributes)
+		}
 		attrsCtx, attrsType := extractContextType(offer.OfferAttributes)
 
 		var validityStart, validityEnd pgtype.Timestamptz
