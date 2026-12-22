@@ -1826,6 +1826,7 @@ func (s *ClientService) GetStatus(ctx context.Context, txnIDStr string) (*Client
 		TransactionID: txnIDStr,
 		Status:        string(txn.Status),
 		UpdatedAt:     txn.UpdatedAt.Time,
+		Error:         statusError(txn.ErrorAction, txn.ErrorCode, txn.ErrorMessage, txn.ErrorPath, txn.ErrorCause),
 	}
 
 	if snapshot.ID != [16]byte{} {
@@ -1833,6 +1834,20 @@ func (s *ClientService) GetStatus(ctx context.Context, txnIDStr string) (*Client
 	}
 
 	return resp, nil
+}
+
+// statusError is the seller's stored callback error, nil when there is none.
+func statusError(action, code, message, path, cause *string) *StatusError {
+	if code == nil && message == nil {
+		return nil
+	}
+	v := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return &StatusError{Action: v(action), Code: v(code), Message: v(message), Path: v(path), Cause: v(cause)}
 }
 
 // GetStatusForBuyer is GetStatus scoped to a specific buyer -- returns an
@@ -1860,6 +1875,7 @@ func (s *ClientService) GetStatusForBuyer(ctx context.Context, txnIDStr, buyerSu
 		TransactionID: txnIDStr,
 		Status:        string(txn.Status),
 		UpdatedAt:     txn.UpdatedAt.Time,
+		Error:         statusError(txn.ErrorAction, txn.ErrorCode, txn.ErrorMessage, txn.ErrorPath, txn.ErrorCause),
 	}
 
 	if snapshot.ID != [16]byte{} {
@@ -1968,11 +1984,57 @@ func (s *ClientService) sendToBPP(ctx context.Context, callerURL, action string,
 	respBody, _ = io.ReadAll(resp.Body)
 
 	if resp.StatusCode != http.StatusOK {
-		callErr = fmt.Errorf("adapter returned status %d: %s", resp.StatusCode, string(respBody))
+		if reason := nackReason(respBody); reason != "" {
+			callErr = fmt.Errorf("adapter returned status %d: seller rejected the request: %s", resp.StatusCode, reason)
+		} else {
+			callErr = fmt.Errorf("adapter returned status %d: %s", resp.StatusCode, string(respBody))
+		}
 		return callErr
 	}
 
 	return nil
+}
+
+// nackReason is "code: message" from a NACK body, "" when it has none.
+// Adapters and sellers answer in a few shapes: ONIX's
+// {message:{ack:{status:NACK}}, error:{code,message}}, the ION spec's
+// {status:NACK, error:{code,message}}, and flat {code, message}.
+func nackReason(body []byte) string {
+	var b struct {
+		Error *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+		Message json.RawMessage `json:"message"`
+		Code    json.RawMessage `json:"code"`
+	}
+	if json.Unmarshal(body, &b) != nil {
+		return ""
+	}
+	join := func(code, msg string) string {
+		code, msg = strings.TrimSpace(code), strings.TrimSpace(msg)
+		switch {
+		case code != "" && msg != "":
+			return code + ": " + msg
+		default:
+			return code + msg
+		}
+	}
+	if b.Error != nil {
+		if r := join(b.Error.Code, b.Error.Message); r != "" {
+			return r
+		}
+	}
+	// Flat {code, message}: message is a string here, not ONIX's object.
+	var msg string
+	if json.Unmarshal(b.Message, &msg) == nil && msg != "" {
+		var code string
+		if json.Unmarshal(b.Code, &code) != nil {
+			code = strings.Trim(string(b.Code), `"`)
+		}
+		return join(code, msg)
+	}
+	return ""
 }
 
 // --- Beckn call structured logging helpers ---

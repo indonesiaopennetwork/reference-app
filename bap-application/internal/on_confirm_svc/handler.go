@@ -29,7 +29,7 @@ func NewOnConfirmHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.
 //
 //	@Summary		Receive on_confirm (active contract)
 //	@ID				webhookOnConfirm
-//	@Description	The BPP's confirmation. Asynchronously sets the transaction status to CONFIRMED, stores the on_confirm contract snapshot and logs the message. The adapter has already verified the Beckn signature; no auth.
+//	@Description	The BPP's confirmation. Asynchronously sets the transaction status to CONFIRMED, stores the on_confirm contract snapshot and logs the message. When the body carries error ({code, message, details{path, cause}}) instead of, or next to, message, the status becomes CONFIRM_FAILED with the error stored (GET /api/v1/status/{id} returns it) and no snapshot is stored. The adapter has already verified the Beckn signature; no auth.
 //	@Tags			beckn webhooks
 //	@Accept			json
 //	@Produce		json

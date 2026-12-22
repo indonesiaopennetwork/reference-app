@@ -29,7 +29,7 @@ func NewOnInitHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Log
 //
 //	@Summary		Receive on_init (draft contract)
 //	@ID				webhookOnInit
-//	@Description	The BPP's answer to init, carrying the contract with its BPP-assigned id. Asynchronously sets the transaction status to INIT_RECEIVED, stores the on_init contract snapshot and logs the message. The adapter has already verified the Beckn signature; no auth.
+//	@Description	The BPP's answer to init, carrying the contract with its BPP-assigned id. Asynchronously sets the transaction status to INIT_RECEIVED, stores the on_init contract snapshot and logs the message. When the body carries error ({code, message, details{path, cause}}, e.g. BIZ_FULFILLMENT_UNAVAILABLE for an address the seller can't deliver to) instead of, or next to, message, the status becomes INIT_FAILED with the error stored (GET /api/v1/status/{id} returns it) and no snapshot is stored, so init can be sent again. The adapter has already verified the Beckn signature; no auth.
 //	@Tags			beckn webhooks
 //	@Accept			json
 //	@Produce		json

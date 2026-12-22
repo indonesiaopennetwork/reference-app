@@ -647,6 +647,37 @@ function PlacingStoppedNote({ transaction }) {
   );
 }
 
+/* ─────────────────────────── CheckoutErrorNote ──────────────────────────── */
+// The seller answered on_select, on_init or on_confirm with an error instead
+// of the outcome; the BAP's status API returns it as transaction.error.
+const FAILED_STATUSES = ['QUOTE_FAILED', 'INIT_FAILED', 'CONFIRM_FAILED'];
+const ADDRESS_ERROR_CODES = ['BIZ_FULFILLMENT_UNAVAILABLE', 'POL_GEO_RESTRICTED'];
+function CheckoutErrorNote({ transaction }) {
+  const { t } = useI18n();
+  const status = transaction?.status;
+  const err = transaction?.error;
+  const title = status === 'QUOTE_FAILED' ? t('The seller could not quote this order')
+    : status === 'CONFIRM_FAILED' ? t('The seller could not confirm this order')
+      : ADDRESS_ERROR_CODES.includes(err?.code) ? t("The seller can't deliver to this address")
+        : t('The seller could not accept this order');
+  const hint = status === 'INIT_FAILED' ? t('Change your delivery details and place the order again.')
+    : status === 'CONFIRM_FAILED' ? t('If you were charged, contact support with the transaction id.')
+      : t('Try again, or choose another product.');
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} role="alert"
+      className="flex items-start gap-2 text-sm rounded-xl px-4 py-3 border text-rose-200 bg-rose-500/10 border-rose-500/25">
+      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+      <div className="space-y-1 min-w-0">
+        <p className="font-semibold">{title}</p>
+        {err?.message && <p className="text-rose-100/90">{err.message}</p>}
+        {err?.cause && <p className="text-xs text-rose-300/80">{err.cause}</p>}
+        <p className="text-xs text-slate-400">{hint}</p>
+        {err?.code && <p className="text-[10px] font-mono text-slate-500 break-all">{err.code}</p>}
+      </div>
+    </motion.div>
+  );
+}
+
 /* ─────────────────────────── ProductModal ───────────────────────────────── */
 function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfirm, isLoading }) {
   const { t } = useI18n();
@@ -656,8 +687,10 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
   const [imgIdxRaw, setImgIdx] = useState(0);
   const imgIdx = imgIdxRaw < images.length ? imgIdxRaw : 0; // another product's index
 
-  // Parse confirmed on_select contract once QUOTE_RECEIVED
-  const confirmedQuote = (status === 'QUOTE_RECEIVED' && transaction?.contract)
+  // Parse confirmed on_select contract once QUOTE_RECEIVED. After INIT_FAILED
+  // the latest contract is still that quote, and the buyer places it again.
+  const quoteStep = status === 'QUOTE_RECEIVED' || status === 'INIT_FAILED';
+  const confirmedQuote = (quoteStep && transaction?.contract)
     ? parseOnSelectContract(
       typeof transaction.contract === 'string'
         ? JSON.parse(transaction.contract)
@@ -765,8 +798,19 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
             </div>
           )}
 
+          {/* The seller answered with an error */}
+          {FAILED_STATUSES.includes(status) && <CheckoutErrorNote transaction={transaction} />}
+          {status === 'QUOTE_FAILED' && (
+            <button onClick={() => onSelect(product)} disabled={isLoading}
+              className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
+              {isLoading
+                ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Getting a quote…')}</>
+                : <><RefreshCw className="w-4 h-4" /> {t('Try again')}</>}
+            </button>
+          )}
+
           {/* on_select confirmed quote */}
-          {status === 'QUOTE_RECEIVED' && (
+          {quoteStep && (
             <ConfirmedQuotePanel quote={confirmedQuote} onInit={onInit} isLoading={isLoading}
               nameOf={id => (id === product.id ? product.name : null)} />
           )}
@@ -847,8 +891,11 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
   const [supportDesc, setSupportDesc] = useState('');
   const status = transaction?.status;
 
-  // Parse BPP-confirmed quote from on_select
-  const confirmedQuote = (status === 'QUOTE_RECEIVED' && transaction?.contract)
+  // Parse BPP-confirmed quote from on_select. After INIT_FAILED the latest
+  // contract is still that quote: the buyer fixes the details and places it
+  // again from the same form.
+  const quoteStep = status === 'QUOTE_RECEIVED' || status === 'INIT_FAILED';
+  const confirmedQuote = (quoteStep && transaction?.contract)
     ? parseOnSelectContract(
       typeof transaction.contract === 'string'
         ? JSON.parse(transaction.contract)
@@ -865,11 +912,14 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
   const STEPS = [t('Quote'), t('Billing'), t('Done')];
   const stepIndex = {
     SELECT_SENT: 0,
+    QUOTE_FAILED: 0,
     QUOTE_RECEIVED: 1,
+    INIT_FAILED: 1,
     INIT_SENT: 1,
     INIT_RECEIVED: 1,
     AWAITING_PAYMENT: 1,
     CONFIRM_SENT: 1,
+    CONFIRM_FAILED: 1,
     CONFIRMED: 2,
     STATUS_SENT: 2,
     CANCEL_SENT: 2,
@@ -931,6 +981,19 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
           </div>
         </div>
 
+        {/* ── The seller answered with an error ─────────────────────── */}
+        {FAILED_STATUSES.includes(status) && (
+          <div className="space-y-3">
+            <CheckoutErrorNote transaction={transaction} />
+            {status !== 'INIT_FAILED' && (
+              <button onClick={onDone}
+                className="w-full bg-slate-700 hover:bg-slate-600 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all">
+                <Sparkles className="w-4 h-4" /> {t('Back to Shopping')}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* ── Step: Waiting for on_select ─────────────────────────────── */}
         {status === 'SELECT_SENT' && (
           <div className="flex flex-col items-center gap-3 py-8">
@@ -944,13 +1007,13 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
         )}
 
         {/* ── Step: Quote received, but the seller can't supply it ────── */}
-        {status === 'QUOTE_RECEIVED' && blocked && (
+        {quoteStep && blocked && (
           <UnavailablePanel quote={confirmedQuote} onRemove={onRemoveItems}
             nameOf={id => cart.find(i => i.id === id)?.name} />
         )}
 
         {/* ── Step: Quote received → show BPP quote + billing form ────── */}
-        {status === 'QUOTE_RECEIVED' && !blocked && (
+        {quoteStep && !blocked && (
           <div className="space-y-4">
             {/* BPP confirmed quote */}
             {confirmedQuote && (
@@ -1228,9 +1291,9 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
       </div>
 
       {/* ── Sticky action footer ────────────────────────────────────── */}
-      {((status === 'QUOTE_RECEIVED' && !blocked) || (status === 'INIT_RECEIVED' && !placing) || (status === 'AWAITING_PAYMENT' && !placing)) && (
+      {((quoteStep && !blocked) || (status === 'INIT_RECEIVED' && !placing) || (status === 'AWAITING_PAYMENT' && !placing)) && (
         <div className="px-5 py-4 border-t border-white/[0.07] shrink-0">
-          {status === 'QUOTE_RECEIVED' && (
+          {quoteStep && (
             <button onClick={onInit} disabled={isLoading} data-tour="init"
               className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
               {isLoading
@@ -1469,6 +1532,9 @@ let _billingIdx = 0;
 const STATUS_COLORS = {
   CONFIRMED: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/20' },
   CANCELLED: { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/20' },
+  QUOTE_FAILED: { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/20' },
+  INIT_FAILED: { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/20' },
+  CONFIRM_FAILED: { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/20' },
   INIT_SENT: { bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/20' },
   CONFIRM_SENT: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: 'border-amber-500/20' },
   INIT_RECEIVED: { bg: 'bg-emerald-500/10', text: 'text-emerald-300', border: 'border-emerald-500/20' },
@@ -1485,6 +1551,7 @@ const STATUS_COLORS = {
 const TXN_STATUS_LABELS = {
   SELECT_SENT: 'Getting quote', QUOTE_RECEIVED: 'Quote received', INIT_SENT: 'Processing', INIT_RECEIVED: 'Preparing payment',
   AWAITING_PAYMENT: 'Awaiting payment',
+  QUOTE_FAILED: 'Quote failed', INIT_FAILED: 'Seller declined', CONFIRM_FAILED: 'Confirmation failed',
   CONFIRM_SENT: 'Confirming', CONFIRMED: 'Confirmed', STATUS_SENT: 'Checking status', CANCEL_SENT: 'Cancelling',
   CANCELLED: 'Cancelled', UPDATE_SENT: 'Updating', COMPLETE: 'Completed', RATE_SENT: 'Rating sent', SUPPORT_SENT: 'Support requested',
   Return_Initiated: 'Return requested', Return_Approved: 'Return approved', Return_Rejected: 'Return rejected',
@@ -2087,6 +2154,7 @@ function OrderDetailPanel({ txnId, onBack }) {
           </button>
         </div>
       )}
+      {FAILED_STATUSES.includes(detail.status) && <CheckoutErrorNote transaction={detail} />}
       {detail.status === 'CONFIRM_SENT' && (
         <div className="rounded-xl border border-amber-500/20 px-4 py-3 bg-amber-500/5 flex items-center gap-2 text-xs text-amber-300">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> {t('Confirming your order with the seller…')}
@@ -3208,7 +3276,7 @@ export default function App() {
       // Placing: once on_init is in, confirm follows on its own (below).
       const quoted = parseOnSelectContract(typeof transaction.contract === 'string'
         ? JSON.parse(transaction.contract) : transaction.contract)?.total ?? null;
-      setTransaction(p => ({ ...p, status: 'INIT_SENT', placing: true, quoteTotal: quoted, priceChanged: null }));
+      setTransaction(p => ({ ...p, status: 'INIT_SENT', placing: true, quoteTotal: quoted, priceChanged: null, error: null }));
     } catch (e) { alert(t('Init failed: {error}', { error: e.message })); }
     finally { setIsLoading(false); }
   };

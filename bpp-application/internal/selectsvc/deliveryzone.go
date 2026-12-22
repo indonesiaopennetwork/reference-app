@@ -3,8 +3,9 @@ package selectsvc
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
+
+	"github.com/ion/winroom/bpp/internal/deliveryarea"
 )
 
 // Delivery is priced by postal zone: the offer's delivery fee is the base,
@@ -12,7 +13,8 @@ import (
 // postal codes are. An Indonesian postal code (kode pos) narrows down digit
 // by digit: the 1st is the region, the first 2 the province area, the first
 // 3 the city / regency, and all 5 the kelurahan area. The more leading
-// digits two codes share, the nearer they are.
+// digits two codes share, the nearer they are (internal/deliveryarea, which
+// also decides whether the seller delivers there at all, at init).
 //
 // The BAP's demo merchant (bap-application qrsvc/deliveryzone.go) prices
 // with the same table, so keep the two in step.
@@ -27,11 +29,9 @@ var deliveryZones = []struct {
 	{0, 50000}, // elsewhere in Indonesia
 }
 
-var postalCodeRe = regexp.MustCompile(`^\d{5}$`)
-
 // validPostalCode: five digits, and not the 00000 placeholder buyer apps
 // send before they know the address.
-func validPostalCode(s string) bool { return postalCodeRe.MatchString(s) && s != "00000" }
+func validPostalCode(s string) bool { return deliveryarea.ValidPostalCode(s) }
 
 // zoneSurcharge is the surcharge for delivering from origin to dest; ok is
 // false when either postal code is unknown (then the base fee alone).
@@ -39,10 +39,7 @@ func zoneSurcharge(origin, dest string) (float64, bool) {
 	if !validPostalCode(origin) || !validPostalCode(dest) {
 		return 0, false
 	}
-	shared := 0
-	for shared < 5 && origin[shared] == dest[shared] {
-		shared++
-	}
+	shared := deliveryarea.SharedDigits(origin, dest)
 	for _, z := range deliveryZones {
 		if shared >= z.sharedDigits {
 			return z.surcharge, true
@@ -92,15 +89,7 @@ func (s *SelectService) originPostalCode(ctx context.Context, bppID string, comm
 		if c.Offer == nil || c.Offer.Provider == nil || c.Offer.Provider.ID == "" {
 			continue
 		}
-		var pc *string
-		err := s.pool.QueryRow(ctx, `
-			SELECT address_postal_code FROM provider_locations
-			 WHERE provider_id = $1 AND bpp_id = $2 AND address_postal_code ~ '^[0-9]{5}$'
-			 LIMIT 1`, c.Offer.Provider.ID, bppID).Scan(&pc)
-		if err == nil && pc != nil {
-			return *pc
-		}
-		break
+		return deliveryarea.OriginPostalCode(ctx, s.pool, c.Offer.Provider.ID, bppID, s.cfg.DeliveryOriginPostalCode)
 	}
 	return s.cfg.DeliveryOriginPostalCode
 }

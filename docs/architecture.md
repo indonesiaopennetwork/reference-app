@@ -513,6 +513,11 @@ stateDiagram-v2
     INIT_RECEIVED --> CONFIRM_SENT: POST /confirm
     CONFIRM_SENT --> CONFIRMED: on_confirm
 
+    SELECT_SENT --> QUOTE_FAILED: on_select with error
+    INIT_SENT --> INIT_FAILED: on_init with error
+    INIT_FAILED --> INIT_SENT: POST /init (e.g. another address)
+    CONFIRM_SENT --> CONFIRM_FAILED: on_confirm with error
+
     CONFIRMED --> STATUS_SENT: POST /request-status
     CONFIRMED --> CANCEL_SENT: POST /cancel
     CONFIRMED --> UPDATE_SENT: cancel or return some items
@@ -526,6 +531,7 @@ stateDiagram-v2
 ```
 
 - `on_status` and `on_update` only change the status when the contract's state is ACTIVE, CANCELLED or COMPLETE; anything else leaves it unchanged. They can arrive in any state (the seller sends them unasked).
+- A seller can answer `on_select`, `on_init` or `on_confirm` with an asynchronous `error` (`{code, message, details{path, cause}}`, e.g. `BIZ_FULFILLMENT_UNAVAILABLE` when it can't deliver to the address) instead of, or next to, `message`. `bap` then sets the step's `*_FAILED` status, keeps the error in `transactions.error_*` (returned by `GET /api/v1/status/:id` as `error`) and stores no snapshot, so the quote stays the latest contract and `POST /init` can be sent again. The frontend shows the error and never starts payment. `bpp` sends such an `on_init` when the END stop's postal code is outside the seller's coverage (`providers.delivery_coverage`, else `DELIVERY_COVERAGE`: AREA, CITY, PROVINCE, REGION or NATIONAL, default NATIONAL; `internal/deliveryarea`).
 - `on_rate` and `on_support` don't change the status, so an order stays at `RATE_SENT` / `SUPPORT_SENT` after rating or a support request.
 - On the seller side the contract itself goes **DRAFT** (init) → **ACTIVE** (confirm) → **COMPLETE** (delivered and past the completion window) or **CANCELLED**; fulfilment progress (Packed, Shipped, Delivered, returns) is tracked separately in `contract_performances`.
 

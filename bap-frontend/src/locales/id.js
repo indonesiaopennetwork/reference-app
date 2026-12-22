@@ -815,4 +815,15 @@ export default {
   "This QR code's products aren't on sale right now.": 'Produk dari kode QR ini sedang tidak dijual.',
   'Log in': 'Masuk',
   'Log in to check out': 'Masuk untuk checkout',
+  // Seller errors in checkout (on_select / on_init / on_confirm)
+  'The seller could not quote this order': 'Penjual tidak dapat memberi penawaran untuk pesanan ini',
+  'The seller could not confirm this order': 'Penjual tidak dapat mengonfirmasi pesanan ini',
+  "The seller can't deliver to this address": 'Penjual tidak dapat mengirim ke alamat ini',
+  'The seller could not accept this order': 'Penjual tidak dapat menerima pesanan ini',
+  'Change your delivery details and place the order again.': 'Ubah detail pengiriman Anda lalu buat pesanan lagi.',
+  'If you were charged, contact support with the transaction id.': 'Jika Anda sudah dikenai biaya, hubungi dukungan dengan ID transaksi.',
+  'Try again, or choose another product.': 'Coba lagi, atau pilih produk lain.',
+  'Quote failed': 'Penawaran gagal',
+  'Seller declined': 'Ditolak penjual',
+  'Confirmation failed': 'Konfirmasi gagal',
 }

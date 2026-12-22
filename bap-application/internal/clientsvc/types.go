@@ -98,9 +98,26 @@ type InitiatePaymentResult struct {
 // ClientStatusResponse returns the current state of a transaction/contract.
 type ClientStatusResponse struct {
 	TransactionID string          `json:"transaction_id" format:"uuid" validate:"required"`
-	Status        string          `json:"status" enums:"SELECT_SENT,QUOTE_RECEIVED,INIT_SENT,INIT_RECEIVED,AWAITING_PAYMENT,CONFIRM_SENT,CONFIRMED,CANCELLED,COMPLETE,STATUS_SENT,CANCEL_SENT,UPDATE_SENT,RATE_SENT,SUPPORT_SENT,DISCOVER_SENT,DISCOVER_RECEIVED" validate:"required"`
+	Status        string          `json:"status" enums:"SELECT_SENT,QUOTE_RECEIVED,QUOTE_FAILED,INIT_SENT,INIT_RECEIVED,INIT_FAILED,AWAITING_PAYMENT,CONFIRM_SENT,CONFIRMED,CONFIRM_FAILED,CANCELLED,COMPLETE,STATUS_SENT,CANCEL_SENT,UPDATE_SENT,RATE_SENT,SUPPORT_SENT,DISCOVER_SENT,DISCOVER_RECEIVED" validate:"required"`
 	Contract      json.RawMessage `json:"contract,omitempty" swaggertype:"object"` // Latest snapshot
 	UpdatedAt     time.Time       `json:"updated_at" format:"date-time" validate:"required"`
+	// The seller's error, when its last callback carried one instead of the
+	// outcome (status QUOTE_FAILED, INIT_FAILED or CONFIRM_FAILED).
+	Error *StatusError `json:"error,omitempty"`
+}
+
+// StatusError is the asynchronous error a seller's callback carried.
+type StatusError struct {
+	// The callback that carried it: on_select, on_init or on_confirm.
+	Action string `json:"action" example:"on_init"`
+	// The network's error code.
+	Code string `json:"code" example:"BIZ_FULFILLMENT_UNAVAILABLE"`
+	// The seller's description, to show the buyer.
+	Message string `json:"message" example:"Delivery is not available to the given address."`
+	// JSONPath of the request field at fault, if the seller gave it.
+	Path string `json:"path,omitempty" example:"$.message.contract.performance[0].performanceAttributes.stops[0].location.address.postalCode"`
+	// Further explanation, if the seller gave it.
+	Cause string `json:"cause,omitempty" example:"Postal code 80361 is outside this seller's delivery area. (OUTSIDE_DELIVERY_AREA)"`
 }
 
 // BecknRequest is the base structure for outbound Beckn calls (select/init/confirm).

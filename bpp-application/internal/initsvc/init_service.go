@@ -20,6 +20,7 @@ import (
 
 	dbsqlc "github.com/ion/winroom/bpp/db/sqlc"
 	"github.com/ion/winroom/bpp/internal/config"
+	"github.com/ion/winroom/bpp/internal/deliveryarea"
 	"github.com/ion/winroom/bpp/internal/httpclient"
 )
 
@@ -55,6 +56,31 @@ func (s *InitService) ProcessInit(ctx context.Context, req *InitRequest) {
 	reqJSON, _ := json.Marshal(req)
 
 	prettyLog(fmt.Sprintf("← IN   INIT      | txn=%.8s… | bap=%s", req.Context.TransactionID, req.Context.BapID), req)
+
+	// A delivery address outside this seller's coverage: no DRAFT contract;
+	// on_init carries the error instead (with the contract echoed as
+	// received, while ONIX still requires message).
+	if refusal := s.checkDeliverable(ctx, req); refusal != nil {
+		s.lh.WithModule("initsvc").Warn().Log(fmt.Sprintf("init refused on txn %s: %s (%s)", req.Context.TransactionID, refusal.Code, refusal.Details.Cause.Message))
+		s.writeMessageLog(ctx, dbsqlc.InsertMessageLogParams{
+			TransactionID:        uuidToPgtype(txID),
+			MessageID:            inboundMsgID,
+			Action:               dbsqlc.BecknActionInit,
+			Direction:            dbsqlc.MessageDirectionINBOUND,
+			Url:                  strPtr("/webhook/init"),
+			BapID:                strPtr(req.Context.BapID),
+			BapUri:               strPtr(req.Context.BapURI),
+			BppID:                strPtr(req.Context.BppID),
+			BppUri:               strPtr(req.Context.BppURI),
+			NetworkID:            strPtr(req.Context.NetworkID),
+			AckStatus:            dbsqlc.NullAckStatus{AckStatus: dbsqlc.AckStatusACK, Valid: true},
+			RequestPayload:       reqJSON,
+			ProcessingDurationMs: durationMs(start),
+		})
+		outboundMsgID := uuid.New()
+		s.callOnInit(ctx, txID, outboundMsgID, s.errorOnInit(req, outboundMsgID, refusal))
+		return
+	}
 
 	// This seller's payout terms and settlement account go into the contract
 	// before it is stored and echoed in on_init.
@@ -109,11 +135,90 @@ func (s *InitService) ProcessInit(ctx context.Context, req *InitRequest) {
 			TTL:           req.Context.TTL,
 			NetworkID:     req.Context.NetworkID,
 		},
-		Message: OnInitMessage{Contract: responseContract},
+		Message: &OnInitMessage{Contract: responseContract},
 	}
 
 	// POST on_init through ONIX BPP caller (so the request is signed) and log OUTBOUND.
 	s.callOnInit(ctx, txID, outboundMsgID, onInitReq)
+}
+
+// checkDeliverable returns the error to answer init with when the order's
+// delivery address is outside the seller's coverage, nil when it isn't (or
+// when there is nothing to judge by: a pickup, or no valid postal code).
+func (s *InitService) checkDeliverable(ctx context.Context, req *InitRequest) *AsyncError {
+	attrs := make([]json.RawMessage, len(req.Message.Contract.Performance))
+	for i, p := range req.Message.Contract.Performance {
+		attrs[i] = p.PerformanceAttributes
+	}
+	dest, ok := deliveryarea.FindDestination(attrs)
+	if !ok {
+		return nil
+	}
+	providerID := ""
+	for _, c := range req.Message.Contract.Commitments {
+		if c.Offer != nil && c.Offer.Provider != nil && c.Offer.Provider.ID != "" {
+			providerID = c.Offer.Provider.ID
+			break
+		}
+	}
+	fallback, _ := deliveryarea.ParseCoverage(s.cfg.DeliveryCoverage)
+	coverage := deliveryarea.ProviderCoverage(ctx, s.pool, providerID, s.cfg.BppID, fallback)
+	origin := deliveryarea.OriginPostalCode(ctx, s.pool, providerID, s.cfg.BppID, s.cfg.DeliveryOriginPostalCode)
+	if deliveryarea.Deliverable(origin, dest.PostalCode, coverage) {
+		return nil
+	}
+	return &AsyncError{
+		Code:    "BIZ_FULFILLMENT_UNAVAILABLE",
+		Message: "Delivery is not available to the given address.",
+		Details: &AsyncErrorDetails{
+			Path: dest.Path,
+			Cause: &AsyncError{
+				Code:    "OUTSIDE_DELIVERY_AREA",
+				Message: fmt.Sprintf("Postal code %s is outside this seller's delivery area (%s, from %s).", dest.PostalCode, coverageText(coverage), origin),
+			},
+		},
+	}
+}
+
+// coverageText says a coverage in words, for an error's cause.
+func coverageText(c deliveryarea.Coverage) string {
+	switch c {
+	case deliveryarea.CoverageArea:
+		return "same postal code only"
+	case deliveryarea.CoverageCity:
+		return "same city only"
+	case deliveryarea.CoverageProvince:
+		return "same province only"
+	case deliveryarea.CoverageRegion:
+		return "same region only"
+	}
+	return string(c)
+}
+
+// errorOnInit is the on_init that refuses init with e. message.contract
+// (the contract as received) is kept unless AsyncErrorIncludeMessage is
+// off: ONIX up to 1.9.x rejects an on_* without message.
+func (s *InitService) errorOnInit(req *InitRequest, msgID uuid.UUID, e *AsyncError) OnInitRequest {
+	out := OnInitRequest{
+		Context: BecknContext{
+			Version:       req.Context.Version,
+			Action:        "on_init",
+			Timestamp:     time.Now().UTC().Format(time.RFC3339),
+			MessageID:     msgID.String(),
+			TransactionID: req.Context.TransactionID,
+			BapID:         req.Context.BapID,
+			BapURI:        req.Context.BapURI,
+			BppID:         req.Context.BppID,
+			BppURI:        req.Context.BppURI,
+			TTL:           req.Context.TTL,
+			NetworkID:     req.Context.NetworkID,
+		},
+		Error: e,
+	}
+	if s.cfg.AsyncErrorIncludeMessage {
+		out.Message = &OnInitMessage{Contract: req.Message.Contract}
+	}
+	return out
 }
 
 // persistContract writes all contract sub-entities to the DB in a single transaction.

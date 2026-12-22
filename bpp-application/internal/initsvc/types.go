@@ -56,7 +56,26 @@ type InitContract struct {
 
 type OnInitRequest struct {
 	Context BecknContext `json:"context"`
-	Message OnInitMessage `json:"message"`
+	// Absent in an error-only callback ({context, error}).
+	Message *OnInitMessage `json:"message,omitempty"`
+	// Set when this seller can't take the order (e.g. the delivery address
+	// is outside its coverage).
+	Error *AsyncError `json:"error,omitempty"`
+}
+
+// AsyncError is the ION spec's asynchronous error in an on_* callback.
+type AsyncError struct {
+	Code    string             `json:"code"`
+	Message string             `json:"message"`
+	Details *AsyncErrorDetails `json:"details,omitempty"`
+}
+
+// AsyncErrorDetails says which request field was at fault, and why.
+// Cause is itself an Error (the spec's self-referencing details.cause): its
+// code may be seller-specific, unlike the top-level code.
+type AsyncErrorDetails struct {
+	Path  string      `json:"path,omitempty"`
+	Cause *AsyncError `json:"cause,omitempty"`
 }
 
 type OnInitMessage struct {
