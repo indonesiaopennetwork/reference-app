@@ -450,6 +450,28 @@ variable "commission_applies_to" {
   default     = "ITEM_TOTAL"
 }
 
+variable "delivery_coverage" {
+  description = "bpp-application's DELIVERY_COVERAGE: how far from its postal code a seller delivers, checked at init (an address outside it gets an on_init error BIZ_FULFILLMENT_UNAVAILABLE): AREA (same postal code), CITY (first 3 digits), PROVINCE (first 2), REGION (first digit) or NATIONAL (anywhere). A seller's providers.delivery_coverage overrides it. Needs an origin postal code (delivery_origin_postal_code or the seller's location) to have any effect."
+  type        = string
+  default     = "NATIONAL"
+
+  validation {
+    condition     = contains(["AREA", "CITY", "PROVINCE", "REGION", "NATIONAL"], upper(var.delivery_coverage))
+    error_message = "delivery_coverage must be AREA, CITY, PROVINCE, REGION or NATIONAL."
+  }
+}
+
+variable "delivery_origin_postal_code" {
+  description = "bpp-application's DELIVERY_ORIGIN_POSTAL_CODE: the 5-digit postal code orders ship from, for a seller whose location has no postal code. Used by the delivery_coverage check at init and also turns on postal-zone delivery pricing in on_select. Empty = no origin (no zone surcharge, every address deliverable)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.delivery_origin_postal_code == "" || can(regex("^[0-9]{5}$", var.delivery_origin_postal_code))
+    error_message = "delivery_origin_postal_code must be empty or a 5-digit postal code."
+  }
+}
+
 # Payout accounts (settlementAccounts): where the PJP pays the BAP the commission
 # sellers pay it and the BPP its order proceeds. The defaults are demo accounts.
 variable "bap_settlement_bank_code" {
