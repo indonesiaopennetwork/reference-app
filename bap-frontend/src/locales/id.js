@@ -848,4 +848,13 @@ export default {
   'Sending…': 'Mengirim…',
   'Accept': 'Terima',
   'The seller did not accept it: {error}': 'Penjual tidak menerimanya: {error}',
+  'In stock': 'Tersedia',
+  'Low stock': 'Stok terbatas',
+  'Out of stock': 'Stok habis',
+  'Pre-order': 'Pre-order',
+  'Discontinued': 'Tidak diproduksi lagi',
+  'Add to cart': 'Tambah ke keranjang',
+  '{n} versions': '{n} varian',
+  'Not sold with your other choices; picking it changes them': 'Tidak dijual dengan pilihan Anda yang lain; memilihnya akan mengubah pilihan itu',
+  'Out of stock': 'Stok habis',
 }

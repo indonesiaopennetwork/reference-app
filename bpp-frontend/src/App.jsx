@@ -428,7 +428,7 @@ function Sidebar({ active, onNav, open, onClose, onTour }) {
       {/* Nav */}
       <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
         {NAV_ITEMS.map(({ id, label, icon: Icon, desc }) => {
-          const isActive = active === id || (id === 'catalogs' && ['catalog_detail', 'create_catalog', 'add_product', 'add_offer', 'edit_product', 'edit_offer', 'publish'].includes(active))
+          const isActive = active === id || (id === 'catalogs' && ['catalog_detail', 'create_catalog', 'add_product', 'add_family', 'add_offer', 'edit_product', 'edit_offer', 'publish'].includes(active))
           return (
             <button key={id} data-tour={`nav-${id}`} onClick={() => { onNav(id); onClose?.() }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all group ${isActive ? 'text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
@@ -1528,6 +1528,8 @@ const EMPTY_RESOURCE = () => ({
   mfr_type: 'MANUFACTURER', mfr_name: '', mfr_address: '',
   common_name: '',
   net_qty_value: '', net_qty_unit: 'ML',
+  // variant family (Release 2): see applyVariantAttrs
+  variant: EMPTY_VARIANT(),
 })
 
 // IONTaxDetail enums (ion common/Tax/v1) offered in the offer form.
@@ -1923,6 +1925,127 @@ function buildResourceAttrs(r) {
   return attrs
 }
 
+// ── Product variants (Release 2, ION-R2-TRD-0003) ──────────────────────
+// A product sold in several versions (colours, sizes, storage, RAM) is a
+// variant family: one product (SKU) per combination, each with its own offer
+// and price, tied together by a family id. Exactly one SKU is the default --
+// the one buyers see first. A SKU's choices also set the matching product
+// attribute (physical.appearance.color, fashion.size, electronics.storage,
+// electronics.ram), so the two always agree, as the network checks.
+const VARIANT_AXES = [
+  { id: 'color', label: 'Color', nameId: 'Warna', nameEn: 'Color', placeholder: 'Black' },
+  { id: 'size', label: 'Size', nameId: 'Ukuran', nameEn: 'Size', placeholder: 'M' },
+  { id: 'storage', label: 'Storage', nameId: 'Penyimpanan', nameEn: 'Storage', placeholder: '256 GB' },
+  { id: 'ram', label: 'RAM', nameId: 'Memori', nameEn: 'Memory', placeholder: '8 GB' },
+]
+
+function EMPTY_VARIANT() { return { family_id: '', is_default: false, values: {} } }
+
+// A choice's language-independent code: "Phantom Black" -> phantom-black,
+// "256 GB" -> 256gb (as in ION's examples).
+function variantCode(axis, value) {
+  const code = String(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return axis === 'storage' || axis === 'ram' ? code.replaceAll('-', '') : code
+}
+
+// "256 GB" -> { unitQuantity: 256, unitText: 'GB' }, or null.
+function variantQuantity(value) {
+  const m = String(value).trim().match(/^(\d+(?:\.\d+)?)\s*(\S.*)$/)
+  return m ? { unitQuantity: Number(m[1]), unitText: m[2].trim() } : null
+}
+
+// The axes a SKU's choices fill, in VARIANT_AXES order.
+const variantAxesOf = values => VARIANT_AXES.filter(a => String(values?.[a.id] ?? '').trim())
+
+const sameText = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase()
+
+// Sets resource attributes' variant fields (in place) from the form's
+// variant: resourceStructure VARIANT, the family id, the default flag, the
+// groups and this SKU's values, and the product attribute each choice must
+// agree with. Without a family id the product is PLAIN (or keeps another
+// structure it was saved with). stored: the SKU's attributes as saved, whose
+// group names and value texts (e.g. Bahasa and English) are kept.
+function applyVariantAttrs(attrs, variant, stored = {}) {
+  for (const k of ['variantFamilyId', 'isDefaultVariant', 'variantGroups', 'variantValues']) delete attrs[k]
+  const familyId = (variant?.family_id || '').trim()
+  if (!familyId) {
+    attrs.resourceStructure = stored.resourceStructure && stored.resourceStructure !== 'VARIANT' ? stored.resourceStructure : 'PLAIN'
+    return attrs
+  }
+  const axes = variantAxesOf(variant.values)
+  const storedGroups = Object.fromEntries((stored.variantGroups || []).map(g => [g.id, g]))
+  const storedValues = Object.fromEntries((stored.variantValues || []).map(v => [v.option, v]))
+  attrs.resourceStructure = 'VARIANT'
+  attrs.variantFamilyId = familyId
+  attrs.isDefaultVariant = !!variant.is_default
+  attrs.variantGroups = axes.map(a => storedGroups[a.id] || { id: a.id, name: { id: a.nameId, en: a.nameEn } })
+  attrs.variantValues = axes.map(a => {
+    const text = String(variant.values[a.id]).trim()
+    const old = storedValues[a.id]
+    if (old && (sameText(old.value?.id, text) || sameText(old.value?.en, text))) return old
+    return { option: a.id, code: variantCode(a.id, text), value: { id: text, en: text } }
+  })
+  for (const a of axes) {
+    const text = String(variant.values[a.id]).trim()
+    if (a.id === 'color') {
+      attrs.physical = { ...(attrs.physical || {}) }
+      attrs.physical.appearance = { ...(attrs.physical.appearance || {}), color: text }
+    } else if (a.id === 'size') {
+      attrs.fashion = { ...(attrs.fashion || {}), size: text }
+    } else {
+      const q = variantQuantity(text)
+      if (q) attrs.electronics = { ...(attrs.electronics || {}), [a.id]: q }
+    }
+  }
+  return attrs
+}
+
+// The form's variant from saved resource attributes.
+function variantFromAttrs(a = {}) {
+  if (!a.variantFamilyId) return EMPTY_VARIANT()
+  return {
+    family_id: a.variantFamilyId,
+    is_default: !!a.isDefaultVariant,
+    values: Object.fromEntries((a.variantValues || []).map(v => [v.option, v.value?.en ?? v.value?.id ?? v.code])),
+  }
+}
+
+// "Black / 256 GB / 8 GB" -- a SKU's choices, for labels.
+const variantLabel = values => variantAxesOf(values).map(a => String(values[a.id]).trim()).join(' / ')
+
+// Family id, default flag and one choice per axis, on the product form.
+function VariantFields({ variant, onChange, labelCls, inputCls, t }) {
+  const v = variant || EMPTY_VARIANT()
+  const set = (k, val) => onChange({ ...v, [k]: val })
+  return (
+    <div className="space-y-3">
+      <div>
+        <label className={labelCls}>{t('Variant family ID')}</label>
+        <input className={inputCls} value={v.family_id} onChange={e => set('family_id', e.target.value)} placeholder="nusa-x1" />
+        <p className="mt-1 text-[10px] text-slate-600">{t('Leave empty for a product without versions. Every version (colour, size, storage, RAM) of one product uses the same family ID.')}</p>
+      </div>
+      {v.family_id.trim() && (
+        <>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="accent-blue-500" checked={!!v.is_default} onChange={e => set('is_default', e.target.checked)} />
+            <span className="text-xs text-slate-300">{t('Default version (shown to buyers first; one per family)')}</span>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {VARIANT_AXES.map(a => (
+              <div key={a.id}>
+                <label className={labelCls}>{t(a.label)}</label>
+                <input className={inputCls} value={v.values?.[a.id] ?? ''} placeholder={a.placeholder}
+                  onChange={e => set('values', { ...(v.values || {}), [a.id]: e.target.value })} />
+              </div>
+            ))}
+          </div>
+          <p className="text-[10px] text-slate-600">{t('Fill the same fields on every version of the family. They also set the product\'s colour, size, storage and RAM.')}</p>
+        </>
+      )}
+    </div>
+  )
+}
+
 // Build offerAttributes JSON-LD from flat form fields.
 // Returns undefined when no meaningful attributes are set so the field is
 // omitted from the payload entirely (avoids sending a broken @context to CDS).
@@ -1965,6 +2088,7 @@ function resourceToForm(r) {
     mfr_type: mfr.type || 'MANUFACTURER', mfr_name: mfr.name || '', mfr_address: mfr.address || '',
     common_name: pkg.commonOrGenericName || '',
     net_qty_value: s(pkg.netQuantity?.unitQuantity), net_qty_unit: pkg.netQuantity?.unitCode || 'ML',
+    variant: variantFromAttrs(a),
   }
 }
 
@@ -3901,6 +4025,25 @@ function CatalogDetailPage({ onNav, catalogId }) {
     return rOffers.map((offer, i) => ({ resource: r, offer, isFirst: i === 0 }))
   })
 
+  // Number of default SKUs per variant family, so a family with two
+  // defaults (refused at publish) still offers "Make default" on each.
+  const familyDefaults = {}
+  for (const r of resources) {
+    const a = r.resourceAttributes
+    if (a?.variantFamilyId && a.isDefaultVariant) familyDefaults[a.variantFamilyId] = (familyDefaults[a.variantFamilyId] || 0) + 1
+  }
+
+  // Variant families: make one SKU the family's default (the server unsets
+  // the others in the same transaction).
+  const handleMakeDefault = async rid => {
+    try {
+      await apiFetch(`/catalogs/${catalogId}/variant-default`, { method: 'POST', body: JSON.stringify({ resourceId: rid }) })
+      reload().catch(err => console.error(err))
+    } catch (err) {
+      alert(err.message)
+    }
+  }
+
   const handlePublish = async () => {
     if (!window.confirm(t('Publish this catalog to the Beckn network?'))) return
     setPublishing(true)
@@ -4069,6 +4212,10 @@ function CatalogDetailPage({ onNav, catalogId }) {
             className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold border border-slate-500/30 text-slate-400 hover:bg-slate-500/10 transition-colors">
             <Tag size={14} /> {t('Add Offer')}
           </button>
+          <button onClick={() => onNav('add_family', { catalogId })}
+            className="flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-semibold border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 transition-colors">
+            <Layers size={14} /> {t('Add Variant Family')}
+          </button>
           <button data-tour="add-product" onClick={() => onNav('add_product', { catalogId })}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold border border-blue-500/30 text-blue-400 hover:bg-blue-500/10 transition-colors">
             <Plus size={14} /> {t('Add Product')}
@@ -4173,6 +4320,19 @@ function CatalogDetailPage({ onNav, catalogId }) {
                         <div>
                           <p className="font-semibold text-white">{r.name}</p>
                           <p className="text-[11px] font-mono text-slate-500">{r.id}</p>
+                          {r.resourceAttributes?.variantFamilyId && (() => {
+                            const v = variantFromAttrs(r.resourceAttributes)
+                            return (
+                              <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                <span className="px-1.5 py-0.5 rounded bg-purple-500/10 border border-purple-500/30 text-purple-300">
+                                  {t('Family {id}', { id: v.family_id })}{variantLabel(v.values) ? ` · ${variantLabel(v.values)}` : ''}
+                                </span>
+                                {v.is_default && <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">{t('Default')}</span>}
+                                {v.is_default && familyDefaults[v.family_id] > 1 && <span className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">{t('Family has more than one default')}</span>}
+                                {(!v.is_default || familyDefaults[v.family_id] > 1) && <button type="button" onClick={() => handleMakeDefault(r.id)} className="text-blue-400 hover:underline">{t(v.is_default ? 'Keep only this as default' : 'Make default')}</button>}
+                              </p>
+                            )
+                          })()}
                         </div>
                       </div>
                     ) : (
@@ -4502,12 +4662,16 @@ function AddProductPage({ onNav, catalogId, editResourceId }) {
       return
     }
     if (custom.length) crcAttrs = { ...crcAttrs, [CUSTOM_ATTRIBUTES_FIELD]: custom }
+    if (res.variant?.family_id?.trim() && !variantAxesOf(res.variant.values).length) {
+      setError(t('A version of a variant family needs at least one choice (colour, size, storage or RAM).'))
+      return
+    }
     setLoading(true); setError(null)
 
     // Common attributes, plus the CRC and its category attributes.
     const common = buildResourceAttrs(res)
     const resourceAttrs = common || Object.keys(crcAttrs).length
-      ? { ...(common || { '@context': TRADE_RESOURCE_CONTEXT, '@type': 'ion:IONTradeResource' }), ...crcAttrs }
+      ? applyVariantAttrs({ ...(common || { '@context': TRADE_RESOURCE_CONTEXT, '@type': 'ion:IONTradeResource' }), ...crcAttrs }, res.variant, storedAttrs || {})
       : undefined
     const mediaFile = productMediaFiles(res)
 
@@ -4745,6 +4909,11 @@ function AddProductPage({ onNav, catalogId, editResourceId }) {
           )}
         </Card>
 
+        <Card className="p-4 sm:p-6">
+          <p className="text-xs uppercase tracking-widest text-slate-500 font-bold pb-3 border-b border-white/[0.06] mb-4">🎨 {t('Variant (optional)')}</p>
+          <VariantFields variant={res.variant} onChange={v => rSet('variant', v)} labelCls={labelCls} inputCls={inputCls} t={t} />
+        </Card>
+
         <div className="flex flex-col sm:flex-row gap-3">
           <button type="button" onClick={() => onNav('catalog_detail', { catalogId })}
             className="px-5 py-3 rounded-xl text-sm font-semibold border border-white/[0.10] text-slate-400 hover:text-white transition-colors text-center">
@@ -4778,7 +4947,266 @@ function AddProductPage({ onNav, catalogId, editResourceId }) {
   )
 }
 
+// ── Add Variant Family Page ───────────────────────────────────────────────
+// One product sold in several versions: the seller lists the choices on each
+// axis (e.g. colour "Black, Green", storage "128 GB, 256 GB"), the page lists
+// every combination, and the seller keeps the ones sold, gives each a price
+// and picks the default. Saving creates one product and one offer per kept
+// combination (see applyVariantAttrs); the offer terms below apply to all.
+
+// Every combination of the axes' choices: [{ key, values: { axis: text } }].
+function variantCombinations(choices) {
+  let combos = [{}]
+  for (const a of VARIANT_AXES) {
+    const list = [...new Set(String(choices[a.id] || '').split(',').map(x => x.trim()).filter(Boolean))]
+    if (!list.length) continue
+    combos = combos.flatMap(c => list.map(v => ({ ...c, [a.id]: v })))
+  }
+  if (combos.length === 1 && !Object.keys(combos[0]).length) return []
+  return combos.map(values => ({ key: variantAxesOf(values).map(a => `${a.id}=${variantCode(a.id, values[a.id])}`).join('|'), values }))
+}
+
+function VariantFamilyPage({ onNav, catalogId }) {
+  const { t } = useI18n()
+  const labelCls = 'block text-[11px] uppercase tracking-widest text-slate-500 font-semibold mb-1'
+  const inputCls = 'w-full px-3 py-2 rounded-lg text-sm text-white placeholder-slate-600 border border-white/[0.08] bg-slate-900 focus:outline-none focus:border-blue-500/50 transition-colors'
+  const { data: catalogData } = useApi(`/catalogs/${catalogId}`, [catalogId])
+  const catalogCrc = catalogData?.catalog?.crc || ''
+
+  const [base, setBase] = useState({ family_id: '', name: '', short_desc: '', long_desc: '', brand: '', media_url: '' })
+  const bSet = (k, v) => setBase(b => ({ ...b, [k]: v }))
+  const [choices, setChoices] = useState({})
+  // Per combination key: { include, price, image }; defaultKey: the default SKU.
+  const [rows, setRows] = useState({})
+  const [defaultKey, setDefaultKey] = useState('')
+  const [off, setOff] = useState(() => ({ ...EMPTY_OFFER(), ...sampleValidity() }))
+  const oSet = (k, v) => setOff(o => ({ ...o, [k]: v }))
+  const [offOpen, setOffOpen] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState(null)
+  const [done, setDone] = useState(null)
+
+  const combos = useMemo(() => variantCombinations(choices), [choices])
+  const row = k => ({ include: true, price: '', image: '', ...(rows[k] || {}) })
+  const setRow = (k, patch) => setRows(r => ({ ...r, [k]: { ...row(k), ...patch } }))
+  const skuId = c => `${variantCode('', base.family_id) || 'family'}-${variantAxesOf(c.values).map(a => variantCode(a.id, c.values[a.id])).join('-')}`
+  const kept = combos.filter(c => row(c.key).include)
+  // A family that already has a default in this catalog keeps it unless the
+  // seller picks a new one here (then the server moves the default after
+  // saving), so adding versions never leaves two defaults.
+  const newIds = new Set(kept.map(skuId))
+  const existingDefault = (catalogData?.resources || []).find(r =>
+    !newIds.has(r.id) && base.family_id.trim() && r.resourceAttributes?.variantFamilyId === base.family_id.trim() && r.resourceAttributes?.isDefaultVariant)
+  const effectiveDefault = kept.some(c => c.key === defaultKey) ? defaultKey : (existingDefault ? '' : kept[0]?.key)
+
+  const handleSubmit = async e => {
+    e.preventDefault()
+    if (!base.family_id.trim() || !base.name.trim()) { setError(t('Family ID and product name are required.')); return }
+    if (!kept.length) { setError(t('Keep at least one combination.')); return }
+    const unpriced = kept.filter(c => !(Number(row(c.key).price) > 0))
+    if (unpriced.length) { setError(t('Give every kept combination a price ({list}).', { list: unpriced.map(c => variantLabel(c.values)).join(', ') })); return }
+    setSaving(true); setError(null)
+    const created = []
+    try {
+      for (const c of kept) {
+        const id = skuId(c)
+        const label = variantLabel(c.values)
+        const name = `${base.name.trim()} (${label})`
+        const r = { ...EMPTY_RESOURCE(), id, name, short_desc: base.short_desc, long_desc: base.long_desc, brand: base.brand,
+          media_url: row(c.key).image || base.media_url }
+        const attrs = applyVariantAttrs(
+          { ...buildResourceAttrs(r), ...(catalogCrc ? { [CRC_FIELD]: catalogCrc } : {}) },
+          { family_id: base.family_id.trim(), is_default: !existingDefault && c.key === effectiveDefault, values: c.values })
+        const resource = {
+          id,
+          descriptor: { name, shortDesc: base.short_desc, longDesc: base.long_desc, mediaFile: productMediaFiles(r) },
+          resourceAttributes: attrs,
+        }
+        // The product and its offer in one call (one transaction).
+        const offer = buildOfferPayload({ ...off, id: `offer-${id}`, name, resource_ids: id, price: row(c.key).price })
+        await apiFetch(`/catalogs/${catalogId}/products`, { method: 'POST', body: JSON.stringify({ resource, offer }) })
+        created.push(id)
+      }
+      const picked = kept.find(c => c.key === effectiveDefault)
+      if (existingDefault && picked) {
+        await apiFetch(`/catalogs/${catalogId}/variant-default`, { method: 'POST', body: JSON.stringify({ resourceId: skuId(picked) }) })
+      }
+      setDone(created)
+      setTimeout(() => onNav('catalog_detail', { catalogId }), 1500)
+    } catch (err) {
+      setError(created.length
+        ? t('{error} -- saved before it stopped: {list}', { error: err.message, list: created.join(', ') })
+        : err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 gap-4">
+        <CheckCircle2 size={48} className="text-emerald-400" />
+        <p className="text-white text-lg font-semibold">{t('{n} versions saved', { n: done.length })}</p>
+        <p className="text-slate-500 text-sm">{t('Back to the catalog — publish to send them')}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-3xl space-y-6">
+      <div className="flex items-center gap-3">
+        <button onClick={() => onNav('catalog_detail', { catalogId })} className="p-2 rounded-lg border border-white/[0.08] text-slate-400 hover:text-white transition-colors">
+          <ArrowLeft size={16} />
+        </button>
+        <div className="flex-1">
+          <h1 className="text-2xl font-bold text-white tracking-tight">{t('Add Variant Family')}</h1>
+          <p className="text-xs text-slate-500 mt-0.5">{t('One product in several versions (colour, size, storage, RAM), each with its own price.')}</p>
+        </div>
+      </div>
+
+      {error && <ErrorBox message={error} />}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Card className="p-4 sm:p-6">
+          <p className="text-xs uppercase tracking-widest text-slate-500 font-bold pb-3 border-b border-white/[0.06] mb-4">📦 {t('Product')}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label className={labelCls}>{t('Variant family ID')} *</label>
+              <input className={inputCls} value={base.family_id} onChange={e => bSet('family_id', e.target.value)} placeholder="nusa-x1" required />
+            </div>
+            <div><label className={labelCls}>{t('Product name')} *</label>
+              <input className={inputCls} value={base.name} onChange={e => bSet('name', e.target.value)} placeholder="Nusa X1" required />
+            </div>
+            <div><label className={labelCls}>{t('Brand')}</label>
+              <input className={inputCls} value={base.brand} onChange={e => bSet('brand', e.target.value)} placeholder="Nusa" />
+            </div>
+            <div><label className={labelCls}>{t('Image URL')}</label>
+              <input className={inputCls} value={base.media_url} onChange={e => bSet('media_url', e.target.value)} placeholder="https://…" />
+            </div>
+            <div className="col-span-full"><label className={labelCls}>{t('Short Description')}</label>
+              <input className={inputCls} value={base.short_desc} onChange={e => bSet('short_desc', e.target.value)} />
+            </div>
+            <div className="col-span-full"><label className={labelCls}>{t('Long Description')}</label>
+              <textarea className={inputCls} rows={2} value={base.long_desc} onChange={e => bSet('long_desc', e.target.value)} />
+            </div>
+          </div>
+        </Card>
+
+        <Card className="p-4 sm:p-6">
+          <p className="text-xs uppercase tracking-widest text-slate-500 font-bold pb-3 border-b border-white/[0.06] mb-4">🎨 {t('Options')}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {VARIANT_AXES.map(a => (
+              <div key={a.id}><label className={labelCls}>{t(a.label)}</label>
+                <input className={inputCls} value={choices[a.id] || ''} onChange={e => setChoices(c => ({ ...c, [a.id]: e.target.value }))}
+                  placeholder={`${a.placeholder}, …`} />
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-[10px] text-slate-600">{t('Comma-separated choices; leave an option empty when the product has no such choice.')}</p>
+
+          {combos.length > 0 && (
+            <div className="mt-4 overflow-x-auto"><table className="w-full text-sm min-w-[520px]">
+              <thead><tr className="border-b border-white/[0.06]">
+                {['Sold', 'Version', 'Price', 'Image URL (optional)', 'Default'].map(h => (
+                  <th key={h} className="px-2 py-2 text-left text-[10px] uppercase tracking-widest text-slate-500 font-semibold">{t(h)}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {combos.map(c => {
+                  const r = row(c.key)
+                  return (
+                    <tr key={c.key} className={`border-b border-white/[0.04] ${r.include ? '' : 'opacity-40'}`}>
+                      <td className="px-2 py-2"><input type="checkbox" className="accent-blue-500" checked={r.include} onChange={e => setRow(c.key, { include: e.target.checked })} /></td>
+                      <td className="px-2 py-2"><p className="text-slate-200">{variantLabel(c.values)}</p><p className="text-[10px] font-mono text-slate-600">{skuId(c)}</p></td>
+                      <td className="px-2 py-2 w-36"><input className={inputCls} type="number" min="0" step="0.01" disabled={!r.include} value={r.price} onChange={e => setRow(c.key, { price: e.target.value })} placeholder="3499000" /></td>
+                      <td className="px-2 py-2"><input className={inputCls} disabled={!r.include} value={r.image} onChange={e => setRow(c.key, { image: e.target.value })} placeholder={t('Same as product')} /></td>
+                      <td className="px-2 py-2 text-center"><input type="radio" name="variant-default" className="accent-blue-500" disabled={!r.include}
+                        checked={c.key === effectiveDefault} onChange={() => setDefaultKey(c.key)} /></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            {existingDefault && (
+              <label className="mt-3 flex items-center gap-2 text-xs text-slate-300">
+                <input type="radio" name="variant-default" className="accent-blue-500" checked={!effectiveDefault} onChange={() => setDefaultKey('')} />
+                {t('Keep the current default: {name}', { name: existingDefault.name || existingDefault.id })}
+              </label>
+            )}
+            </div>
+          )}
+        </Card>
+
+        <Card className="p-4 sm:p-6">
+          <p className="text-xs uppercase tracking-widest text-slate-500 font-bold pb-3 border-b border-white/[0.06] mb-4">🏷️ {t('Offer terms (all versions)')}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><label className={labelCls}>{t('Currency')}</label>
+              <select className={inputCls} value={off.currency} onChange={e => oSet('currency', e.target.value)}>
+                {['IDR', 'INR', 'USD', 'EUR', 'SGD', 'MYR'].map(c => <option key={c} className="bg-slate-900">{c}</option>)}
+              </select>
+            </div>
+            <OfferTaxFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
+          </div>
+          <button type="button" onClick={() => setOffOpen(o => ({ ...o, pol: !o.pol }))}
+            className="mt-4 w-full flex items-center justify-between text-xs font-semibold text-slate-400 hover:text-slate-200 transition-colors pt-3 border-t border-white/[0.06]">
+            <span>📋 {t('Payout & delivery')}</span>
+            <ChevronRightIcon size={13} className={`transition-transform ${offOpen.pol ? 'rotate-90' : ''}`} />
+          </button>
+          {offOpen.pol && (
+            <div className="mt-3 space-y-3">
+              <SettlementTermsFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
+              <DeliveryFeeField offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
+            </div>
+          )}
+          <p className="mt-3 text-[10px] text-slate-600">{t('Return, cancellation and other terms use the usual defaults; edit any version\'s offer afterwards to change them.')}</p>
+        </Card>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button type="button" onClick={() => onNav('catalog_detail', { catalogId })}
+            className="px-5 py-3 rounded-xl text-sm font-semibold border border-white/[0.10] text-slate-400 hover:text-white transition-colors text-center">
+            {t('Cancel')}
+          </button>
+          <button type="submit" disabled={saving || !kept.length}
+            className="flex-1 px-5 py-3 rounded-xl text-sm font-semibold text-white shadow-lg transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50 flex items-center justify-center gap-2"
+            style={{ background: BRAND }}>
+            {saving ? <><RefreshCw size={14} className="animate-spin" /> {t('Saving…')}</> : <><Plus size={14} /> {t('Save {n} versions', { n: kept.length })}</>}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
 // ── Add Offer Page (standalone) ───────────────────────────────────────────
+
+// The offer form's fields as the offer body for POST/PUT /catalogs/:id/offers.
+function buildOfferPayload(off) {
+  const offerAttrs = buildOfferAttrs(off)
+  const resourceIds = off.resource_ids.split(',').map(s => s.trim()).filter(Boolean)
+  return {
+    id: off.id,
+    descriptor: { name: off.name, shortDesc: off.short_desc },
+    resourceIds,
+    ...(off.validity_start && off.validity_end ? {
+      validity: { startDate: new Date(off.validity_start).toISOString(), endDate: new Date(off.validity_end).toISOString() }
+    } : {}),
+    ...(offerAttrs ? { offerAttributes: offerAttrs } : {}),
+    ...(off.price ? {
+      considerations: [{
+        id: `${off.id}-price`,
+        status: { code: 'ACTIVE', name: 'ACTIVE' },
+        considerationAttributes: {
+          '@context': 'https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld',
+          '@type': 'ion:IONTradeConsideration',
+          currency: off.currency,
+          ...buildPriceBreakup(off),
+          ...(buildBuyerFinderFee(off) ? { buyerFinderFee: buildBuyerFinderFee(off) } : {}),
+          ...(buildDeliveryFee(off) ? { deliveryFee: buildDeliveryFee(off) } : {}),
+          paymentMethods: off.cod_available ? ['PREPAID', 'COD', 'DIGITAL_WALLET'] : ['PREPAID', 'DIGITAL_WALLET'],
+        },
+      }],
+    } : {}),
+  }
+}
 
 function AddOfferPage({ onNav, catalogId, preselectedResourceId, editOfferId }) {
   const { t } = useI18n()
@@ -4820,33 +5248,7 @@ function AddOfferPage({ onNav, catalogId, preselectedResourceId, editOfferId }) 
     if (!off.id || !off.name) { setError(t('Offer ID and Name are required.')); return }
     setLoading(true); setError(null)
 
-    const offerAttrs = buildOfferAttrs(off)
-    const resourceIds = off.resource_ids.split(',').map(s => s.trim()).filter(Boolean)
-
-    const payload = {
-      id: off.id,
-      descriptor: { name: off.name, shortDesc: off.short_desc },
-      resourceIds,
-      ...(off.validity_start && off.validity_end ? {
-        validity: { startDate: new Date(off.validity_start).toISOString(), endDate: new Date(off.validity_end).toISOString() }
-      } : {}),
-      ...(offerAttrs ? { offerAttributes: offerAttrs } : {}),
-      ...(off.price ? {
-        considerations: [{
-          id: `${off.id}-price`,
-          status: { code: 'ACTIVE', name: 'ACTIVE' },
-          considerationAttributes: {
-            '@context': 'https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld',
-            '@type': 'ion:IONTradeConsideration',
-            currency: off.currency,
-            ...buildPriceBreakup(off),
-            ...(buildBuyerFinderFee(off) ? { buyerFinderFee: buildBuyerFinderFee(off) } : {}),
-            ...(buildDeliveryFee(off) ? { deliveryFee: buildDeliveryFee(off) } : {}),
-            paymentMethods: off.cod_available ? ['PREPAID', 'COD', 'DIGITAL_WALLET'] : ['PREPAID', 'DIGITAL_WALLET'],
-          },
-        }],
-      } : {}),
-    }
+    const payload = buildOfferPayload(off)
 
     try {
       if (editing) {
@@ -5274,6 +5676,7 @@ const PAGES = {
   add_product: AddProductPage,
   add_offer: AddOfferPage,
   edit_product: AddProductPage,
+  add_family: VariantFamilyPage,
   edit_offer: AddOfferPage,
   publish: PublishPage,
   messages: MessagesPage,

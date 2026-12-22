@@ -29,7 +29,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  --provider-name        (Required) The name of the provider (e.g., \"Go Test Provider\").\n")
 		fmt.Fprintf(os.Stderr, "  --catalog-short-desc   (Optional) A short description of the catalog.\n")
 		fmt.Fprintf(os.Stderr, "  --catalog-long-desc    (Optional) A detailed description of the catalog.\n")
-		fmt.Fprintf(os.Stderr, "  --bpp-url              (Optional) The base URL of the BPP to upload to (default: http://localhost:8080).\n\n")
+		fmt.Fprintf(os.Stderr, "  --bpp-url              (Optional) The base URL of the BPP to upload to (default: http://localhost:8080).\n")
+		fmt.Fprintf(os.Stderr, "  --dry-run              (Optional) Print the publish payload (JSON) instead of sending it.\n\n")
+		fmt.Fprintf(os.Stderr, "Variant columns (optional): variant_family_id, is_default_variant, variant_color, variant_size, variant_storage, variant_ram.\n\n")
 		fmt.Fprintf(os.Stderr, "Example:\n")
 		fmt.Fprintf(os.Stderr, "  ./catalog-uploader --file \"products.csv\" --catalog-id \"cat-01\" --catalog-name \"My Catalog\" --provider-id \"prov-01\" --provider-name \"My Store\"\n")
 	}
@@ -42,6 +44,7 @@ func main() {
 	providerID := flag.String("provider-id", "", "Provider ID")
 	providerName := flag.String("provider-name", "", "Provider Name")
 	bppURL := flag.String("bpp-url", "http://localhost:8080", "BPP URL")
+	dryRun := flag.Bool("dry-run", false, "Print the publish payload instead of sending it")
 	flag.Parse()
 
 	if *filePath == "" || *catalogID == "" || *catalogName == "" || *providerID == "" || *providerName == "" {
@@ -74,6 +77,8 @@ func main() {
 
 	var resources []map[string]any
 	var offers []map[string]any
+	var variantRows []variantRow
+	var resourceAttrs []map[string]any
 
 	startDate := time.Now().UTC().Format(time.RFC3339)
 	endDate := time.Now().UTC().Add(365 * 24 * time.Hour).Format(time.RFC3339)
@@ -179,6 +184,8 @@ func main() {
 		}
 
 		resources = append(resources, resource)
+		variantRows = append(variantRows, readVariantRow(getValue))
+		resourceAttrs = append(resourceAttrs, resource["resourceAttributes"].(map[string]any))
 
 		// Construct Offer
 		currency := getValue("currency")
@@ -275,38 +282,44 @@ func main() {
 		offers = append(offers, offer)
 	}
 
+	// resourceStructure on every product; variant fields on family members.
+	applyVariants(variantRows, resourceAttrs)
+
+	// The body of the BPP's provider publish API (POST /api/v1/catalog/publish).
 	payload := map[string]any{
-		"context": map[string]any{
-			"action": "on_discover",
-		},
-		"message": map[string]any{
-			"catalogs": []map[string]any{
-				{
-					"id": *catalogID,
-					"descriptor": map[string]any{
-						"name":      *catalogName,
-						"shortDesc": *catalogShortDesc,
-						"longDesc":  *catalogLongDesc,
-					},
-					"provider": map[string]any{
-						"id": *providerID,
-						"descriptor": map[string]any{
-							"name": *providerName,
-						},
-					},
-					"resources": resources,
-					"offers":    offers,
+		"catalogs": []map[string]any{
+			{
+				"id": *catalogID,
+				"descriptor": map[string]any{
+					"name":      *catalogName,
+					"shortDesc": *catalogShortDesc,
+					"longDesc":  *catalogLongDesc,
 				},
+				"provider": map[string]any{
+					"id": *providerID,
+					"descriptor": map[string]any{
+						"name": *providerName,
+					},
+				},
+				"resources": resources,
+				"offers":    offers,
 			},
 		},
 	}
 
-	url := fmt.Sprintf("%s/catalog/publish", strings.TrimRight(*bppURL, "/"))
+	url := fmt.Sprintf("%s/api/v1/catalog/publish", strings.TrimRight(*bppURL, "/"))
 
 	jsonData, err := json.Marshal(payload)
 	if err != nil {
 		fmt.Printf("Error marshaling JSON: %v\n", err)
 		os.Exit(1)
+	}
+
+	if *dryRun {
+		var out bytes.Buffer
+		_ = json.Indent(&out, jsonData, "", "  ")
+		fmt.Println(out.String())
+		return
 	}
 
 	fmt.Printf("Publishing catalog '%s' with %d resources to %s...\n", *catalogName, len(resources), url)

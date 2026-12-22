@@ -75,7 +75,7 @@ func ToCDSCatalog(cat Catalog) CDSCatalog {
 		cdsResources[i] = CDSResource{
 			ID:                 r.ID,
 			Descriptor:         r.Descriptor,
-			ResourceAttributes: r.ResourceAttributes,
+			ResourceAttributes: WithResourceStructure(r.ResourceAttributes),
 		}
 	}
 	return CDSCatalog{
@@ -104,6 +104,43 @@ func offersWithPrice(offers []Offer) []Offer {
 		out[i] = o
 	}
 	return out
+}
+
+// FillConsiderations gives each offer of the catalogs that has no
+// consideration but does carry offerAttributes.price (as ION's Release 2
+// catalogue examples do) a consideration built from that price
+// (offerterms.ConsiderationFromPrice), so it is stored, checked and quoted on
+// select like any other offer. Offers with a consideration are left alone.
+func FillConsiderations(catalogs []Catalog) {
+	for ci := range catalogs {
+		names := map[string]string{}
+		for _, r := range catalogs[ci].Resources {
+			names[r.ID] = r.Descriptor.Name
+		}
+		for oi := range catalogs[ci].Offers {
+			o := &catalogs[ci].Offers[oi]
+			if len(o.Considerations) > 0 {
+				continue
+			}
+			// The price line's title: the offer's name, else its product's, else its id.
+			title := o.Descriptor.Name
+			if title == "" && len(o.ResourceIDs) > 0 {
+				title = names[o.ResourceIDs[0]]
+			}
+			if title == "" {
+				title = o.ID
+			}
+			attrs, ok := offerterms.ConsiderationFromPrice(o.OfferAttributes, title)
+			if !ok {
+				continue
+			}
+			o.Considerations = []Consideration{{
+				ID:                      o.ID + "-price",
+				Status:                  Status{Name: "ACTIVE", Code: "ACTIVE"},
+				ConsiderationAttributes: attrs,
+			}}
+		}
+	}
 }
 
 // UnpricedOffersError is returned when a catalog has Trade offers
@@ -237,7 +274,7 @@ func ToOnixCatalog(cat Catalog, bppID, bppURI string) OnixCatalog {
 		resources[i] = OnixResource{
 			ID:                 r.ID,
 			Descriptor:         r.Descriptor,
-			ResourceAttributes: r.ResourceAttributes,
+			ResourceAttributes: WithResourceStructure(r.ResourceAttributes),
 			Provider:           &provider,
 			AvailableAt:        cat.Provider.AvailableAt,
 		}

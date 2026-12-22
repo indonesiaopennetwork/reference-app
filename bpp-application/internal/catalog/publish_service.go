@@ -73,7 +73,13 @@ func (s *PublishService) Publish(ctx context.Context, req *ProviderPublishReques
 		})
 	}()
 
+	// Offers sent with only offerAttributes.price get a consideration from it.
+	FillConsiderations(req.Catalogs)
 	if err = CheckPrices(req.Catalogs...); err != nil {
+		return nil, err
+	}
+	// Release 2 (ION-R2-TRD-0003): variant families must be consistent.
+	if err = CheckVariants(req.Catalogs...); err != nil {
 		return nil, err
 	}
 

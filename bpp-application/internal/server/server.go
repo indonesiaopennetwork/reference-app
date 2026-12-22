@@ -225,6 +225,7 @@ func registerDashboardRoutes(v1 *gin.RouterGroup, pool *pgxpool.Pool, cfg *confi
 	// Edit one product / offer of a catalog before (re)publishing.
 	dash.GET("/catalogs/:id/resources/:rid", h.HandleGetResource)
 	dash.PUT("/catalogs/:id/resources/:rid", h.HandleUpdateResource)
+	dash.POST("/catalogs/:id/variant-default", h.HandleSetDefaultVariant)
 	dash.GET("/catalogs/:id/offers/:oid", h.HandleGetOffer)
 	dash.PUT("/catalogs/:id/offers/:oid", h.HandleUpdateOffer)
 	dash.DELETE("/catalogs/:id/offers/:oid", h.HandleDeleteOffer)

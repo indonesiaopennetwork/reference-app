@@ -64,3 +64,57 @@ func FillPrice(raw, considerationAttrs json.RawMessage) json.RawMessage {
 }
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
+
+// considerationContext is the JSON-LD context of a Trade consideration.
+const considerationContext = "https://schema.ion.id/release2/schema/extension/trade/TradeConsideration/v1/context.jsonld"
+
+// ConsiderationFromPrice is the reverse of Price, for an offer published with
+// only offerAttributes.price (as ION's Release 2 catalogue examples are): the
+// consideration attributes select quotes from, with totalAmount the price's
+// value and a breakup of one BASE_PRICE line (the UNIT component, or value
+// when there is none) plus a DISCOUNT line for a DISCOUNT component. Price of
+// the result gives the same price back. ok is false when offerAttributes has
+// no price with a currency and a numeric value.
+func ConsiderationFromPrice(offerAttrs json.RawMessage, title string) (attrs json.RawMessage, ok bool) {
+	var oa struct {
+		Price *struct {
+			Currency   string   `json:"currency"`
+			Value      *float64 `json:"value"`
+			Components []struct {
+				Type  string   `json:"type"`
+				Value *float64 `json:"value"`
+			} `json:"components"`
+		} `json:"price"`
+	}
+	if json.Unmarshal(offerAttrs, &oa) != nil || oa.Price == nil || oa.Price.Currency == "" || oa.Price.Value == nil {
+		return nil, false
+	}
+	p := oa.Price
+	unit, discount := *p.Value, 0.0
+	for _, c := range p.Components {
+		if c.Value == nil {
+			continue
+		}
+		switch c.Type {
+		case "UNIT":
+			unit = *c.Value
+		case "DISCOUNT":
+			discount -= math.Abs(*c.Value)
+		}
+	}
+	breakup := []any{map[string]any{"type": "BASE_PRICE", "title": title, "amount": round2(unit)}}
+	if discount != 0 {
+		breakup = append(breakup, map[string]any{"type": "DISCOUNT", "title": "Discount", "amount": round2(discount)})
+	}
+	out, err := json.Marshal(map[string]any{
+		"@context":    considerationContext,
+		"@type":       "ion:IONTradeConsideration",
+		"currency":    p.Currency,
+		"totalAmount": round2(*p.Value),
+		"breakup":     breakup,
+	})
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}

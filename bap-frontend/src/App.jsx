@@ -236,6 +236,15 @@ function parseCatalogs(data) {
         finderFee: cons.buyerFinderFee?.feeType ? cons.buyerFinderFee : null,
         // The resource as discover returned it, sent on in select.
         resourceDetail: { descriptor: res.descriptor, resourceAttributes: res.resourceAttributes },
+        // The seller's availability signal (IN_STOCK, LOW_STOCK, OUT_OF_STOCK, ...).
+        availability: res.resourceAttributes?.availability?.status || '',
+        // Release 2 variant family membership (see groupVariants), or null.
+        variant: res.resourceAttributes?.variantFamilyId ? {
+          familyId: res.resourceAttributes.variantFamilyId,
+          isDefault: res.resourceAttributes.isDefaultVariant === true,
+          groups: res.resourceAttributes.variantGroups || [],
+          values: res.resourceAttributes.variantValues || [],
+        } : null,
         breakup,
         sellerAddress,
         returnPolicy: policies.returns,
@@ -250,6 +259,111 @@ function parseCatalogs(data) {
   });
 
   return Array.from(seen.values());
+}
+
+// Release 2 variant families (ION-R2-TRD-0003): the SKUs of one family --
+// same seller app, seller and variantFamilyId -- show as one card: the
+// default SKU (isDefaultVariant), carrying every SKU in variants for the
+// picker. Other products pass through; order is kept.
+function groupVariants(products) {
+  const families = new Map();
+  const out = [];
+  for (const p of products) {
+    if (!p.variant) { out.push(p); continue; }
+    const key = `${p.bppId}::${p.providerId}::${p.variant.familyId}`;
+    let fam = families.get(key);
+    if (!fam) { fam = { skus: [], slot: out.length }; families.set(key, fam); out.push(null); }
+    fam.skus.push(p);
+  }
+  for (const fam of families.values()) {
+    const shown = fam.skus.find(s => s.variant.isDefault) || fam.skus[0];
+    out[fam.slot] = fam.skus.length > 1 ? { ...shown, variants: fam.skus } : shown;
+  }
+  return out;
+}
+
+// What the seller's availability signal says, for the picker.
+const AVAILABILITY_LABELS = {
+  IN_STOCK: 'In stock', LOW_STOCK: 'Low stock', OUT_OF_STOCK: 'Out of stock',
+  PREORDER: 'Pre-order', DISCONTINUED: 'Discontinued',
+};
+
+// A SKU's code on one variant axis (e.g. "storage" -> "256gb").
+const variantCodeOf = (sku, option) => sku?.variant?.values.find(v => v.option === option)?.code;
+
+// LocalisedText in the shown language: id is Bahasa Indonesia, en English.
+const localised = (text, lang) => (lang === 'id' ? text?.id ?? text?.en : text?.en ?? text?.id) ?? '';
+
+// One row of choices per variant axis. Picking a choice moves to the SKU
+// with that choice and the current choices on the other axes; a choice with
+// no such SKU is shown dashed and moves to the first SKU that has it.
+// Variant picker in the usual shop style: the heading names the current
+// choice ("Color: Black"); colours are picture tiles, other choices are boxes
+// with that version's price under them; the selected tile has a thick blue
+// border. A choice not sold with the other current choices is dimmed and
+// dashed (picking it changes them); an out-of-stock version is struck through.
+const PICKER_BLUE = '#38bdf8';
+const isColourAxis = id => ['color', 'colour'].includes(String(id).toLowerCase());
+
+function VariantPicker({ skus, current, onPick }) {
+  const { t, lang } = useI18n();
+  const groups = current.variant?.groups || [];
+  return (
+    <div className="space-y-4">
+      {groups.map(g => {
+        const choices = [];
+        for (const s of skus) {
+          const v = s.variant.values.find(x => x.option === g.id);
+          if (v && !choices.some(c => c.code === v.code)) choices.push(v);
+        }
+        const currentValue = current.variant.values.find(x => x.option === g.id);
+        const pictures = isColourAxis(g.id);
+        return (
+          <div key={g.id}>
+            <p className="text-sm text-slate-400 mb-2">
+              {localised(g.name, lang) || g.id}:{' '}
+              <span className="font-semibold text-white">{currentValue ? (localised(currentValue.value, lang) || currentValue.code) : ''}</span>
+            </p>
+            <div className="flex flex-wrap gap-2.5">
+              {choices.map(c => {
+                const exact = skus.find(s => variantCodeOf(s, g.id) === c.code &&
+                  groups.every(h => h.id === g.id || variantCodeOf(s, h.id) === variantCodeOf(current, h.id)));
+                const target = exact || skus.find(s => variantCodeOf(s, g.id) === c.code);
+                const selected = variantCodeOf(current, g.id) === c.code;
+                const soldOut = ['OUT_OF_STOCK', 'DISCONTINUED'].includes(target?.availability);
+                const label = localised(c.value, lang) || c.code;
+                const style = selected
+                  ? { border: `2px solid ${PICKER_BLUE}`, background: 'rgba(56,189,248,0.10)', boxShadow: '0 0 0 1px rgba(56,189,248,0.35)' }
+                  : { border: `1px ${exact ? 'solid' : 'dashed'} rgba(255,255,255,${exact ? 0.22 : 0.12})`, background: 'rgba(255,255,255,0.03)' };
+                return (
+                  <button key={c.code} type="button" onClick={() => target && onPick(target)} aria-pressed={selected}
+                    title={exact ? undefined : t('Not sold with your other choices; picking it changes them')}
+                    style={style}
+                    className={`rounded-lg text-left transition-colors hover:bg-white/[0.07] ${exact || selected ? '' : 'opacity-60'}`}>
+                    {pictures ? (
+                      <span className="flex flex-col items-center gap-1 p-1.5 w-20">
+                        <img src={target?.images?.[0]} alt="" className="w-16 h-16 rounded-md object-cover bg-slate-800" />
+                        <span className={`text-xs leading-tight text-center ${selected ? 'text-white font-semibold' : 'text-slate-300'} ${soldOut ? 'line-through' : ''}`}>{label}</span>
+                      </span>
+                    ) : (
+                      <span className="flex flex-col px-3.5 py-2 min-w-[96px]">
+                        <span className={`text-sm ${selected ? 'text-white font-semibold' : 'text-slate-200'} ${soldOut ? 'line-through' : ''}`}>{label}</span>
+                        {target && (
+                          <span className={`text-[11px] mt-0.5 ${soldOut ? 'text-rose-400' : 'text-slate-400'}`}>
+                            {soldOut ? t('Out of stock') : fmt(target.price, target.currency)}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 // Parse the on_select contract from status polling to get the BPP-confirmed quote
@@ -648,8 +762,13 @@ function PlacingStoppedNote({ transaction }) {
 }
 
 /* ─────────────────────────── ProductModal ───────────────────────────────── */
-function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfirm, isLoading }) {
+function ProductModal({ product: card, transaction, onClose, onSelect, onInit, onConfirm, onAddToCart, isLoading }) {
   const { t } = useI18n();
+  // A variant family's card opens on its default SKU; the picker switches
+  // the SKU shown (price, availability, images) and the one ordered.
+  const [skuId, setSkuId] = useState(card.id);
+  const product = card.variants?.find(v => v.id === skuId) || card;
+  const soldOut = Boolean(card.variants) && ['OUT_OF_STOCK', 'DISCONTINUED'].includes(product.availability);
   const isThisProduct = transaction?.product?.id === product.id;
   const status = isThisProduct ? transaction.status : null;
   const images = product.images?.length ? product.images : [product.image];
@@ -739,6 +858,30 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
             )}
           </div>
 
+          {/* ── Variant picker (Release 2 variant family) ───────────── */}
+          {card.variants && (
+            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
+              <VariantPicker skus={card.variants} current={product} onPick={sku => setSkuId(sku.id)} />
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.06]">
+                <div>
+                  <p className="text-lg font-bold">{fmt(product.price, product.currency)}</p>
+                  {product.availability && (
+                    <p className={`text-[11px] ${soldOut ? 'text-rose-400' : product.availability === 'LOW_STOCK' ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {t(AVAILABILITY_LABELS[product.availability] || product.availability)}
+                    </p>
+                  )}
+                </div>
+                {onAddToCart && (
+                  <button type="button" disabled={soldOut} onClick={() => onAddToCart(product)}
+                    className="flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-bold text-white transition-all active:scale-95 shadow disabled:opacity-40"
+                    style={{ background: 'linear-gradient(135deg,#00b8e6,#1e2fa0)' }}>
+                    <Plus className="w-3.5 h-3.5" /> {t('Add to cart')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* ── Offer info from catalog (always shown) ───────────────── */}
           <OfferInfoPanel product={product} />
 
@@ -746,7 +889,7 @@ function ProductModal({ product, transaction, onClose, onSelect, onInit, onConfi
 
           {/* No transaction yet — show Select button */}
           {!status && (
-            <button onClick={() => onSelect(product)} disabled={isLoading}
+            <button onClick={() => onSelect(product)} disabled={isLoading || soldOut}
               className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
               {isLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Getting a quote…')}</>
@@ -3138,7 +3281,9 @@ export default function App() {
   /* ── Derived: categories + filtered + sorted catalog ─────────────────── */
   const categories = ['All', ...Array.from(new Set(catalog.map(p => p.category))).filter(Boolean)];
 
-  const visibleCatalog = catalog
+  // Variant families show as one card each (groupVariants); a QR packet
+  // (below) lists the exact SKUs it names.
+  const visibleCatalog = groupVariants(catalog)
     .filter(p => activeCategory === 'All' || p.category === activeCategory)
     .filter(p => !providerQuery.trim() || p.sellerName.toLowerCase().includes(providerQuery.toLowerCase().trim()))
     .sort((a, b) => {
@@ -3790,7 +3935,8 @@ export default function App() {
               <motion.div layout className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
               <AnimatePresence>
                 {section.items.map((product, i) => {
-                  const inCart = cart.find(c => c.id === product.id);
+                  // A variant family's card adds a version from its picker.
+                  const inCart = !product.variants && cart.find(c => c.id === product.id);
                   const cardKey = `${product.bppId}::${product.id}`;
                   return (
                     <motion.div
@@ -3837,6 +3983,11 @@ export default function App() {
                       {/* Body */}
                       <div className="p-3.5 flex flex-col flex-grow gap-1.5">
                         <h3 className="text-sm font-semibold leading-snug line-clamp-2">{product.name}</h3>
+                        {product.variants && (
+                          <span className="self-start text-[10px] text-purple-300 bg-purple-500/10 border border-purple-500/25 px-2 py-0.5 rounded-full">
+                            {t('{n} versions', { n: product.variants.length })}
+                          </span>
+                        )}
                         {product.shortDesc && (
                           <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed">{product.shortDesc}</p>
                         )}
@@ -3893,7 +4044,7 @@ export default function App() {
                             </div>
                           ) : (
                             <button data-tour={sIdx === 0 && i === 0 ? 'add-first' : undefined}
-                              onClick={e => { e.stopPropagation(); addToCart(product); }}
+                              onClick={e => { e.stopPropagation(); if (product.variants) setSelectedProduct(product); else addToCart(product); }}
                               className="flex items-center gap-1 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white transition-all active:scale-95 shadow"
                               style={{ background: 'linear-gradient(135deg,#00b8e6,#1e2fa0)' }}
                             >
@@ -3950,9 +4101,11 @@ export default function App() {
       <AnimatePresence>
         {selectedProduct && (
           <ProductModal
+            key={`${selectedProduct.bppId}::${selectedProduct.id}`}
             product={selectedProduct}
             transaction={transaction}
             onClose={() => setSelectedProduct(null)}
+            onAddToCart={p => { addToCart(p); setSelectedProduct(null); }}
             onSelect={handleSelectProduct}
             onInit={handleInit}
             onConfirm={handleInitiatePayment}

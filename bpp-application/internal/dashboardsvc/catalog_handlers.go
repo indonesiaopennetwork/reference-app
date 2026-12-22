@@ -762,7 +762,7 @@ func (h *Handler) insertOffer(ctx context.Context, q *dbsqlc.Queries, catalogID,
 //	@Param			id	path	string	true	"Catalog id, without the <bppId>/ prefix"
 //	@Param			body	body	PublishCatalogRequest	false	"Optional publish options"
 //	@Success		200	{object}	PublishCatalogResponse	"Accepted by the publish endpoint"
-//	@Failure		400	{object}	auth.ErrorResponse	"CDS_PUBLISH_URL not configured, catalog has no products or offers to publish, or an offer has no price (offers without a price ...: <offer ids>) -- each offer needs a consideration with currency and totalAmount for offerAttributes.price (ION-R2-TRD-0004)"
+//	@Failure		400	{object}	auth.ErrorResponse	"CDS_PUBLISH_URL not configured, catalog has no products or offers to publish, or an offer has no price (offers without a price ...: <offer ids>) -- each offer needs a consideration with currency and totalAmount for offerAttributes.price (ION-R2-TRD-0004); or a variant family breaks ION-R2-TRD-0003 (variant families break ION-R2-TRD-0003: <one problem per line, separated by ; >) -- no or two default SKUs, different variantGroups, a repeated combination, a missing VARIANT field, or a value that disagrees with the product's color/size/storage/ram"
 //	@Failure		401	{object}	auth.ErrorResponse	"Bearer token missing (missing bearer token), or invalid or expired (invalid or expired token)"
 //	@Failure		403	{object}	auth.NoProviderResponse	"Valid token, but no seller profile (users row) for it; call POST /api/v1/auth/bootstrap"
 //	@Failure		404	{object}	auth.ErrorResponse	"Catalog doesn't exist, is deleted, or belongs to another seller (catalog not found)"
@@ -999,6 +999,10 @@ func (h *Handler) publishCatalogToCDS(ctx context.Context, catalogID string, for
 	}
 	// Release 2 (ION-R2-TRD-0004): every offer needs a price to publish.
 	if err := catalog.CheckPrices(becknCat); err != nil {
+		return publishResult{http.StatusBadRequest, gin.H{"error": err.Error()}}
+	}
+	// Release 2 (ION-R2-TRD-0003): variant families must be consistent.
+	if err := catalog.CheckVariants(becknCat); err != nil {
 		return publishResult{http.StatusBadRequest, gin.H{"error": err.Error()}}
 	}
 
