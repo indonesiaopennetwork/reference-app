@@ -1,4 +1,4 @@
--- 039_provider_delivery_coverage.sql
+-- 040_provider_delivery_coverage.sql
 -- How far from its own postal code a seller delivers (internal/deliveryarea):
 -- AREA (same 5-digit postal code), CITY (same first 3 digits), PROVINCE
 -- (first 2), REGION (first digit) or NATIONAL (anywhere). An init whose
