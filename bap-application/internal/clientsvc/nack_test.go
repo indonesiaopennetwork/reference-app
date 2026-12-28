@@ -1,6 +1,9 @@
 package clientsvc
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestNackReason(t *testing.T) {
 	for body, want := range map[string]string{
@@ -16,6 +19,20 @@ func TestNackReason(t *testing.T) {
 	} {
 		if got := nackReason([]byte(body)); got != want {
 			t.Errorf("nackReason(%s) = %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestNackErrorText(t *testing.T) {
+	cases := map[string]string{
+		"adapter returned status 400: seller rejected the request: BIZ_X: Not now":                            "BIZ_X: Not now",
+		`adapter returned status 400: {"message":{"ack":{"status":"NACK"},"error":{"message":"bad digest"}}}`: "bad digest",
+		`adapter returned status 502: {"error":{"message":"timeout"}}`:                                        "timeout",
+		"dial tcp: connection refused": "dial tcp: connection refused",
+	}
+	for in, want := range cases {
+		if got := nackErrorText(errors.New(in)); got != want {
+			t.Errorf("nackErrorText(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

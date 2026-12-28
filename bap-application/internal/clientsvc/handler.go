@@ -495,7 +495,7 @@ func (h *ClientHandler) HandleAcceptPreview(c *gin.Context) {
 		if errors.Is(err, ErrPreviewNotReady) || errors.Is(err, pgx.ErrNoRows) {
 			code = http.StatusBadRequest
 		}
-		c.JSON(code, gin.H{"error": nackReason(err)})
+		c.JSON(code, gin.H{"error": nackErrorText(err)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": status})

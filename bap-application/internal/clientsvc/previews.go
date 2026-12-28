@@ -46,7 +46,7 @@ func (s *ClientService) sendPreview(ctx context.Context, txnID uuid.UUID, action
 		return uuid.Nil, fmt.Errorf("record preview: %w", err)
 	}
 	if err := s.sendToBPP(ctx, s.cfg.BapCallerURL, action, txnID, msgID, s.cfg.NetworkID, BecknRequest{Context: bctx, Message: msgJSON}); err != nil {
-		_, _ = preview.SetState(ctx, s.pool, msgID, preview.StateFailed, nackReason(err))
+		_, _ = preview.SetState(ctx, s.pool, msgID, preview.StateFailed, nackErrorText(err))
 		return uuid.Nil, err
 	}
 	return msgID, nil
@@ -109,7 +109,7 @@ func (s *ClientService) AcceptPreview(ctx context.Context, id uuid.UUID) (string
 	if err := s.sendToBPP(ctx, s.cfg.BapCallerURL, p.Action, p.TransactionID, msgID, s.cfg.NetworkID, BecknRequest{Context: bctx, Message: msgJSON}); err != nil {
 		// Refused (e.g. the order changed since the preview): nothing
 		// happened, so the order goes back to where it was.
-		_, _ = preview.SetState(ctx, s.pool, id, preview.StateFailed, nackReason(err))
+		_, _ = preview.SetState(ctx, s.pool, id, preview.StateFailed, nackErrorText(err))
 		_ = setStatus(txn.Status)
 		return "", err
 	}
@@ -136,10 +136,16 @@ func (s *ClientService) ListPreviews(ctx context.Context, txnID uuid.UUID) ([]pr
 	return preview.Open(ctx, s.pool, txnID)
 }
 
-// nackReason is the error message of a NACK in err (the adapter's response
-// body), or err's text.
-func nackReason(err error) string {
+// nackErrorText is the error message of a NACK in err, or err's text: the
+// seller's reason when the send already read one from the adapter's
+// response (see nackReason in service.go), else the message in the response
+// body the error carries.
+func nackErrorText(err error) string {
 	msg := err.Error()
+	const rejected = "seller rejected the request: "
+	if i := strings.Index(msg, rejected); i >= 0 {
+		return msg[i+len(rejected):]
+	}
 	if i := strings.Index(msg, "{"); i >= 0 {
 		var nack struct {
 			Message struct {
