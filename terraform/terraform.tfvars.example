@@ -92,6 +92,8 @@ region     = "asia-southeast1"
 # commission_type                      = "PERCENT"        # or AMOUNT (per unit)
 # commission_value                     = 3
 # commission_applies_to                = "ITEM_TOTAL"     # or ORDER_TOTAL
+# delivery_coverage                    = "NATIONAL"       # or AREA, CITY, PROVINCE, REGION (checked at init)
+# delivery_origin_postal_code          = ""               # e.g. "40115"; also turns on zone delivery pricing
 
 # extra_catalog_index_urls is optional -- other sellers' catalog indexes for
 # discovery-service to crawl alongside this deployment's own bpp index.

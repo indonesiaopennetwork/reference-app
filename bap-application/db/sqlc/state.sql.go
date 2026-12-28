@@ -77,7 +77,8 @@ func (q *Queries) GetLatestContractSnapshot(ctx context.Context, transactionID u
 }
 
 const getTransaction = `-- name: GetTransaction :one
-SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at
+SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at,
+       error_action, error_code, error_message, error_path, error_cause
 FROM transactions
 WHERE transaction_id = $1
 `
@@ -91,6 +92,11 @@ type GetTransactionRow struct {
 	Status        TransactionStatus  `json:"status"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ErrorAction   *string            `json:"error_action"`
+	ErrorCode     *string            `json:"error_code"`
+	ErrorMessage  *string            `json:"error_message"`
+	ErrorPath     *string            `json:"error_path"`
+	ErrorCause    *string            `json:"error_cause"`
 }
 
 // Returns the transaction row for the given transaction UUID.
@@ -106,12 +112,18 @@ func (q *Queries) GetTransaction(ctx context.Context, transactionID uuid.UUID) (
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErrorAction,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.ErrorPath,
+		&i.ErrorCause,
 	)
 	return i, err
 }
 
 const getTransactionForBuyer = `-- name: GetTransactionForBuyer :one
-SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at
+SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at,
+       error_action, error_code, error_message, error_path, error_cause
 FROM transactions
 WHERE transaction_id = $1
   AND buyer_subject = $2
@@ -131,6 +143,11 @@ type GetTransactionForBuyerRow struct {
 	Status        TransactionStatus  `json:"status"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+	ErrorAction   *string            `json:"error_action"`
+	ErrorCode     *string            `json:"error_code"`
+	ErrorMessage  *string            `json:"error_message"`
+	ErrorPath     *string            `json:"error_path"`
+	ErrorCause    *string            `json:"error_cause"`
 }
 
 // Same as GetTransaction, but scoped to the given buyer_subject -- returns
@@ -147,6 +164,11 @@ func (q *Queries) GetTransactionForBuyer(ctx context.Context, arg GetTransaction
 		&i.Status,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ErrorAction,
+		&i.ErrorCode,
+		&i.ErrorMessage,
+		&i.ErrorPath,
+		&i.ErrorCause,
 	)
 	return i, err
 }
@@ -219,6 +241,56 @@ func (q *Queries) ListTransactions(ctx context.Context, arg ListTransactionsPara
 	return items, nil
 }
 
+const markTransactionFailed = `-- name: MarkTransactionFailed :exec
+INSERT INTO transactions (transaction_id, bap_id, network_id, bpp_id, bpp_uri, status,
+                          error_action, error_code, error_message, error_path, error_cause)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (transaction_id) DO UPDATE SET
+    bpp_id        = EXCLUDED.bpp_id,
+    bpp_uri       = EXCLUDED.bpp_uri,
+    status        = EXCLUDED.status,
+    error_action  = EXCLUDED.error_action,
+    error_code    = EXCLUDED.error_code,
+    error_message = EXCLUDED.error_message,
+    error_path    = EXCLUDED.error_path,
+    error_cause   = EXCLUDED.error_cause,
+    updated_at    = NOW()
+`
+
+type MarkTransactionFailedParams struct {
+	TransactionID uuid.UUID         `json:"transaction_id"`
+	BapID         string            `json:"bap_id"`
+	NetworkID     *string           `json:"network_id"`
+	BppID         *string           `json:"bpp_id"`
+	BppUri        *string           `json:"bpp_uri"`
+	Status        TransactionStatus `json:"status"`
+	ErrorAction   *string           `json:"error_action"`
+	ErrorCode     *string           `json:"error_code"`
+	ErrorMessage  *string           `json:"error_message"`
+	ErrorPath     *string           `json:"error_path"`
+	ErrorCause    *string           `json:"error_cause"`
+}
+
+// Moves the transaction to a *_FAILED status and records the error the
+// seller's callback carried. Creates the row if it doesn't exist yet, the
+// same as UpsertTransaction (buyer_subject stays NULL then).
+func (q *Queries) MarkTransactionFailed(ctx context.Context, arg MarkTransactionFailedParams) error {
+	_, err := q.db.Exec(ctx, markTransactionFailed,
+		arg.TransactionID,
+		arg.BapID,
+		arg.NetworkID,
+		arg.BppID,
+		arg.BppUri,
+		arg.Status,
+		arg.ErrorAction,
+		arg.ErrorCode,
+		arg.ErrorMessage,
+		arg.ErrorPath,
+		arg.ErrorCause,
+	)
+	return err
+}
+
 const upsertContractSnapshot = `-- name: UpsertContractSnapshot :exec
 INSERT INTO contract_snapshots (transaction_id, action, contract_id, contract)
 VALUES ($1, $2, $3, $4)
@@ -247,10 +319,16 @@ const upsertTransaction = `-- name: UpsertTransaction :exec
 INSERT INTO transactions (transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, buyer_subject)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (transaction_id) DO UPDATE SET
-    bpp_id     = EXCLUDED.bpp_id,
-    bpp_uri    = EXCLUDED.bpp_uri,
-    status     = EXCLUDED.status,
-    updated_at = NOW()
+    bpp_id        = EXCLUDED.bpp_id,
+    bpp_uri       = EXCLUDED.bpp_uri,
+    status        = EXCLUDED.status,
+    -- A new step (or a retry of a failed one) clears the seller's last error.
+    error_action  = NULL,
+    error_code    = NULL,
+    error_message = NULL,
+    error_path    = NULL,
+    error_cause   = NULL,
+    updated_at    = NOW()
 `
 
 type UpsertTransactionParams struct {

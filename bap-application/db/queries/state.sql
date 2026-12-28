@@ -9,10 +9,34 @@
 INSERT INTO transactions (transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, buyer_subject)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (transaction_id) DO UPDATE SET
-    bpp_id     = EXCLUDED.bpp_id,
-    bpp_uri    = EXCLUDED.bpp_uri,
-    status     = EXCLUDED.status,
-    updated_at = NOW();
+    bpp_id        = EXCLUDED.bpp_id,
+    bpp_uri       = EXCLUDED.bpp_uri,
+    status        = EXCLUDED.status,
+    -- A new step (or a retry of a failed one) clears the seller's last error.
+    error_action  = NULL,
+    error_code    = NULL,
+    error_message = NULL,
+    error_path    = NULL,
+    error_cause   = NULL,
+    updated_at    = NOW();
+
+-- name: MarkTransactionFailed :exec
+-- Moves the transaction to a *_FAILED status and records the error the
+-- seller's callback carried. Creates the row if it doesn't exist yet, the
+-- same as UpsertTransaction (buyer_subject stays NULL then).
+INSERT INTO transactions (transaction_id, bap_id, network_id, bpp_id, bpp_uri, status,
+                          error_action, error_code, error_message, error_path, error_cause)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (transaction_id) DO UPDATE SET
+    bpp_id        = EXCLUDED.bpp_id,
+    bpp_uri       = EXCLUDED.bpp_uri,
+    status        = EXCLUDED.status,
+    error_action  = EXCLUDED.error_action,
+    error_code    = EXCLUDED.error_code,
+    error_message = EXCLUDED.error_message,
+    error_path    = EXCLUDED.error_path,
+    error_cause   = EXCLUDED.error_cause,
+    updated_at    = NOW();
 
 -- name: UpsertContractSnapshot :exec
 -- Stores (or replaces) the full contract JSON for a given (transaction_id, action).
@@ -21,14 +45,16 @@ VALUES ($1, $2, $3, $4);
 
 -- name: GetTransaction :one
 -- Returns the transaction row for the given transaction UUID.
-SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at
+SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at,
+       error_action, error_code, error_message, error_path, error_cause
 FROM transactions
 WHERE transaction_id = $1;
 
 -- name: GetTransactionForBuyer :one
 -- Same as GetTransaction, but scoped to the given buyer_subject -- returns
 -- no rows if the transaction belongs to someone else (or has no owner).
-SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at
+SELECT transaction_id, bap_id, network_id, bpp_id, bpp_uri, status, created_at, updated_at,
+       error_action, error_code, error_message, error_path, error_cause
 FROM transactions
 WHERE transaction_id = $1
   AND buyer_subject = $2;

@@ -1,6 +1,10 @@
 package onselectsvc
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/ion/winroom/bap/internal/becknerr"
+)
 
 // ---------------------------------------------------------------------------
 // Beckn context
@@ -25,8 +29,12 @@ type BecknContext struct {
 // ---------------------------------------------------------------------------
 
 type OnSelectRequest struct {
-	Context BecknContext    `json:"context"`
+	Context BecknContext `json:"context"`
+	// Absent when the seller answers with only error.
 	Message OnSelectMessage `json:"message"`
+	// The seller's asynchronous error instead of the outcome (e.g.
+	// BIZ_FULFILLMENT_UNAVAILABLE); the transaction then fails this step.
+	Error *becknerr.AsyncError `json:"error,omitempty"`
 }
 
 type OnSelectMessage struct {

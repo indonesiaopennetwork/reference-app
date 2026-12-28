@@ -329,3 +329,14 @@ body{background:#05080f;color:#fff}
 .offchip span{color:#9FB0CC;font-size:21px;margin-left:8px}
 .otag{display:inline-block;margin-top:6px;padding:3px 10px;border-radius:99px;background:#FFF1C9;color:#7A5200;font-weight:800;font-size:13px}
 .pcard .otag{margin-top:5px}
+
+/* start screen: steps beside the QR on every slide, one status chip, a banner once a phone is linked */
+.bs0{font-size:34px;max-width:900px}
+.bsteps{list-style:none;margin:0;padding:0;display:grid;gap:14px;text-align:left;justify-self:center}
+.bsteps li{display:flex;align-items:center;gap:18px;font-size:30px;font-weight:700;letter-spacing:-.01em}
+.bsteps i{flex:none;width:44px;height:44px;border-radius:50%;background:var(--glow);color:var(--ink);font-style:normal;font-weight:800;font-size:25px;display:grid;place-items:center}
+.boot[data-sl="0"] .bchips{opacity:1}
+.boot.ready .bdots i.on:after{animation:none;transform:none}
+.bcap .bsteps span{font-size:30px;font-weight:700;color:#fff;letter-spacing:-.01em}
+.qrw{width:520px;height:520px}.br{gap:44px}
+.bs0{margin-top:-56px}

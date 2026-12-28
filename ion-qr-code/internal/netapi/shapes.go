@@ -20,7 +20,7 @@ type packetInput struct {
 	Title               string       `json:"title" validate:"required,max=120"`
 	FormatType          string       `json:"format_type" validate:"omitempty,oneof=GENERAL KOS_KOSAN CAFE_TO_HOME APARTMENT_LOBBY WARUNG_B2B CATALOG_WALL"`
 	AllowNodeAsDelivery *bool        `json:"allow_node_as_delivery"`
-	RadiusMeters        int32        `json:"radius_meters" validate:"omitempty,min=100,max=25000"`
+	RadiusMeters        int32        `json:"radius_meters" validate:"omitempty,min=100,max=1000000"`
 	MinBasketValue      float64      `json:"min_basket_value" validate:"min=0,max=9999999999.99"`
 	Merchant            *merchantIn  `json:"merchant" validate:"required"`
 	Items               []packetItem `json:"items" validate:"required,min=1,max=50,dive"`

@@ -59,6 +59,20 @@ type Config struct {
 	// merchants (the offer's flat delivery fee). Env: DELIVERY_ORIGIN_POSTAL_CODE.
 	DeliveryOriginPostalCode string
 
+	// DeliveryCoverage is how far from its postal code a seller delivers
+	// when its providers row sets no delivery_coverage: AREA, CITY,
+	// PROVINCE, REGION or NATIONAL (internal/deliveryarea). An init outside
+	// it gets on_init with error BIZ_FULFILLMENT_UNAVAILABLE.
+	// Env: DELIVERY_COVERAGE, default NATIONAL (delivers anywhere).
+	DeliveryCoverage string
+
+	// AsyncErrorIncludeMessage keeps message.contract next to error in an
+	// on_* error callback. ONIX up to 1.9.x rejects a callback without
+	// message, so this is on by default; turn it off (env
+	// ASYNC_ERROR_INCLUDE_MESSAGE=false) once the adapters run a beckn-onix
+	// that requires exactly one of message or error.
+	AsyncErrorIncludeMessage bool
+
 	// ReconcileBeforeWindow lets every open paid contract be sent to
 	// /reconcile right away, without waiting for its settlement window to
 	// pass (for testing). Set by RECONCILE_WAIT_FOR_SETTLEMENT_WINDOW=false;
@@ -153,6 +167,8 @@ func Load() (*Config, error) {
 		SettlementWindow: getEnv("SETTLEMENT_WINDOW", "P1D"),
 
 		DeliveryOriginPostalCode: strings.TrimSpace(os.Getenv("DELIVERY_ORIGIN_POSTAL_CODE")),
+		DeliveryCoverage:         strings.ToUpper(getEnv("DELIVERY_COVERAGE", "NATIONAL")),
+		AsyncErrorIncludeMessage: !strings.EqualFold(os.Getenv("ASYNC_ERROR_INCLUDE_MESSAGE"), "false"),
 
 		CommissionType:      strings.ToUpper(getEnv("COMMISSION_TYPE", "PERCENT")),
 		CommissionAppliesTo: strings.ToUpper(getEnv("COMMISSION_APPLIES_TO", "ITEM_TOTAL")),

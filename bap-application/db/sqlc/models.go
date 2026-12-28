@@ -222,6 +222,9 @@ const (
 	TransactionStatusDISCOVERSENT     TransactionStatus = "DISCOVER_SENT"
 	TransactionStatusDISCOVERRECEIVED TransactionStatus = "DISCOVER_RECEIVED"
 	TransactionStatusAWAITINGPAYMENT  TransactionStatus = "AWAITING_PAYMENT"
+	TransactionStatusQUOTEFAILED      TransactionStatus = "QUOTE_FAILED"
+	TransactionStatusINITFAILED       TransactionStatus = "INIT_FAILED"
+	TransactionStatusCONFIRMFAILED    TransactionStatus = "CONFIRM_FAILED"
 )
 
 func (e *TransactionStatus) Scan(src interface{}) error {
@@ -346,6 +349,53 @@ type PaymentSession struct {
 	RequestID *string `json:"request_id"`
 }
 
+type QrCandidate struct {
+	ID                uuid.UUID          `json:"id"`
+	PacketID          string             `json:"packet_id"`
+	PacketVersion     int32              `json:"packet_version"`
+	ScanID            pgtype.UUID        `json:"scan_id"`
+	GuestTokenHash    string             `json:"guest_token_hash"`
+	BuyerSubject      *string            `json:"buyer_subject"`
+	BppID             string             `json:"bpp_id"`
+	BppUri            string             `json:"bpp_uri"`
+	ProviderID        string             `json:"provider_id"`
+	ProviderName      string             `json:"provider_name"`
+	DistanceMeters    *int32             `json:"distance_meters"`
+	Lines             json.RawMessage    `json:"lines"`
+	EstimatedSubtotal pgtype.Numeric     `json:"estimated_subtotal"`
+	DeliveryFee       pgtype.Numeric     `json:"delivery_fee"`
+	Currency          string             `json:"currency"`
+	Node              json.RawMessage    `json:"node"`
+	View              json.RawMessage    `json:"view"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	DemoScenario      *string            `json:"demo_scenario"`
+}
+
+type QrOrder struct {
+	TransactionID     uuid.UUID          `json:"transaction_id"`
+	CandidateID       uuid.UUID          `json:"candidate_id"`
+	PacketID          string             `json:"packet_id"`
+	PacketVersion     int32              `json:"packet_version"`
+	ScanID            pgtype.UUID        `json:"scan_id"`
+	GuestTokenHash    string             `json:"guest_token_hash"`
+	BuyerSubject      *string            `json:"buyer_subject"`
+	ProviderName      string             `json:"provider_name"`
+	State             string             `json:"state"`
+	QuotedTotal       pgtype.Numeric     `json:"quoted_total"`
+	Currency          string             `json:"currency"`
+	FulfillmentMode   *string            `json:"fulfillment_mode"`
+	UnitLabel         *string            `json:"unit_label"`
+	BuyerName         *string            `json:"buyer_name"`
+	BuyerPhone        *string            `json:"buyer_phone"`
+	LastError         *string            `json:"last_error"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt         pgtype.Timestamptz `json:"updated_at"`
+	DemoScenario      *string            `json:"demo_scenario"`
+	Lines             json.RawMessage    `json:"lines"`
+	QuotedFulfillment *string            `json:"quoted_fulfillment"`
+}
+
 type Reconciliation struct {
 	ID               string             `json:"id"`
 	BppID            string             `json:"bpp_id"`
@@ -376,4 +426,9 @@ type Transaction struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 	BuyerSubject  *string            `json:"buyer_subject"`
+	ErrorAction   *string            `json:"error_action"`
+	ErrorCode     *string            `json:"error_code"`
+	ErrorMessage  *string            `json:"error_message"`
+	ErrorPath     *string            `json:"error_path"`
+	ErrorCause    *string            `json:"error_cause"`
 }

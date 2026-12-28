@@ -141,6 +141,17 @@ resource "google_cloud_run_v2_service" "bpp" {
         value = tostring(var.reconcile_wait_for_settlement_window)
       }
       env {
+        # How far a seller delivers (checked at init); see var.delivery_coverage.
+        name  = "DELIVERY_COVERAGE"
+        value = upper(var.delivery_coverage)
+      }
+      env {
+        # Where orders ship from when the seller has no location postal code;
+        # also turns on postal-zone delivery pricing. Empty = none.
+        name  = "DELIVERY_ORIGIN_POSTAL_CODE"
+        value = var.delivery_origin_postal_code
+      }
+      env {
         name  = "CDS_PUBLISH_URL"
         value = "${google_cloud_run_v2_service.onix_catalog_publish.uri}/catalog/publish"
       }

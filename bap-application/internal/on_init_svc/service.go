@@ -12,6 +12,7 @@ import (
 	"github.com/remiges-tech/logharbour/logharbour"
 
 	dbsqlc "github.com/ion/winroom/bap/db/sqlc"
+	"github.com/ion/winroom/bap/internal/becknerr"
 	"github.com/ion/winroom/bap/internal/config"
 	reconcilesvc "github.com/ion/winroom/bap/internal/reconcile_svc"
 )
@@ -48,41 +49,63 @@ func (s *OnInitService) Process(ctx context.Context, req *OnInitRequest) {
 	// Extract the contract id from the contract JSON (BPP assigned it during init).
 	contractID := extractContractID(req.Message.Contract)
 
-	// Upsert transaction with INIT_RECEIVED status.
-	if err := q.UpsertTransaction(ctx, dbsqlc.UpsertTransactionParams{
-		TransactionID: txID,
-		BapID:         s.cfg.BapID,
-		NetworkID:     strPtr(req.Context.NetworkID),
-		BppID:         strPtr(req.Context.BppID),
-		BppUri:        strPtr(req.Context.BppURI),
-		Status:        dbsqlc.TransactionStatusINITRECEIVED,
-	}); err != nil {
-		s.lh.WithModule("on_init_svc").Warn().Error(err).Log("upsert transaction failed")
-	}
-
-	// The BPP states the commission its final price comes to (on the price,
-	// commission.amount, from its offers' terms); flag it when this BAP
-	// computes otherwise -- reconciliation would dispute the commission.
-	var priced map[string]any
-	if json.Unmarshal(req.Message.Contract, &priced) == nil {
-		if stated, computed, ok := reconcilesvc.CheckCommission(priced); ok && stated != computed {
-			s.lh.WithModule("on_init_svc").Warn().Log(fmt.Sprintf(
-				"commission mismatch on txn %s: seller states %v, buyer app computes %v", req.Context.TransactionID, stated, computed))
+	// The seller answered with an error instead of the outcome: fail this
+	// step and keep the error for the buyer app. No contract snapshot is
+	// stored, so the last good one (e.g. the quote) stays the latest and a
+	// retry builds on it.
+	var errMsg *string
+	if req.Error.Present() {
+		summary := req.Error.Summary()
+		errMsg = &summary
+		if err := becknerr.MarkFailed(ctx, q, becknerr.Callback{
+			Action:        "on_init",
+			TransactionID: txID,
+			BapID:         s.cfg.BapID,
+			NetworkID:     req.Context.NetworkID,
+			BppID:         req.Context.BppID,
+			BppURI:        req.Context.BppURI,
+		}, req.Error); err != nil {
+			s.lh.WithModule("on_init_svc").Warn().Error(err).Log("mark transaction failed")
 		}
-	}
+		s.lh.WithModule("on_init_svc").Warn().Log(fmt.Sprintf("on_init error on txn %s from %s: %s", req.Context.TransactionID, req.Context.BppID, summary))
+	} else {
+		// Upsert transaction with INIT_RECEIVED status.
+		if err := q.UpsertTransaction(ctx, dbsqlc.UpsertTransactionParams{
+			TransactionID: txID,
+			BapID:         s.cfg.BapID,
+			NetworkID:     strPtr(req.Context.NetworkID),
+			BppID:         strPtr(req.Context.BppID),
+			BppUri:        strPtr(req.Context.BppURI),
+			Status:        dbsqlc.TransactionStatusINITRECEIVED,
+		}); err != nil {
+			s.lh.WithModule("on_init_svc").Warn().Error(err).Log("upsert transaction failed")
+		}
 
-	// Store contract snapshot under 'on_init', keeping the BPP contract id.
-	contractJSON := req.Message.Contract
-	if len(contractJSON) == 0 {
-		contractJSON = json.RawMessage("null")
-	}
-	if err := q.UpsertContractSnapshot(ctx, dbsqlc.UpsertContractSnapshotParams{
-		TransactionID: txID,
-		Action:        dbsqlc.BecknActionOnInit,
-		ContractID:    contractID,
-		Contract:      contractJSON,
-	}); err != nil {
-		s.lh.WithModule("on_init_svc").Warn().Error(err).Log("upsert contract snapshot failed")
+		// The BPP states the commission its final price comes to (on the price,
+		// commission.amount, from its offers' terms); flag it when this BAP
+		// computes otherwise -- reconciliation would dispute the commission.
+		var priced map[string]any
+		if json.Unmarshal(req.Message.Contract, &priced) == nil {
+			if stated, computed, ok := reconcilesvc.CheckCommission(priced); ok && stated != computed {
+				s.lh.WithModule("on_init_svc").Warn().Log(fmt.Sprintf(
+					"commission mismatch on txn %s: seller states %v, buyer app computes %v", req.Context.TransactionID, stated, computed))
+			}
+		}
+
+		// Store contract snapshot under 'on_init', keeping the BPP contract id.
+		contractJSON := req.Message.Contract
+		if len(contractJSON) == 0 {
+			contractJSON = json.RawMessage("null")
+		}
+		if err := q.UpsertContractSnapshot(ctx, dbsqlc.UpsertContractSnapshotParams{
+			TransactionID: txID,
+			Action:        dbsqlc.BecknActionOnInit,
+			ContractID:    contractID,
+			Contract:      contractJSON,
+		}); err != nil {
+			s.lh.WithModule("on_init_svc").Warn().Error(err).Log("upsert contract snapshot failed")
+		}
+
 	}
 
 	// Audit log.
@@ -99,6 +122,7 @@ func (s *OnInitService) Process(ctx context.Context, req *OnInitRequest) {
 		BppUri:               strPtr(req.Context.BppURI),
 		NetworkID:            strPtr(req.Context.NetworkID),
 		AckStatus:            dbsqlc.NullAckStatus{AckStatus: dbsqlc.AckStatusACK, Valid: true},
+		ErrorMessage:         errMsg,
 		RequestPayload:       reqJSON,
 		ProcessingDurationMs: &ms,
 	}); err != nil {

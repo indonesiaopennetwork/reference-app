@@ -272,15 +272,24 @@ definitions:
       contract:
         description: Latest snapshot
         type: object
+      error:
+        allOf:
+        - $ref: '#/definitions/clientsvc.StatusError'
+        description: |-
+          The seller's error, when its last callback carried one instead of the
+          outcome (status QUOTE_FAILED, INIT_FAILED or CONFIRM_FAILED).
       status:
         enum:
         - SELECT_SENT
         - QUOTE_RECEIVED
+        - QUOTE_FAILED
         - INIT_SENT
         - INIT_RECEIVED
+        - INIT_FAILED
         - AWAITING_PAYMENT
         - CONFIRM_SENT
         - CONFIRMED
+        - CONFIRM_FAILED
         - CANCELLED
         - COMPLETE
         - STATUS_SENT
@@ -704,6 +713,29 @@ definitions:
         type: string
     required:
     - transaction_id
+    type: object
+  clientsvc.StatusError:
+    properties:
+      action:
+        description: 'The callback that carried it: on_select, on_init or on_confirm.'
+        example: on_init
+        type: string
+      cause:
+        description: Further explanation, if the seller gave it.
+        example: Postal code 80361 is outside this seller's delivery area. (OUTSIDE_DELIVERY_AREA)
+        type: string
+      code:
+        description: The network's error code.
+        example: BIZ_FULFILLMENT_UNAVAILABLE
+        type: string
+      message:
+        description: The seller's description, to show the buyer.
+        example: Delivery is not available to the given address.
+        type: string
+      path:
+        description: JSONPath of the request field at fault, if the seller gave it.
+        example: $.message.contract.performance[0].performanceAttributes.stops[0].location.address.postalCode
+        type: string
     type: object
   qrsvc.BecknMessage:
     properties:
@@ -3434,7 +3466,10 @@ paths:
       - application/json
       description: The BPP's confirmation. Asynchronously sets the transaction status
         to CONFIRMED, stores the on_confirm contract snapshot and logs the message.
-        The adapter has already verified the Beckn signature; no auth.
+        When the body carries error ({code, message, details{path, cause}}) instead
+        of, or next to, message, the status becomes CONFIRM_FAILED with the error
+        stored (GET /api/v1/status/{id} returns it) and no snapshot is stored. The
+        adapter has already verified the Beckn signature; no auth.
       operationId: webhookOnConfirm
       parameters:
       - description: Beckn on_confirm request
@@ -3500,8 +3535,12 @@ paths:
       - application/json
       description: The BPP's answer to init, carrying the contract with its BPP-assigned
         id. Asynchronously sets the transaction status to INIT_RECEIVED, stores the
-        on_init contract snapshot and logs the message. The adapter has already verified
-        the Beckn signature; no auth.
+        on_init contract snapshot and logs the message. When the body carries error
+        ({code, message, details{path, cause}}, e.g. BIZ_FULFILLMENT_UNAVAILABLE for
+        an address the seller can't deliver to) instead of, or next to, message, the
+        status becomes INIT_FAILED with the error stored (GET /api/v1/status/{id}
+        returns it) and no snapshot is stored, so init can be sent again. The adapter
+        has already verified the Beckn signature; no auth.
       operationId: webhookOnInit
       parameters:
       - description: Beckn on_init request
@@ -3601,8 +3640,11 @@ paths:
       - application/json
       description: The BPP's quoted contract. Asynchronously sets the transaction
         status to QUOTE_RECEIVED, stores message.contract as the on_select contract
-        snapshot and logs the message. The adapter has already verified the Beckn
-        signature; no auth.
+        snapshot and logs the message. When the body carries error ({code, message,
+        details{path, cause}}) instead of, or next to, message, the status becomes
+        QUOTE_FAILED with the error stored (GET /api/v1/status/{id} returns it) and
+        no snapshot is stored. The adapter has already verified the Beckn signature;
+        no auth.
       operationId: webhookOnSelect
       parameters:
       - description: Beckn on_select request

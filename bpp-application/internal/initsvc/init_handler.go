@@ -31,7 +31,7 @@ func NewInitHandler(pool *pgxpool.Pool, cfg *config.Config, lh *logharbour.Logge
 //
 //	@Summary		Beckn init
 //	@ID			becknInit
-//	@Description	Returns a synchronous ACK, then works asynchronously: adds the seller's payout terms and settlement account to the contract, creates the DRAFT contract for this transaction (or updates the existing one) with its participants, commitments, considerations and performances, and sends on_init echoing the contract with its assigned id.
+//	@Description	Returns a synchronous ACK, then works asynchronously: adds the seller's payout terms and settlement account to the contract, creates the DRAFT contract for this transaction (or updates the existing one) with its participants, commitments, considerations and performances, and sends on_init echoing the contract with its assigned id. When the delivery address (the END stop's, else deliveryDetails', postal code) is outside the seller's coverage (providers.delivery_coverage, else DELIVERY_COVERAGE), no DRAFT contract is created and on_init carries error BIZ_FULFILLMENT_UNAVAILABLE with details.path pointing at that postal code (plus the contract as received in message, unless ASYNC_ERROR_INCLUDE_MESSAGE=false).
 //	@Tags			beckn webhooks
 //	@Accept			json
 //	@Produce		json

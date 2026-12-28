@@ -120,18 +120,20 @@ func initial(name string) string {
 	return "?"
 }
 
-// scanTemplate is the scan page: light, phone-first, in English with the
-// key lines in Indonesian too, as on the other pages here.
+// scanTemplate is the scan page, in the QRION identity: light, phone-first,
+// in English with the key lines in Indonesian too, as on the other pages
+// here.
 var scanTemplate = template.Must(template.New("scan").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{{.Title}} · ION</title>
+<title>{{.Title}} · QRION</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#F6F8FB;color:#0B1426;-webkit-text-size-adjust:100%}
 main{max-width:480px;margin:0 auto;padding:24px 16px 40px}
-.brand{margin:0 0 20px;font-size:12px;font-weight:700;letter-spacing:.08em;color:#006E36}
+.brand{margin:0 0 20px;font-size:22px;font-weight:900;letter-spacing:-.02em;line-height:1;color:#0D2746}
+.brand span{color:#05C356}
 .kicker{margin:0;font-size:14px;color:#4A5A74}
 h1{margin:4px 0 4px;font-size:24px;line-height:1.25}
 .count{margin:0;font-size:14px;color:#4A5A74}
@@ -152,9 +154,10 @@ ul{list-style:none;margin:0;padding:0}
 .empty{padding:20px;text-align:center;font-size:14px;color:#4A5A74}
 .empty p{margin:4px 0}
 footer{margin-top:32px;text-align:center;font-size:12px;color:#4A5A74}
+.tagline{margin:0 0 4px;font-size:13px;font-weight:600;color:#12A150}
 </style></head>
 <body><main>
-<p class="brand">ION QR</p>
+<p class="brand" aria-label="QRION">QR<span>ION</span></p>
 {{with .Merchant}}<p class="kicker">{{.}}</p>{{end}}
 <h1>{{.Title}}</h1>
 <p class="count">{{.Products}} {{if eq .Products 1}}product{{else}}products{{end}}</p>
@@ -163,5 +166,5 @@ footer{margin-top:32px;text-align:center;font-size:12px;color:#4A5A74}
 {{if .Apps}}<ul class="apps">
 {{range .Apps}}<li><a class="app" href="{{.Href}}">{{if .Logo}}<img class="logo" src="{{.Logo}}" alt="" referrerpolicy="no-referrer">{{else}}<span class="logo initial" aria-hidden="true">{{.Initial}}</span>{{end}}<span class="who"><span class="name">{{.Name}}{{if .LastUsed}}<span class="last">Last used</span>{{end}}</span>{{with .Host}}<span class="host">{{.}}</span>{{end}}</span><span class="go">Open</span></a></li>
 {{end}}</ul>{{else}}<div class="card empty"><p>No app can take orders for this QR code yet.</p><p lang="id">Belum ada aplikasi yang dapat menerima pesanan untuk kode QR ini.</p></div>{{end}}
-<footer>Indonesia Open Network</footer>
+<footer><p class="tagline" lang="id">Aplikasi Anda. Pilihan Anda.</p>Indonesia Open Network</footer>
 </main></body></html>`))

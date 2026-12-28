@@ -42,7 +42,7 @@ type PacketInput struct {
 	// always is). Default true.
 	AllowNodeAsDelivery *bool `json:"allow_node_as_delivery"`
 	// How far from the scanning buyer a merchant may be. Default 3000.
-	RadiusMeters int32 `json:"radius_meters" validate:"omitempty,min=100,max=25000"`
+	RadiusMeters int32 `json:"radius_meters" validate:"omitempty,min=100,max=1000000"`
 	// The minimum product subtotal (IDR, before delivery) a buyer's order
 	// must reach; at most 2 decimals.
 	MinBasketValue float64 `json:"min_basket_value" validate:"min=0,max=9999999999.99"`

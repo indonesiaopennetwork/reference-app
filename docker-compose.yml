@@ -495,6 +495,10 @@ services:
       # Postal code delivery fees are zoned from when a merchant has no
       # published location (QR orders send the buyer's postal code).
       DELIVERY_ORIGIN_POSTAL_CODE: ${DELIVERY_ORIGIN_POSTAL_CODE:-16424}
+      # How far from its postal code a seller delivers when its providers
+      # row sets no delivery_coverage (AREA, CITY, PROVINCE, REGION,
+      # NATIONAL); outside it, on_init carries error BIZ_FULFILLMENT_UNAVAILABLE.
+      DELIVERY_COVERAGE: ${DELIVERY_COVERAGE:-NATIONAL}
       # Where onix-catalog-publish actually wrote the index/catalog files --
       # same value as its own catalogBaseURL (config/catalog-publish.yaml).
       # Deliberately a SEPARATE var from CATALOG_BASE_URL (unset locally):

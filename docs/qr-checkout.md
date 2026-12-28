@@ -169,6 +169,8 @@ bpp-application:
 | Env | Default (compose) | |
 |---|---|---|
 | `DELIVERY_ORIGIN_POSTAL_CODE` | `16424` | The postal code delivery zones are measured from when a merchant has published no location. Empty: such a merchant charges only its base delivery fee |
+| `DELIVERY_COVERAGE` | `NATIONAL` | How far from its postal code a seller delivers, when its `providers.delivery_coverage` is NULL: `AREA` (same postal code), `CITY` (first 3 digits), `PROVINCE` (first 2), `REGION` (first digit) or `NATIONAL`. An init outside it gets `on_init` with error `BIZ_FULFILLMENT_UNAVAILABLE`, and the checkout fails with 409 `SELLER_ERROR` |
+| `ASYNC_ERROR_INCLUDE_MESSAGE` | `true` | Keep `message.contract` next to `error` in that `on_init`: ONIX up to 1.9.x rejects a callback without `message`. Set `false` once the adapters require exactly one of `message` or `error` |
 
 ## Run it locally
 

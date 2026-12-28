@@ -20,6 +20,7 @@ import (
 
 	"github.com/ion/winroom/bap/internal/clientsvc"
 	"github.com/ion/winroom/bap/internal/config"
+	"github.com/ion/winroom/bap/internal/becknerr"
 	"github.com/ion/winroom/bap/internal/discoverwait"
 )
 
@@ -477,6 +478,12 @@ func (s *Service) waitContract(ctx context.Context, txnID uuid.UUID, action stri
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("read %s snapshot: %w", action, err)
 		}
+		// The seller answered with an error instead (the on_* webhook moved
+		// the transaction to the step's *_FAILED status; sending the step
+		// again clears it, so this is the answer to this request).
+		if e := s.callbackError(ctx, txnID, action); e != nil {
+			return nil, e
+		}
 		if time.Now().After(deadline) {
 			return nil, newErr(504, "QUOTE_TIMEOUT", "The merchant didn't answer in time, try again")
 		}
@@ -486,6 +493,32 @@ func (s *Service) waitContract(ctx context.Context, txnID uuid.UUID, action stri
 		case <-time.After(400 * time.Millisecond):
 		}
 	}
+}
+
+// callbackError is the seller's error for action on txnID, as a 409
+// SELLER_ERROR carrying its message; nil while there is none.
+func (s *Service) callbackError(ctx context.Context, txnID uuid.UUID, action string) *apiError {
+	var status string
+	var code, msg, path *string
+	if err := s.pool.QueryRow(ctx,
+		`SELECT status::text, error_code, error_message, error_path FROM transactions WHERE transaction_id = $1`,
+		txnID).Scan(&status, &code, &msg, &path); err != nil || status != string(becknerr.FailedStatus(action)) {
+		return nil
+	}
+	text := "The merchant can't take this order"
+	if msg != nil && *msg != "" {
+		text = *msg
+	}
+	e := newErr(409, "SELLER_ERROR", text)
+	data := map[string]any{}
+	if code != nil {
+		data["seller_code"] = *code
+	}
+	if path != nil {
+		data["path"] = *path
+	}
+	e.data = data
+	return e
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +622,10 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 
 	contract, err := s.waitContract(ctx, o.txnID, "on_init", sentAt)
 	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.code == "SELLER_ERROR" {
+			s.setOrderError(ctx, o.txnID, "on_init error: "+ae.msg)
+		}
 		return nil, err
 	}
 	pricing, ok := pricingOf(contract)
@@ -952,7 +989,7 @@ func nonNil(s []string) []string {
 // (DOKU's notification sent confirm).
 func paymentSettled(txnStatus string) bool {
 	switch txnStatus {
-	case "", "SELECT_SENT", "QUOTE_RECEIVED", "INIT_SENT", "INIT_RECEIVED", "AWAITING_PAYMENT":
+	case "", "SELECT_SENT", "QUOTE_RECEIVED", "QUOTE_FAILED", "INIT_SENT", "INIT_RECEIVED", "INIT_FAILED", "AWAITING_PAYMENT":
 		return false
 	}
 	return true
