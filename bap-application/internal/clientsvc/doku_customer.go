@@ -44,8 +44,9 @@ func customerFromInit(payload json.RawMessage, bapID string) *dokusvc.Customer {
 							Type     string `json:"type"`
 							Location *struct {
 								ION struct {
-									Kelurahan string `json:"kelurahan"`
-									Kecamatan string `json:"kecamatan"`
+									DesaKelurahan string `json:"desaKelurahan"`
+									Kelurahan     string `json:"kelurahan"` // release 1 name
+									Kecamatan     string `json:"kecamatan"`
 								} `json:"ionAddressAttributes"`
 							} `json:"location"`
 						} `json:"stops"`
@@ -80,7 +81,7 @@ func customerFromInit(payload json.RawMessage, bapID string) *dokusvc.Customer {
 		var kelurahan, kecamatan string
 		for _, st := range perf.Attributes.Stops {
 			if st.Type == "END" && st.Location != nil {
-				kelurahan, kecamatan = st.Location.ION.Kelurahan, st.Location.ION.Kecamatan
+				kelurahan, kecamatan = firstNonEmpty(st.Location.ION.DesaKelurahan, st.Location.ION.Kelurahan), st.Location.ION.Kecamatan
 				break
 			}
 		}

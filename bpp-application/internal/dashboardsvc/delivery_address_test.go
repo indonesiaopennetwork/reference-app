@@ -1,6 +1,9 @@
 package dashboardsvc
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestDeliveryAddressFromContractPrefersENDStop(t *testing.T) {
 	c := []byte(`{"performance":[
@@ -38,5 +41,24 @@ func TestDeliveryAddressFromContractFallsBackToDeliveryDetails(t *testing.T) {
 	}
 	if deliveryAddressFromContract(nil) != nil {
 		t.Error("want nil for no contract")
+	}
+}
+
+// Release 2 IONAddress names (kabupatenKotaCode, desaKelurahan, a bare
+// two-digit provinsiCode) and release 1's both read into the dashboard's
+// fields, the province as "BPS-31" for the province-name lookup.
+func TestDeliveryIONAddressReadsBothReleases(t *testing.T) {
+	cases := map[string]string{
+		"release 2": `{"administrativeCodeSystem":"BPS","provinsiCode":"31","kabupatenKotaCode":"3174","desaKelurahan":"Senayan","kecamatan":"Kebayoran Baru"}`,
+		"release 1": `{"provinsiCode":"BPS-31","kabupatenCode":"3174","kelurahan":"Senayan","kecamatan":"Kebayoran Baru"}`,
+	}
+	for name, raw := range cases {
+		var a DeliveryIONAddress
+		if err := json.Unmarshal([]byte(raw), &a); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if a.ProvinsiCode != "BPS-31" || a.KabupatenCode != "3174" || a.Kelurahan != "Senayan" || a.Kecamatan != "Kebayoran Baru" {
+			t.Errorf("%s: got %+v", name, a)
+		}
 	}
 }

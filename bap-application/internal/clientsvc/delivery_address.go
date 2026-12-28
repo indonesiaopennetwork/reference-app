@@ -35,15 +35,14 @@ const (
 // ION address schema; the init handler answers 400.
 var ErrInvalidBilling = errors.New("invalid billing details")
 
-// provinsiCodes is IONAddress.provinsiCode's enum: BPS province codes.
+// provinsiCodes are the BPS province codes. Release 2's IONAddress
+// (common/Address/v1, 0.7.0) takes the bare two digits (pattern ^[0-9]{2}$)
+// with administrativeCodeSystem BPS; release 1 took "BPS-31".
 var provinsiCodes = map[string]bool{
-	"BPS-11": true, "BPS-12": true, "BPS-13": true, "BPS-14": true, "BPS-15": true,
-	"BPS-16": true, "BPS-17": true, "BPS-18": true, "BPS-19": true, "BPS-21": true,
-	"BPS-31": true, "BPS-32": true, "BPS-33": true, "BPS-34": true, "BPS-35": true,
-	"BPS-36": true, "BPS-51": true, "BPS-52": true, "BPS-53": true, "BPS-61": true,
-	"BPS-62": true, "BPS-63": true, "BPS-64": true, "BPS-65": true, "BPS-71": true,
-	"BPS-72": true, "BPS-73": true, "BPS-74": true, "BPS-75": true, "BPS-76": true,
-	"BPS-81": true, "BPS-82": true, "BPS-91": true, "BPS-92": true, "BPS-94": true,
+	"11": true, "12": true, "13": true, "14": true, "15": true, "16": true, "17": true, "18": true, "19": true, "21": true,
+	"31": true, "32": true, "33": true, "34": true, "35": true, "36": true, "51": true, "52": true, "53": true, "61": true,
+	"62": true, "63": true, "64": true, "65": true, "71": true, "72": true, "73": true, "74": true, "75": true, "76": true,
+	"81": true, "82": true, "91": true, "92": true, "94": true,
 }
 
 // addressTypes is IONAddress.addressType's enum.
@@ -56,11 +55,10 @@ var (
 	reKodepos   = regexp.MustCompile(`^[0-9]{5}$`)
 	reKabupaten = regexp.MustCompile(`^[0-9]{4}$`)
 	reRTRW      = regexp.MustCompile(`^[0-9]{1,3}$`)
-	reBPS2      = regexp.MustCompile(`^[0-9]{2}$`)
 )
 
 // normalize trims every text field, defaults the country to ID, upper-cases
-// the codes, and accepts a bare two-digit province code ("31" → "BPS-31").
+// the codes, and accepts the release 1 province form ("BPS-31" → "31").
 func (b *billingInfo) normalize() {
 	for _, f := range []*string{
 		&b.Name, &b.Email, &b.Phone, &b.StreetAddress, &b.ExtendedAddress,
@@ -74,10 +72,7 @@ func (b *billingInfo) normalize() {
 	if b.AddressCountry == "" {
 		b.AddressCountry = "ID"
 	}
-	b.ProvinsiCode = strings.ToUpper(b.ProvinsiCode)
-	if reBPS2.MatchString(b.ProvinsiCode) {
-		b.ProvinsiCode = "BPS-" + b.ProvinsiCode
-	}
+	b.ProvinsiCode = strings.TrimPrefix(strings.ToUpper(b.ProvinsiCode), "BPS-")
 	b.AddressType = strings.ToUpper(b.AddressType)
 }
 
@@ -90,12 +85,12 @@ func (b *billingInfo) validate() error {
 		errs = append(errs, "postalCode must be a 5-digit kodepos")
 	}
 	if b.ProvinsiCode != "" && !provinsiCodes[b.ProvinsiCode] {
-		errs = append(errs, fmt.Sprintf("provinsiCode %q is not a BPS province code (e.g. BPS-31)", b.ProvinsiCode))
+		errs = append(errs, fmt.Sprintf("provinsiCode %q is not a BPS province code (e.g. 31)", b.ProvinsiCode))
 	}
 	if b.KabupatenCode != "" {
 		if !reKabupaten.MatchString(b.KabupatenCode) {
 			errs = append(errs, "kabupatenCode must be a 4-digit BPS code")
-		} else if provinsiCodes[b.ProvinsiCode] && b.KabupatenCode[:2] != b.ProvinsiCode[4:] {
+		} else if provinsiCodes[b.ProvinsiCode] && b.KabupatenCode[:2] != b.ProvinsiCode {
 			errs = append(errs, fmt.Sprintf("kabupatenCode %s is not in province %s", b.KabupatenCode, b.ProvinsiCode))
 		}
 	}
@@ -142,13 +137,18 @@ func (b billingInfo) becknAddress() map[string]interface{} {
 }
 
 // ionAddressAttributes is the IONAddress pack with the Indonesian details
-// the Beckn address can't hold, or nil when the buyer gave none.
+// the Beckn address can't hold, or nil when the buyer gave none. Release 2
+// names: kabupatenKotaCode and desaKelurahan (release 1: kabupatenCode,
+// kelurahan); the codes are BPS codes, said by administrativeCodeSystem.
 func (b billingInfo) ionAddressAttributes() map[string]interface{} {
 	a := map[string]interface{}{}
+	if b.ProvinsiCode != "" || b.KabupatenCode != "" {
+		a["administrativeCodeSystem"] = "BPS"
+	}
 	putStr(a, "provinsiCode", b.ProvinsiCode)
-	putStr(a, "kabupatenCode", b.KabupatenCode)
+	putStr(a, "kabupatenKotaCode", b.KabupatenCode)
 	putStr(a, "kecamatan", b.Kecamatan)
-	putStr(a, "kelurahan", b.Kelurahan)
+	putStr(a, "desaKelurahan", b.Kelurahan)
 	putStr(a, "rt", b.RT)
 	putStr(a, "rw", b.RW)
 	putStr(a, "addressType", b.AddressType)

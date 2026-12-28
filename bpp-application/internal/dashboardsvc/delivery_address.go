@@ -53,6 +53,33 @@ type DeliveryIONAddress struct {
 	GPSAccuracyMeters    *float64 `json:"gpsAccuracyMeters,omitempty"`
 }
 
+// UnmarshalJSON reads release 2's IONAddress names (kabupatenKotaCode,
+// desaKelurahan, a bare two-digit provinsiCode) as well as release 1's
+// (kabupatenCode, kelurahan, "BPS-31"), so older orders still show; the
+// dashboard API keeps the names above and the province as "BPS-31".
+func (d *DeliveryIONAddress) UnmarshalJSON(b []byte) error {
+	type plain DeliveryIONAddress
+	var v struct {
+		plain
+		KabupatenKotaCode string `json:"kabupatenKotaCode"`
+		DesaKelurahan     string `json:"desaKelurahan"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*d = DeliveryIONAddress(v.plain)
+	if v.KabupatenKotaCode != "" {
+		d.KabupatenCode = v.KabupatenKotaCode
+	}
+	if v.DesaKelurahan != "" {
+		d.Kelurahan = v.DesaKelurahan
+	}
+	if len(d.ProvinsiCode) == 2 {
+		d.ProvinsiCode = "BPS-" + d.ProvinsiCode
+	}
+	return nil
+}
+
 type DeliveryGeo struct {
 	Latitude  float64 `json:"latitude"`
 	Longitude float64 `json:"longitude"`

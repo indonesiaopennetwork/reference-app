@@ -57,8 +57,29 @@ func TestPatchPerformanceDeliveryAddsIONStop(t *testing.T) {
 		t.Errorf("geo coordinates = %v, want [lon, lat]", coords)
 	}
 	ion := loc["ionAddressAttributes"].(map[string]interface{})
-	if ion["provinsiCode"] != "BPS-31" || ion["addressType"] != "HOME" || ion["@type"] != ionAddressType || ion["gpsAccuracyMeters"] != 10.0 {
+	if ion["provinsiCode"] != "31" || ion["addressType"] != "HOME" || ion["@type"] != ionAddressType || ion["gpsAccuracyMeters"] != 10.0 {
 		t.Errorf("ionAddressAttributes = %v", ion)
+	}
+	// Release 2 IONAddress (0.7.0) names, and none of release 1's.
+	if ion["administrativeCodeSystem"] != "BPS" || ion["kabupatenKotaCode"] != "3174" || ion["desaKelurahan"] != "Senayan" {
+		t.Errorf("release 2 fields missing: %v", ion)
+	}
+	for _, old := range []string{"kabupatenCode", "kelurahan"} {
+		if _, ok := ion[old]; ok {
+			t.Errorf("release 1 field %s still sent: %v", old, ion)
+		}
+	}
+}
+
+// The province is accepted as release 1's "BPS-31" or the bare "31", and
+// sent as "31" (IONAddress.provinsiCode pattern ^[0-9]{2}$).
+func TestProvinsiCodeAcceptsBothForms(t *testing.T) {
+	for _, in := range []string{"31", "BPS-31", "bps-31", " 31 "} {
+		b := billingInfo{ProvinsiCode: in, KabupatenCode: "3174"}
+		b.normalize()
+		if err := b.validate(); err != nil || b.ProvinsiCode != "31" {
+			t.Errorf("provinsiCode %q: got %q, err %v; want 31, nil", in, b.ProvinsiCode, err)
+		}
 	}
 }
 
