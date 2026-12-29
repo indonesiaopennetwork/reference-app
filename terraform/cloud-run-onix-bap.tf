@@ -23,12 +23,15 @@ resource "google_cloud_run_v2_service" "onix_bap" {
       max_instance_count = 3
     }
 
+    # ALL_TRAFFIC sends internet egress through the VPC's Cloud NAT, so calls
+    # to other participants' BPPs (select, init, confirm, ...) leave from the
+    # same fixed, whitelistable IP as discovery-service (see nat.tf).
     vpc_access {
       network_interfaces {
         network    = google_compute_network.vpc.id
         subnetwork = google_compute_subnetwork.subnet.id
       }
-      egress = "PRIVATE_RANGES_ONLY"
+      egress = "ALL_TRAFFIC"
     }
 
     containers {

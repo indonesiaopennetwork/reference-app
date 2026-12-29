@@ -28,6 +28,11 @@ For the stack/architecture/request-flow overview, see [TECHNICAL_ARTIFACT.md](..
   `sql.tf` creates a new Cloud SQL Postgres instance, `redis.tf` creates a
   new Memorystore Redis instance — all in `var.project_id`. Cloud Run reaches
   both via Direct VPC Egress into the owned subnet.
+- **Fixed outbound IP**: `nat.tf` reserves `beckn-app-nat-egress-ip` and a
+  Cloud NAT. `discovery-service` and `beckn-onix-bap` use `ALL_TRAFFIC` egress,
+  so their internet calls (catalog fetches, calls to other BPPs) come from that
+  IP — give `terraform output discovery_service_egress_ip` to partners that
+  whitelist. The address is `prevent_destroy`: a new one would be a new IP.
 - **Private Services Access for Cloud SQL**: Cloud SQL's private IP requires
   a reserved peering range (`google_compute_global_address` with
   `purpose = "VPC_PEERING"`) and a `google_service_networking_connection`

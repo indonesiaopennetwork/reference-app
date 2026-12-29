@@ -193,5 +193,5 @@ output "subnet_name" {
 
 output "discovery_service_egress_ip" {
   value       = google_compute_address.nat_egress.address
-  description = "Static outbound IP of discovery-service (Cloud NAT) — give this to external BPPs to whitelist."
+  description = "Static outbound IP of discovery-service and onix-bap (Cloud NAT) — give this to partners to whitelist."
 }

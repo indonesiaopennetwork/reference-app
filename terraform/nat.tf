@@ -1,11 +1,13 @@
-# Static outbound IP for discovery-service, so external BPPs can whitelist
-# its calls (e.g. on_discover) by source IP.
+# Static outbound IP for discovery-service and onix-bap, so external
+# participants can whitelist our calls by source IP: discovery-service's
+# catalog index / catalog file fetches, and onix-bap's calls to other BPPs
+# (select, init, confirm, ...).
 #
-# Cloud Run has no fixed egress IP of its own. discovery-service routes ALL
-# its egress through the VPC (vpc_access.egress = "ALL_TRAFFIC" in
-# cloud-run-discovery-service.tf), and this Cloud NAT translates it to the
-# reserved address below. Read the IP from the `discovery_service_egress_ip`
-# output.
+# Cloud Run has no fixed egress IP of its own. Both services route ALL their
+# egress through the VPC (vpc_access.egress = "ALL_TRAFFIC" in
+# cloud-run-discovery-service.tf and cloud-run-onix-bap.tf), and this Cloud
+# NAT translates it to the reserved address below. Read the IP from the
+# `discovery_service_egress_ip` output.
 #
 # Other Cloud Run services on this subnet use PRIVATE_RANGES_ONLY egress, so
 # their internet traffic does not reach the VPC and is unaffected. Switch one
@@ -18,6 +20,13 @@ resource "google_compute_address" "nat_egress" {
   address_type = "EXTERNAL"
   network_tier = "PREMIUM"
   depends_on   = [google_project_service.apis]
+
+  # Partners whitelist this IP. Deleting the address and creating it again
+  # gets a different IP from Google, and every partner's whitelist would have
+  # to change -- so terraform refuses to destroy it.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "google_compute_router" "nat_router" {
