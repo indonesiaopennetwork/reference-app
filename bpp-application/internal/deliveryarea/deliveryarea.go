@@ -78,46 +78,128 @@ type Destination struct {
 }
 
 // FindDestination returns the buyer's postal code from the order's delivery
-// performance attributes (IONTradePerformance): the END stop's address,
-// else deliveryDetails.address. ok is false when none has a valid one.
+// performance attributes (IONTradePerformance): the END stop's address.
+// deliveryDetails (inherited from Beckn RetailPerformance) is not read: ION
+// carries the destination only in the END stop, and a second copy could
+// disagree with it. ok is false when no END stop has a valid postal code.
 func FindDestination(performanceAttributes []json.RawMessage) (Destination, bool) {
-	type address struct {
-		PostalCode string `json:"postalCode"`
-	}
 	for i, raw := range performanceAttributes {
-		var attrs struct {
-			PerformanceMode string `json:"performanceMode"`
-			DeliveryDetails *struct {
-				Address address `json:"address"`
-			} `json:"deliveryDetails"`
-			Stops []struct {
-				Type     string `json:"type"`
-				Location *struct {
-					Address address `json:"address"`
-				} `json:"location"`
-			} `json:"stops"`
-		}
+		var attrs performance
 		if len(raw) == 0 || json.Unmarshal(raw, &attrs) != nil {
 			continue
 		}
 		if attrs.PerformanceMode == "SELF_PICKUP" {
 			return Destination{Pickup: true}, false
 		}
-		base := fmt.Sprintf("$.message.contract.performance[%d].performanceAttributes", i)
-		for j, st := range attrs.Stops {
-			if st.Type == "END" && st.Location != nil {
-				if pc := strings.TrimSpace(st.Location.Address.PostalCode); ValidPostalCode(pc) {
-					return Destination{PostalCode: pc, Path: fmt.Sprintf("%s.stops[%d].location.address.postalCode", base, j)}, true
-				}
-			}
-		}
-		if attrs.DeliveryDetails != nil {
-			if pc := strings.TrimSpace(attrs.DeliveryDetails.Address.PostalCode); ValidPostalCode(pc) {
-				return Destination{PostalCode: pc, Path: base + ".deliveryDetails.address.postalCode"}, true
+		if j, st := attrs.endStop(); st != nil && st.Location != nil && st.Location.Address != nil {
+			if pc := strings.TrimSpace(st.Location.Address.PostalCode); ValidPostalCode(pc) {
+				return Destination{PostalCode: pc, Path: fmt.Sprintf("%s.stops[%d].location.address.postalCode", perfPath(i), j)}, true
 			}
 		}
 	}
 	return Destination{}, false
+}
+
+// performance is the part of IONTradePerformance the delivery checks read.
+type performance struct {
+	PerformanceMode string `json:"performanceMode"`
+	Stops           []stop `json:"stops"`
+}
+
+type stop struct {
+	Type     string `json:"type"`
+	Location *struct {
+		Address *struct {
+			PostalCode string `json:"postalCode"`
+		} `json:"address"`
+		ION *struct {
+			ProvinsiCode string `json:"provinsiCode"`
+		} `json:"ionAddressAttributes"`
+		Geo *struct {
+			Type        string    `json:"type"`
+			Coordinates []float64 `json:"coordinates"`
+		} `json:"geo"`
+	} `json:"location"`
+}
+
+// endStop is the performance's END stop and its index; nil when it has none.
+func (p performance) endStop() (int, *stop) {
+	for j := range p.Stops {
+		if p.Stops[j].Type == "END" {
+			return j, &p.Stops[j]
+		}
+	}
+	return -1, nil
+}
+
+func perfPath(i int) string {
+	return fmt.Sprintf("$.message.contract.performance[%d].performanceAttributes", i)
+}
+
+// Problem is a field an init's performance lacks (SCH_REQUIRED_FIELD_MISSING)
+// or carries in the wrong shape (SCH_INVALID_FORMAT).
+type Problem struct {
+	Code    string
+	Message string
+	// JSONPath of the field in the init request, for an error's details.path.
+	Path string
+}
+
+// CheckDestination applies the storefront pattern's init rules
+// (ion-specs flows/trade/patterns/storefront/v1/pattern.yaml, init):
+// every performance names its performanceMode, and a DELIVERY one has an
+// END stop whose location carries the address with a valid postalCode,
+// ionAddressAttributes.provinsiCode and geo. It returns the first field
+// that breaks a rule, nil when none does. deliveryDetails is neither
+// required nor refused: the schema allows it, and it is ignored.
+func CheckDestination(performanceAttributes []json.RawMessage) *Problem {
+	missing := func(path, what string) *Problem {
+		return &Problem{Code: "SCH_REQUIRED_FIELD_MISSING", Message: what, Path: path}
+	}
+	for i, raw := range performanceAttributes {
+		base := perfPath(i)
+		var attrs performance
+		if len(raw) == 0 || json.Unmarshal(raw, &attrs) != nil {
+			return missing(base+".performanceMode", "performanceAttributes with performanceMode is required at init.")
+		}
+		mode := strings.TrimSpace(attrs.PerformanceMode)
+		if mode == "" {
+			return missing(base+".performanceMode", "performanceMode is required at init.")
+		}
+		if mode != "DELIVERY" {
+			continue
+		}
+		j, st := attrs.endStop()
+		if st == nil {
+			return missing(base+".stops", "A DELIVERY performance needs an END stop with the delivery address.")
+		}
+		at := fmt.Sprintf("%s.stops[%d].location", base, j)
+		if st.Location == nil {
+			return missing(at, "The END stop of a DELIVERY performance needs a location.")
+		}
+		loc := st.Location
+		if loc.Address == nil {
+			return missing(at+".address", "The END stop of a DELIVERY performance needs location.address.")
+		}
+		switch pc := strings.TrimSpace(loc.Address.PostalCode); {
+		case pc == "":
+			return missing(at+".address.postalCode", "The delivery address needs a postalCode.")
+		case !ValidPostalCode(pc):
+			return &Problem{Code: "SCH_INVALID_FORMAT", Path: at + ".address.postalCode",
+				Message: fmt.Sprintf("Postal code %q is not a 5-digit Indonesian postal code.", pc)}
+		}
+		if loc.ION == nil || strings.TrimSpace(loc.ION.ProvinsiCode) == "" {
+			return missing(at+".ionAddressAttributes.provinsiCode", "The delivery address needs ionAddressAttributes.provinsiCode.")
+		}
+		if loc.Geo == nil {
+			return missing(at+".geo", "The delivery address needs location.geo (a GeoJSON Point).")
+		}
+		if c := loc.Geo.Coordinates; len(c) != 2 || c[0] < -180 || c[0] > 180 || c[1] < -90 || c[1] > 90 {
+			return &Problem{Code: "SCH_INVALID_FORMAT", Path: at + ".geo.coordinates",
+				Message: "location.geo.coordinates must be [longitude, latitude]."}
+		}
+	}
+	return nil
 }
 
 // OriginPostalCode is where the merchant ships from: the postal code of its

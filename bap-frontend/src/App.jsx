@@ -694,7 +694,7 @@ function OfferInfoPanel({ product }) {
 
 /* ─────────────────────────── ConfirmedQuotePanel ────────────────────────── */
 // Shows the BPP-confirmed quote from on_select (may differ from catalog price)
-function ConfirmedQuotePanel({ quote, onInit, isLoading, nameOf }) {
+function ConfirmedQuotePanel({ quote, onInit, isLoading, nameOf, billing }) {
   const { t } = useI18n();
   if (!quote) return null;
   if (quoteBlocked(quote)) return <UnavailablePanel quote={quote} nameOf={nameOf} />;
@@ -733,8 +733,9 @@ function ConfirmedQuotePanel({ quote, onInit, isLoading, nameOf }) {
           {paymentMethods?.map(m => <span key={m} className="text-[10px] bg-white/5 text-slate-400 border border-white/10 px-2 py-0.5 rounded-full">{m}</span>)}
           {returnPolicy?.allowed && <span className="text-[10px] bg-purple-500/10 text-purple-400 border border-purple-500/20 px-2 py-0.5 rounded-full">↩ {t('{days}-day returns', { days: isoDays(returnPolicy.window) })}</span>}
         </div>
+        {billing && <DeliveryMissingNote billing={billing} />}
         <button
-          onClick={onInit} disabled={isLoading}
+          onClick={onInit} disabled={isLoading || (billing && deliveryMissing(billing).length > 0)}
           className="w-full mt-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30"
         >
           {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><ShieldCheck className="w-4 h-4" /><span>{t('Place Order')}</span></>}
@@ -793,7 +794,7 @@ function CheckoutErrorNote({ transaction }) {
 }
 
 /* ─────────────────────────── ProductModal ───────────────────────────────── */
-function ProductModal({ product: card, transaction, onClose, onSelect, onInit, onConfirm, onAddToCart, isLoading }) {
+function ProductModal({ product: card, transaction, billing, setBilling, onClose, onSelect, onInit, onConfirm, onAddToCart, isLoading }) {
   const { t } = useI18n();
   // A variant family's card opens on its default SKU; the picker switches
   // the SKU shown (price, availability, images) and the one ordered.
@@ -953,8 +954,9 @@ function ProductModal({ product: card, transaction, onClose, onSelect, onInit, o
           )}
 
           {/* on_select confirmed quote */}
+          {quoteStep && <BillingForm billing={billing} setBilling={setBilling} />}
           {quoteStep && (
-            <ConfirmedQuotePanel quote={confirmedQuote} onInit={onInit} isLoading={isLoading}
+            <ConfirmedQuotePanel quote={confirmedQuote} onInit={onInit} isLoading={isLoading} billing={billing}
               nameOf={id => (id === product.id ? product.name : null)} />
           )}
 
@@ -1203,55 +1205,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
               </motion.div>
             )}
 
-            {/* Billing form */}
-            <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
-              className="rounded-xl border border-white/10 bg-white/[0.03] overflow-hidden">
-              <div className="px-4 py-2.5 bg-white/[0.04] border-b border-white/[0.07] flex items-center gap-2">
-                <User className="w-3.5 h-3.5 text-slate-400" />
-                <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1">{t('Billing Details')}</span>
-                <button
-                  type="button" data-tour="billing-autofill"
-                  onClick={() => {
-                    const profile = BILLING_PROFILES[_billingIdx % BILLING_PROFILES.length];
-                    _billingIdx++;
-                    setBilling(profile);
-                  }}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 transition-colors"
-                >
-                  <Wand2 className="w-3 h-3" /> {t('Auto-fill')}
-                </button>
-              </div>
-              <div className="px-4 py-3 space-y-3">
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    type="text" placeholder={t('Full name')}
-                    value={billing.name}
-                    onChange={e => setBilling(p => ({ ...p, name: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
-                <div className="relative">
-                  <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    type="tel" placeholder={t('Phone number')}
-                    value={billing.phone}
-                    onChange={e => setBilling(p => ({ ...p, phone: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    type="email" placeholder={t('Email address')}
-                    value={billing.email}
-                    onChange={e => setBilling(p => ({ ...p, email: e.target.value }))}
-                    className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
-                  />
-                </div>
-                <DeliveryAddressFields billing={billing} setBilling={setBilling} />
-              </div>
-            </motion.div>
+            <BillingForm billing={billing} setBilling={setBilling} />
           </div>
         )}
 
@@ -1436,8 +1390,9 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
       {/* ── Sticky action footer ────────────────────────────────────── */}
       {((quoteStep && !blocked) || (status === 'INIT_RECEIVED' && !placing) || (status === 'AWAITING_PAYMENT' && !placing)) && (
         <div className="px-5 py-4 border-t border-white/[0.07] shrink-0">
+          {quoteStep && <DeliveryMissingNote billing={billing} />}
           {quoteStep && (
-            <button onClick={onInit} disabled={isLoading} data-tour="init"
+            <button onClick={onInit} disabled={isLoading || deliveryMissing(billing).length > 0} data-tour="init"
               className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
               {isLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Placing your order…')}</>
@@ -1466,12 +1421,92 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
   );
 }
 
+/* ─────────────────── Billing / delivery form ───────────────────────────── */
+
+// The fields a delivery needs at init (ION storefront pattern: the END
+// stop's postalCode, ionAddressAttributes.provinsiCode and geo); [] when
+// none is missing. The BAP refuses init without them.
+function deliveryMissing(b) {
+  const missing = [];
+  if (!/^[0-9]{5}$/.test(b.postalCode || '')) missing.push('postal code');
+  if (!b.provinsiCode) missing.push('province');
+  if (b.latitude == null || b.longitude == null) missing.push('location pin');
+  return missing;
+}
+
+// Says what the buyer still has to fill in before placing the order.
+function DeliveryMissingNote({ billing }) {
+  const { t } = useI18n();
+  const missing = deliveryMissing(billing);
+  if (!missing.length) return null;
+  return (
+    <p className="text-[11px] text-amber-400 text-center mb-2">
+      {t('To place the order, add: {fields}', { fields: missing.map(m => t(m)).join(', ') })}
+    </p>
+  );
+}
+
+function BillingForm({ billing, setBilling }) {
+  const { t } = useI18n();
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}
+      className="rounded-xl border border-white/10 bg-white/[0.03] overflow-hidden">
+      <div className="px-4 py-2.5 bg-white/[0.04] border-b border-white/[0.07] flex items-center gap-2">
+        <User className="w-3.5 h-3.5 text-slate-400" />
+        <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1">{t('Billing Details')}</span>
+        <button
+          type="button" data-tour="billing-autofill"
+          onClick={() => {
+            const profile = BILLING_PROFILES[_billingIdx % BILLING_PROFILES.length];
+            _billingIdx++;
+            setBilling(profile);
+          }}
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-purple-500/30 text-purple-400 hover:bg-purple-500/10 transition-colors"
+        >
+          <Wand2 className="w-3 h-3" /> {t('Auto-fill')}
+        </button>
+      </div>
+      <div className="px-4 py-3 space-y-3">
+        <div className="relative">
+          <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+          <input
+            type="text" placeholder={t('Full name')}
+            value={billing.name}
+            onChange={e => setBilling(p => ({ ...p, name: e.target.value }))}
+            className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
+          />
+        </div>
+        <div className="relative">
+          <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+          <input
+            type="tel" placeholder={t('Phone number')}
+            value={billing.phone}
+            onChange={e => setBilling(p => ({ ...p, phone: e.target.value }))}
+            className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
+          />
+        </div>
+        <div className="relative">
+          <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+          <input
+            type="email" placeholder={t('Email address')}
+            value={billing.email}
+            onChange={e => setBilling(p => ({ ...p, email: e.target.value }))}
+            className="w-full bg-slate-900 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white placeholder-slate-500 outline-none focus:border-emerald-500/40 transition-colors"
+          />
+        </div>
+        <DeliveryAddressFields billing={billing} setBilling={setBilling} />
+      </div>
+    </motion.div>
+  );
+}
+
 /* ─────────────────── Delivery address (ION) ────────────────────────────── */
 
 // The buyer's delivery address in the shape of ION's IONAddress
 // (common/Address/v1): the Beckn/Schema.org PostalAddress fields plus the
-// Indonesian details. The BAP sends it as the delivery performance's
-// deliveryDetails and END stop (IONTradePerformance).
+// Indonesian details. The BAP sends it only in the delivery performance's
+// END stop (IONTradePerformance stops), with the pin as its geo;
+// postal code, province and pin are required for a delivery.
 const EMPTY_BILLING = {
   name: '', email: '', phone: '',
   streetAddress: '', extendedAddress: '', addressLocality: '', addressRegion: '',
@@ -1619,6 +1654,18 @@ function DeliveryAddressFields({ billing, setBilling }) {
         )}
         {locError && <span className="text-rose-400">{locError}</span>}
       </div>
+      {!hasPin && (
+        <input type="text" inputMode="decimal" placeholder={t('Or type the pin: latitude, longitude (e.g. -6.2183, 106.8019)')}
+          onBlur={(e) => {
+            const m = e.target.value.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+            if (!m) return;
+            const [lat, lon] = [+m[1], +m[2]];
+            if (Math.abs(lat) > 90 || Math.abs(lon) > 180) { setLocError(t('Latitude must be within ±90 and longitude within ±180.')); return; }
+            setLocError('');
+            setBilling(p => ({ ...p, latitude: lat, longitude: lon, gpsAccuracyMeters: null }));
+          }}
+          className={FIELD_CLS} />
+      )}
     </>
   );
 }
@@ -1632,6 +1679,7 @@ const BILLING_PROFILES = [
     email: 'reza.pratama@example.id',
     phone: '+6281234567890',
     streetAddress: 'Jl. Pintu Satu Senayan No. 52',
+    latitude: -6.2183, longitude: 106.8019, gpsAccuracyMeters: 25,
     addressLocality: 'Jakarta Pusat',
     addressRegion: 'DKI Jakarta',
     postalCode: '10270',
@@ -1645,6 +1693,7 @@ const BILLING_PROFILES = [
     email: 'siti.rahmawati@example.id',
     phone: '+6282112345678',
     streetAddress: 'Jl. Ir. H. Juanda No. 88',
+    latitude: -6.8915, longitude: 107.6107, gpsAccuracyMeters: 25,
     addressLocality: 'Kota Bandung',
     addressRegion: 'Jawa Barat',
     postalCode: '40135',
@@ -1659,6 +1708,7 @@ const BILLING_PROFILES = [
     email: 'budi.santoso@example.id',
     phone: '+6281398765432',
     streetAddress: 'Jl. Tunjungan No. 21',
+    latitude: -7.2606, longitude: 112.74, gpsAccuracyMeters: 25,
     addressLocality: 'Kota Surabaya',
     addressRegion: 'Jawa Timur',
     postalCode: '60275',
@@ -3543,6 +3593,11 @@ export default function App() {
   /* ── Beckn: Init ─────────────────────────────────────────────────────── */
   const handleInit = async () => {
     if (!transaction) return;
+    const missing = deliveryMissing(billing);
+    if (missing.length) {
+      alert(t('To place the order, add: {fields}', { fields: missing.map(m => t(m)).join(', ') }));
+      return;
+    }
     setIsLoading(true);
     try {
       const r = await apiFetch(`/init`, {
@@ -4172,6 +4227,8 @@ export default function App() {
             key={`${selectedProduct.bppId}::${selectedProduct.id}`}
             product={selectedProduct}
             transaction={transaction}
+            billing={billing}
+            setBilling={setBilling}
             onClose={() => setSelectedProduct(null)}
             onAddToCart={p => { addToCart(p); setSelectedProduct(null); }}
             onSelect={handleSelectProduct}

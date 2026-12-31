@@ -452,19 +452,7 @@ func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformanc
 					ldContext:                   "https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/context.jsonld",
 					"@type":                     "ion:IONTradePerformance",
 					"supportedPerformanceModes": []string{"DELIVERY"},
-					"deliveryDetails": map[string]interface{}{
-						"address": map[string]interface{}{
-							"streetAddress":   "TBD",
-							"addressLocality": "TBD",
-							"addressRegion":   "TBD",
-							"postalCode":      "00000",
-							"addressCountry":  "ID",
-						},
-						"contact": map[string]interface{}{
-							"name":  "Buyer",
-							"phone": "+620000000000",
-						},
-					},
+					// No address yet: the buyer gives it at init, in the END stop.
 					"operatingHours": []map[string]interface{}{
 						{
 							"daysOfWeek": []int{1, 2, 3, 4, 5, 6},
@@ -484,8 +472,9 @@ func buildSelectMessage(items []SelectItem, bapID string, perf *SelectPerformanc
 }
 
 // applySelectPerformance writes the known fulfilment into the select's
-// delivery performance: its mode, and the address it goes to or is
-// collected at (the seller prices delivery from the postal code).
+// delivery performance: its mode and, for a delivery, the END stop with the
+// address it goes to (the seller prices delivery from its postal code). A
+// pickup is collected at the seller's location, so it carries no address.
 func applySelectPerformance(contract map[string]interface{}, perf *SelectPerformance) {
 	perfs, _ := contract["performance"].([]map[string]interface{})
 	if len(perfs) == 0 {
@@ -497,23 +486,18 @@ func applySelectPerformance(contract map[string]interface{}, perf *SelectPerform
 	}
 	attrs["performanceMode"] = perf.Mode
 	attrs["supportedPerformanceModes"] = []string{perf.Mode}
-	details, _ := attrs["deliveryDetails"].(map[string]interface{})
-	if details == nil {
+	if perf.Mode != "DELIVERY" || (perf.StreetAddress == "" && perf.AddressLocality == "" && perf.PostalCode == "") {
 		return
 	}
-	addr, _ := details["address"].(map[string]interface{})
-	if addr == nil {
-		return
-	}
-	if perf.StreetAddress != "" {
-		addr["streetAddress"] = perf.StreetAddress
-	}
-	if perf.AddressLocality != "" {
-		addr["addressLocality"] = perf.AddressLocality
-	}
-	if perf.PostalCode != "" {
-		addr["postalCode"] = perf.PostalCode
-	}
+	addr := map[string]interface{}{"addressCountry": "ID"}
+	putStr(addr, "streetAddress", perf.StreetAddress)
+	putStr(addr, "addressLocality", perf.AddressLocality)
+	putStr(addr, "postalCode", perf.PostalCode)
+	attrs["stops"] = []interface{}{map[string]interface{}{
+		"id":       deliveryStopID,
+		"type":     "END",
+		"location": map[string]interface{}{"address": addr},
+	}}
 }
 
 // isJSONObject reports whether raw is a non-empty JSON object.
@@ -682,6 +666,11 @@ func (s *ClientService) buildInitMessage(ctx context.Context, q *dbsqlc.Queries,
 		return nil, err
 	}
 
+	if contractDelivers(contract) {
+		if err := billing.validateDelivery(); err != nil {
+			return nil, err
+		}
+	}
 	patchBuyerParticipant(contract, s.cfg.BapID, billing)
 	patchPerformanceDelivery(contract, billing)
 	if err := declareSettlement(contract, s.cfg); err != nil {
@@ -867,6 +856,7 @@ func (s *ClientService) Confirm(ctx context.Context, req *ClientConfirmRequest) 
 		}
 		paymentSession = &ps
 	}
+	dropDeliveryDetails(contract)
 	if err := attachSettlement(contract, s.cfg, paymentSession, req.SimulatedPaymentMethod); err != nil {
 		return fmt.Errorf("attach settlement for txn %s: %w", txnID, err)
 	}

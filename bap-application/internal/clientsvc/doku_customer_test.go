@@ -66,7 +66,7 @@ func TestCustomerFromInitFallsBackToDeliveryContact(t *testing.T) {
 	// A contract without a buyer participant: name and phone still come
 	// from the delivery contact.
 	raw := json.RawMessage(`{"message":{"contract":{"performance":[{"performanceAttributes":{
-		"deliveryDetails":{"address":{"addressLocality":"Depok"},"contact":{"name":"Ani","phone":"+62 812-1111-2222"}}}}]}}}`)
+		"stops":[{"type":"END","location":{"address":{"addressLocality":"Depok"}},"contact":{"name":"Ani","phone":"+62 812-1111-2222"}}]}}]}}}`)
 	got := customerFromInit(raw, testBapID)
 	if got == nil || got.Name != "Ani" || got.Phone != "+62 812-1111-2222" || got.City != "Depok" {
 		t.Fatalf("customer = %+v", got)
@@ -78,10 +78,23 @@ func TestCustomerFromInitWithoutBuyerDetails(t *testing.T) {
 		"empty":       ``,
 		"not json":    `nope`,
 		"no contract": `{"message":{}}`,
-		"no contact":  `{"message":{"contract":{"performance":[{"performanceAttributes":{"deliveryDetails":{"address":{"addressLocality":"Depok"}}}}]}}}`,
+		"no contact":  `{"message":{"contract":{"performance":[{"performanceAttributes":{"stops":[{"type":"END","location":{"address":{"addressLocality":"Depok"}}}]}}]}}}`,
 	} {
 		if got := customerFromInit(json.RawMessage(raw), testBapID); got != nil {
 			t.Errorf("%s: customer = %+v, want nil", name, got)
 		}
+	}
+}
+
+func TestCustomerFromInitIgnoresDeliveryDetails(t *testing.T) {
+	// The address comes from the END stop only.
+	raw := json.RawMessage(`{"message":{"contract":{"performance":[{"performanceAttributes":{
+		"deliveryDetails":{"address":{"addressLocality":"Bogor","postalCode":"16111"},"contact":{"name":"X"}},
+		"stops":[{"type":"END","location":{"address":{"streetAddress":"Jl. Ir. H. Juanda No. 88","addressLocality":"Kota Bandung","postalCode":"40135"},
+		  "ionAddressAttributes":{"desaKelurahan":"Dago","kecamatan":"Coblong"}},"contact":{"name":"Siti","phone":"+62821"}}]}}]}}}`)
+	got := customerFromInit(raw, testBapID)
+	if got == nil || got.Name != "Siti" || got.City != "Kota Bandung" || got.Postcode != "40135" ||
+		got.Address != "Jl. Ir. H. Juanda No. 88, Dago, Coblong" {
+		t.Fatalf("customer = %+v", got)
 	}
 }

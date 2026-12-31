@@ -5,11 +5,12 @@ import "encoding/json"
 // The buyer's delivery address, read from the stored contract's delivery
 // performance (IONTradePerformance,
 // https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/attributes.yaml).
-// An ION buyer app sends it in two places: the END stop of
-// performanceAttributes.stops (Beckn address + GeoJSON geo + IONAddress
-// Indonesian details) and performanceAttributes.deliveryDetails (Beckn
-// address + contact, inherited from RetailPerformance). The END stop is
-// preferred; deliveryDetails covers buyer apps that send only that.
+// It is the END stop of performanceAttributes.stops (Beckn address +
+// GeoJSON geo + IONAddress Indonesian details): init refuses a DELIVERY
+// order without one (initsvc.checkDestination). performanceAttributes.
+// deliveryDetails (inherited from RetailPerformance) is read only as a
+// fallback, to show contracts stored before that rule, when buyer apps
+// sent the address there too.
 
 // DeliveryAddress is the buyer's delivery address on an order.
 type DeliveryAddress struct {

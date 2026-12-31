@@ -94,10 +94,13 @@ type DiscoverErrorResponse struct {
 
 // Billing is the buyer's contact and delivery address in
 // ClientInitRequest.billing (parsed by buildInitMessage as billingInfo),
-// patched into the contract's buyer participant and delivery performance
-// (IONTradePerformance deliveryDetails and its END stop). The address
-// fields are Beckn Address 2.0 (Schema.org PostalAddress); the rest are
-// ION's IONAddress (common/Address/v1) Indonesian details, all optional.
+// patched into the contract's buyer participant and the END stop of each
+// DELIVERY performance (IONTradePerformance stops; deliveryDetails is not
+// sent). The address fields are Beckn Address 2.0 (Schema.org
+// PostalAddress); the rest are ION's IONAddress (common/Address/v1)
+// Indonesian details. For a delivery, postalCode, provinsiCode and the
+// pin (latitude and longitude) are required (the ION storefront pattern's
+// init rules); init answers 400 without them. The rest are optional.
 type Billing struct {
 	Name            string `json:"name"`
 	Email           string `json:"email"`
@@ -106,11 +109,12 @@ type Billing struct {
 	ExtendedAddress string `json:"extendedAddress" example:"Apt 4B"`
 	AddressLocality string `json:"addressLocality" example:"Jakarta Selatan"`
 	AddressRegion   string `json:"addressRegion" example:"DKI Jakarta"`
-	// 5-digit kodepos when addressCountry is ID.
+	// 5-digit kodepos when addressCountry is ID; required for a delivery.
 	PostalCode string `json:"postalCode" example:"12190"`
 	// ISO-3166-1 alpha-2; defaults to ID.
 	AddressCountry string `json:"addressCountry" example:"ID"`
 	// BPS province code; a bare two-digit code (31) is accepted too.
+	// Required for a delivery.
 	ProvinsiCode string `json:"provinsiCode" example:"BPS-31"`
 	// 4-digit BPS kabupaten/kota code, within provinsiCode.
 	KabupatenCode string `json:"kabupatenCode" example:"3174"`
@@ -123,7 +127,8 @@ type Billing struct {
 	BlockUnit     string `json:"blockUnit" example:"Blok A3 Lantai 12 Unit 05"`
 	// At most 500 characters; also the stop's instructions.
 	ReceiverInstructions string `json:"receiverInstructions"`
-	// Delivery pin; latitude and longitude go together.
+	// Delivery pin (the END stop's geo); latitude and longitude go together,
+	// and are required for a delivery.
 	Latitude          *float64 `json:"latitude" example:"-6.2183"`
 	Longitude         *float64 `json:"longitude" example:"106.8027"`
 	GPSAccuracyMeters *float64 `json:"gpsAccuracyMeters" example:"10"`

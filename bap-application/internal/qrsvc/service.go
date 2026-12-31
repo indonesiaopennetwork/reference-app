@@ -574,6 +574,10 @@ func (s *Service) Checkout(ctx context.Context, req CheckoutRequest, guestToken 
 		}
 		billing["streetAddress"] = deliveryStreet(unit, o.node)
 		billing["postalCode"] = pc
+		// The delivery's END stop needs provinsiCode at init (ION storefront).
+		if prov := provinceByPostalCode(pc); prov != "" {
+			billing["provinsiCode"] = prov
+		}
 		// The order keeps the whole address (shown back to the buyer).
 		unit = unit + ", " + pc
 		billing["addressLocality"] = o.node.Title

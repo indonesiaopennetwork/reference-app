@@ -11,19 +11,18 @@ import (
 // Delivery address in IONTradePerformance
 // (https://schema.ion.id/release2/schema/extension/trade/TradePerformance/v1/attributes.yaml).
 //
-// The buyer's address goes into each performance's performanceAttributes
-// twice:
+// The buyer's address goes into the END stop of each delivery performance's
+// performanceAttributes.stops, whose location holds the GeoJSON geo, the
+// Beckn address, and ionAddressAttributes: ION's IONAddress
+// (common/Address/v1) with the Indonesian details (province and kabupaten
+// codes, kecamatan, kelurahan, RT/RW, landmark, ...). The storefront
+// pattern requires it at init for performanceMode DELIVERY, with
+// address.postalCode, ionAddressAttributes.provinsiCode and geo.
 //
-//   - deliveryDetails {address, contact}, inherited from RetailPerformance
-//     2.1, which requires it. Its address is the closed Beckn Address 2.0
-//     (Schema.org PostalAddress names), so it can't carry anything else.
-//   - stops[] with one END stop, whose location holds the GeoJSON geo, the
-//     same Beckn address, and ionAddressAttributes: ION's IONAddress
-//     (common/Address/v1) with the Indonesian details (province and
-//     kabupaten codes, kecamatan, kelurahan, RT/RW, landmark, ...).
-//
-// Sellers that only know RetailPerformance read deliveryDetails; ION-aware
-// sellers read the END stop.
+// deliveryDetails (inherited from Beckn RetailPerformance 2.1) is not sent:
+// it is optional, no ION rule asks for it, and a second copy of the address
+// could drift from the END stop, so sellers might deliver to different
+// places depending on which one they read.
 
 const (
 	ionAddressContext = "https://schema.ion.id/release2/schema/common/Address/v1/context.jsonld"
@@ -193,10 +192,34 @@ func (b billingInfo) contact() map[string]interface{} {
 	return map[string]interface{}{"name": b.Name, "phone": b.Phone}
 }
 
-// patchPerformanceDelivery replaces the placeholder delivery address and
-// contact in every performance with the buyer's: deliveryDetails, and the
-// END stop of stops (other stops, such as a seller's START, are kept).
-func patchPerformanceDelivery(contract map[string]interface{}, b billingInfo) {
+// initPerformanceMode is the mode a performance is sent with at init: the
+// one it already names (a QR checkout chose it at select), else its only
+// supported mode, else DELIVERY.
+func initPerformanceMode(attrs map[string]interface{}) string {
+	if m, _ := attrs["performanceMode"].(string); m != "" {
+		return m
+	}
+	var supported []string
+	switch v := attrs["supportedPerformanceModes"].(type) {
+	case []interface{}:
+		for _, m := range v {
+			if s, ok := m.(string); ok {
+				supported = append(supported, s)
+			}
+		}
+	case []string:
+		supported = v
+	}
+	if len(supported) == 1 && supported[0] != "" {
+		return supported[0]
+	}
+	return "DELIVERY"
+}
+
+// performanceAttrs is each performance's performanceAttributes, created
+// when missing.
+func performanceAttrs(contract map[string]interface{}) []map[string]interface{} {
+	var out []map[string]interface{}
 	performances, _ := contract["performance"].([]interface{})
 	for _, raw := range performances {
 		p, ok := raw.(map[string]interface{})
@@ -208,10 +231,52 @@ func patchPerformanceDelivery(contract map[string]interface{}, b billingInfo) {
 			attrs = map[string]interface{}{}
 			p["performanceAttributes"] = attrs
 		}
-		attrs["deliveryDetails"] = map[string]interface{}{
-			"address": b.becknAddress(),
-			"contact": b.contact(),
+		out = append(out, attrs)
+	}
+	return out
+}
+
+// contractDelivers reports whether any performance will be sent at init
+// with performanceMode DELIVERY (and so needs the buyer's address).
+func contractDelivers(contract map[string]interface{}) bool {
+	for _, attrs := range performanceAttrs(contract) {
+		if initPerformanceMode(attrs) == "DELIVERY" {
+			return true
 		}
+	}
+	return false
+}
+
+// validateDelivery checks the fields the storefront pattern requires in a
+// DELIVERY performance's END stop at init: postalCode,
+// ionAddressAttributes.provinsiCode and geo (the delivery pin).
+func (b *billingInfo) validateDelivery() error {
+	var missing []string
+	if b.PostalCode == "" {
+		missing = append(missing, "postalCode")
+	}
+	if b.ProvinsiCode == "" {
+		missing = append(missing, "provinsiCode")
+	}
+	if b.Latitude == nil || b.Longitude == nil {
+		missing = append(missing, "latitude and longitude (the delivery pin)")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: a delivery needs %s", ErrInvalidBilling, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// patchPerformanceDelivery sets each performance's performanceMode
+// (initPerformanceMode) and, for DELIVERY, replaces its END stop with the
+// buyer's address and contact (other stops, such as a seller's START, are
+// kept). A pickup gets no END stop. deliveryDetails is removed: the
+// address travels only in the END stop.
+func patchPerformanceDelivery(contract map[string]interface{}, b billingInfo) {
+	for _, attrs := range performanceAttrs(contract) {
+		mode := initPerformanceMode(attrs)
+		attrs["performanceMode"] = mode
+		delete(attrs, "deliveryDetails")
 
 		existing, _ := attrs["stops"].([]interface{})
 		stops := make([]interface{}, 0, len(existing)+1)
@@ -221,7 +286,22 @@ func patchPerformanceDelivery(contract map[string]interface{}, b billingInfo) {
 			}
 			stops = append(stops, s)
 		}
-		attrs["stops"] = append(stops, b.deliveryStop())
+		if mode == "DELIVERY" {
+			stops = append(stops, b.deliveryStop())
+		}
+		if len(stops) > 0 {
+			attrs["stops"] = stops
+		} else {
+			delete(attrs, "stops")
+		}
+	}
+}
+
+// dropDeliveryDetails removes deliveryDetails from every performance, so a
+// copy a seller echoed back is not sent on (confirm reuses its on_init).
+func dropDeliveryDetails(contract map[string]interface{}) {
+	for _, attrs := range performanceAttrs(contract) {
+		delete(attrs, "deliveryDetails")
 	}
 }
 

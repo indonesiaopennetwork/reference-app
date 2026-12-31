@@ -96,15 +96,19 @@ func TestDeliveryLineAddsThePostalZoneSurcharge(t *testing.T) {
 	}
 }
 
-func TestDeliveryPostalCodePrefersTheEndStop(t *testing.T) {
+func TestDeliveryPostalCodeReadsOnlyTheEndStop(t *testing.T) {
 	perf := []Performance{{PerformanceAttributes: []byte(`{
 		"deliveryDetails":{"address":{"postalCode":"16424"}},
 		"stops":[{"type":"END","location":{"address":{"postalCode":"80361"}}}]}`)}}
 	if got := deliveryPostalCode(perf); got != "80361" {
 		t.Errorf("deliveryPostalCode = %q, want the END stop's 80361", got)
 	}
-	placeholder := []Performance{{PerformanceAttributes: []byte(`{"deliveryDetails":{"address":{"postalCode":"00000"}}}`)}}
+	placeholder := []Performance{{PerformanceAttributes: []byte(`{"stops":[{"type":"END","location":{"address":{"postalCode":"00000"}}}]}`)}}
 	if got := deliveryPostalCode(placeholder); got != "" {
 		t.Errorf("deliveryPostalCode = %q for the 00000 placeholder, want none", got)
+	}
+	onlyDetails := []Performance{{PerformanceAttributes: []byte(`{"deliveryDetails":{"address":{"postalCode":"16424"}}}`)}}
+	if got := deliveryPostalCode(onlyDetails); got != "" {
+		t.Errorf("deliveryPostalCode = %q from deliveryDetails, want it ignored", got)
 	}
 }

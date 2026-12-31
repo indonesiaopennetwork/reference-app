@@ -3,7 +3,6 @@ package selectsvc
 import (
 	"context"
 	"encoding/json"
-	"strings"
 
 	"github.com/ion/winroom/bpp/internal/deliveryarea"
 )
@@ -49,37 +48,15 @@ func zoneSurcharge(origin, dest string) (float64, bool) {
 }
 
 // deliveryPostalCode is the buyer's postal code from the order's delivery
-// performance (deliveryDetails.address, or the END stop's address); "" when
-// none was sent.
+// performance: its END stop's address (deliveryDetails, a second copy some
+// buyer apps still send, is ignored); "" when none was sent.
 func deliveryPostalCode(performance []Performance) string {
-	type address struct {
-		PostalCode string `json:"postalCode"`
+	attrs := make([]json.RawMessage, len(performance))
+	for i, p := range performance {
+		attrs[i] = p.PerformanceAttributes
 	}
-	for _, p := range performance {
-		var attrs struct {
-			DeliveryDetails *struct {
-				Address address `json:"address"`
-			} `json:"deliveryDetails"`
-			Stops []struct {
-				Type     string `json:"type"`
-				Location *struct {
-					Address address `json:"address"`
-				} `json:"location"`
-			} `json:"stops"`
-		}
-		if json.Unmarshal(p.PerformanceAttributes, &attrs) != nil {
-			continue
-		}
-		for _, st := range attrs.Stops {
-			if st.Type == "END" && st.Location != nil && validPostalCode(strings.TrimSpace(st.Location.Address.PostalCode)) {
-				return strings.TrimSpace(st.Location.Address.PostalCode)
-			}
-		}
-		if attrs.DeliveryDetails != nil && validPostalCode(strings.TrimSpace(attrs.DeliveryDetails.Address.PostalCode)) {
-			return strings.TrimSpace(attrs.DeliveryDetails.Address.PostalCode)
-		}
-	}
-	return ""
+	d, _ := deliveryarea.FindDestination(attrs)
+	return d.PostalCode
 }
 
 // originPostalCode is where the merchant ships from: the postal code of its

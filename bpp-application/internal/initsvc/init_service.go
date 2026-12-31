@@ -57,11 +57,16 @@ func (s *InitService) ProcessInit(ctx context.Context, req *InitRequest) {
 
 	prettyLog(fmt.Sprintf("← IN   INIT      | txn=%.8s… | bap=%s", req.Context.TransactionID, req.Context.BapID), req)
 
-	// A delivery address outside this seller's coverage: no DRAFT contract;
-	// on_init carries the error instead (with the contract echoed as
-	// received, while ONIX still requires message).
-	if refusal := s.checkDeliverable(ctx, req); refusal != nil {
-		s.lh.WithModule("initsvc").Warn().Log(fmt.Sprintf("init refused on txn %s: %s (%s)", req.Context.TransactionID, refusal.Code, refusal.Details.Cause.Message))
+	// A performance without its mode or (for DELIVERY) without a complete
+	// END stop destination, or a delivery address outside this seller's
+	// coverage: no DRAFT contract; on_init carries the error instead (with
+	// the contract echoed as received, while ONIX still requires message).
+	refusal := checkDestination(req)
+	if refusal == nil {
+		refusal = s.checkDeliverable(ctx, req)
+	}
+	if refusal != nil {
+		s.lh.WithModule("initsvc").Warn().Log(fmt.Sprintf("init refused on txn %s: %s", req.Context.TransactionID, refusalText(refusal)))
 		s.writeMessageLog(ctx, dbsqlc.InsertMessageLogParams{
 			TransactionID:        uuidToPgtype(txID),
 			MessageID:            inboundMsgID,
@@ -142,15 +147,57 @@ func (s *InitService) ProcessInit(ctx context.Context, req *InitRequest) {
 	s.callOnInit(ctx, txID, outboundMsgID, onInitReq)
 }
 
-// checkDeliverable returns the error to answer init with when the order's
-// delivery address is outside the seller's coverage, nil when it isn't (or
-// when there is nothing to judge by: a pickup, or no valid postal code).
-func (s *InitService) checkDeliverable(ctx context.Context, req *InitRequest) *AsyncError {
+// performanceAttributes is each performance's attributes, in order.
+func performanceAttributes(req *InitRequest) []json.RawMessage {
 	attrs := make([]json.RawMessage, len(req.Message.Contract.Performance))
 	for i, p := range req.Message.Contract.Performance {
 		attrs[i] = p.PerformanceAttributes
 	}
-	dest, ok := deliveryarea.FindDestination(attrs)
+	return attrs
+}
+
+// checkDestination returns the error to answer init with when a
+// performance lacks performanceMode, or a DELIVERY one lacks an END stop
+// with address, postalCode, ionAddressAttributes.provinsiCode and geo (the
+// storefront pattern's init rules; see deliveryarea.CheckDestination).
+func checkDestination(req *InitRequest) *AsyncError {
+	p := deliveryarea.CheckDestination(performanceAttributes(req))
+	if p == nil {
+		return nil
+	}
+	message := "A required field is missing from the delivery performance."
+	if p.Code == "SCH_INVALID_FORMAT" {
+		message = "A field of the delivery performance has an invalid format."
+	}
+	return &AsyncError{
+		Code:    p.Code,
+		Message: message,
+		Details: &AsyncErrorDetails{
+			Path:  p.Path,
+			Cause: &AsyncError{Code: "DELIVERY_DESTINATION_INCOMPLETE", Message: p.Message},
+		},
+	}
+}
+
+// refusalText is an init refusal for the log: its code, path and cause.
+func refusalText(e *AsyncError) string {
+	text := e.Code
+	if e.Details != nil {
+		if e.Details.Path != "" {
+			text += " at " + e.Details.Path
+		}
+		if e.Details.Cause != nil {
+			text += " (" + e.Details.Cause.Message + ")"
+		}
+	}
+	return text
+}
+
+// checkDeliverable returns the error to answer init with when the order's
+// delivery address is outside the seller's coverage, nil when it isn't (or
+// when there is nothing to judge by: a pickup, or no valid postal code).
+func (s *InitService) checkDeliverable(ctx context.Context, req *InitRequest) *AsyncError {
+	dest, ok := deliveryarea.FindDestination(performanceAttributes(req))
 	if !ok {
 		return nil
 	}

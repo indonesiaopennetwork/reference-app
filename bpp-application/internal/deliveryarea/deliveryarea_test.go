@@ -59,11 +59,6 @@ func TestFindDestinationPath(t *testing.T) {
 			`{"stops":[{"type":"END","location":{"address":{"postalCode":"80361"}}}]}`,
 			"80361", "$.message.contract.performance[0].performanceAttributes.stops[0].location.address.postalCode",
 		},
-		{
-			"deliveryDetails only",
-			`{"deliveryDetails":{"address":{"postalCode":"16424"}}}`,
-			"16424", "$.message.contract.performance[0].performanceAttributes.deliveryDetails.address.postalCode",
-		},
 	} {
 		d, ok := FindDestination(raw(tc.attrs))
 		if !ok || d.PostalCode != tc.wantPC || d.Path != tc.wantPath {
@@ -75,5 +70,73 @@ func TestFindDestinationPath(t *testing.T) {
 	}
 	if _, ok := FindDestination(raw(`{"stops":[{"type":"END","location":{"address":{"postalCode":"00000"}}}]}`)); ok {
 		t.Error("the 00000 placeholder is not a destination")
+	}
+	if d, ok := FindDestination(raw(`{"deliveryDetails":{"address":{"postalCode":"16424"}}}`)); ok {
+		t.Errorf("deliveryDetails is no longer read: got %+v", d)
+	}
+}
+
+// fullStop is a complete END stop: address, postal code, province and geo.
+const fullStop = `{"type":"END","location":{
+	"geo":{"type":"Point","coordinates":[107.6107,-6.8915]},
+	"address":{"streetAddress":"Jl. Ir. H. Juanda No. 88","postalCode":"40135","addressCountry":"ID"},
+	"ionAddressAttributes":{"@type":"ion:IONAddress","provinsiCode":"32"}}}`
+
+func TestCheckDestination(t *testing.T) {
+	const base = "$.message.contract.performance[0].performanceAttributes"
+	const loc = base + ".stops[0].location"
+	for _, tc := range []struct {
+		name, attrs, code, path string
+	}{
+		{"complete END stop, no deliveryDetails", `{"performanceMode":"DELIVERY","stops":[` + fullStop + `]}`, "", ""},
+		{"deliveryDetails alongside is ignored",
+			`{"performanceMode":"DELIVERY","stops":[` + fullStop + `],"deliveryDetails":{"address":{"postalCode":"99999"}}}`, "", ""},
+		{"END stop after a START stop",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"START"},` + fullStop + `]}`, "", ""},
+		{"pickup needs no address", `{"performanceMode":"SELF_PICKUP"}`, "", ""},
+		{"no performanceMode", `{"stops":[` + fullStop + `]}`, "SCH_REQUIRED_FIELD_MISSING", base + ".performanceMode"},
+		{"deliveryDetails only",
+			`{"performanceMode":"DELIVERY","deliveryDetails":{"address":{"postalCode":"40135"}}}`,
+			"SCH_REQUIRED_FIELD_MISSING", base + ".stops"},
+		{"neither", `{"performanceMode":"DELIVERY"}`, "SCH_REQUIRED_FIELD_MISSING", base + ".stops"},
+		{"END stop without location", `{"performanceMode":"DELIVERY","stops":[{"type":"END"}]}`,
+			"SCH_REQUIRED_FIELD_MISSING", loc},
+		{"no address",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"geo":{"type":"Point","coordinates":[1,1]}}}]}`,
+			"SCH_REQUIRED_FIELD_MISSING", loc + ".address"},
+		{"no postalCode",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"address":{"streetAddress":"x"}}}]}`,
+			"SCH_REQUIRED_FIELD_MISSING", loc + ".address.postalCode"},
+		{"placeholder postalCode",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"address":{"postalCode":"00000"}}}]}`,
+			"SCH_INVALID_FORMAT", loc + ".address.postalCode"},
+		{"no provinsiCode",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"address":{"postalCode":"40135"},"geo":{"type":"Point","coordinates":[107.6,-6.9]}}}]}`,
+			"SCH_REQUIRED_FIELD_MISSING", loc + ".ionAddressAttributes.provinsiCode"},
+		{"no geo (the ticket's example)",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"address":{"postalCode":"40135"},"ionAddressAttributes":{"provinsiCode":"32"}}}]}`,
+			"SCH_REQUIRED_FIELD_MISSING", loc + ".geo"},
+		{"geo without coordinates",
+			`{"performanceMode":"DELIVERY","stops":[{"type":"END","location":{"address":{"postalCode":"40135"},"ionAddressAttributes":{"provinsiCode":"32"},"geo":{"type":"Point"}}}]}`,
+			"SCH_INVALID_FORMAT", loc + ".geo.coordinates"},
+	} {
+		p := CheckDestination([]json.RawMessage{json.RawMessage(tc.attrs)})
+		switch {
+		case tc.code == "" && p != nil:
+			t.Errorf("%s: refused: %+v", tc.name, p)
+		case tc.code != "" && p == nil:
+			t.Errorf("%s: accepted, want %s at %s", tc.name, tc.code, tc.path)
+		case tc.code != "" && (p.Code != tc.code || p.Path != tc.path || p.Message == ""):
+			t.Errorf("%s: got %+v, want %s at %s", tc.name, p, tc.code, tc.path)
+		}
+	}
+
+	// The second performance's fault names index 1.
+	two := []json.RawMessage{
+		json.RawMessage(`{"performanceMode":"DELIVERY","stops":[` + fullStop + `]}`),
+		json.RawMessage(`{"supportedPerformanceModes":["DELIVERY"]}`),
+	}
+	if p := CheckDestination(two); p == nil || p.Path != "$.message.contract.performance[1].performanceAttributes.performanceMode" {
+		t.Errorf("second performance: got %+v", p)
 	}
 }

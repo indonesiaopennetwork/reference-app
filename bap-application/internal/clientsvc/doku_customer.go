@@ -11,8 +11,9 @@ import (
 // (beckn_message_log.request_payload), for DOKU Checkout's customer object.
 // Init put the billing form there (patchBuyerParticipant,
 // patchPerformanceDelivery): name/email/phone on the buyer participant's
-// person, the address on each performance's deliveryDetails, and kelurahan/
-// kecamatan on the END stop's ionAddressAttributes. Our own request is used,
+// person, and the address, contact and kelurahan/kecamatan on the delivery
+// performance's END stop (its location.address and ionAddressAttributes;
+// deliveryDetails is no longer sent). Our own request is used,
 // not the seller's on_init echo, which a seller may trim or change.
 //
 // Returns nil when the payload can't be read or carries no name, email or
@@ -33,17 +34,15 @@ func customerFromInit(payload json.RawMessage, bapID string) *dokusvc.Customer {
 				} `json:"participants"`
 				Performance []struct {
 					Attributes struct {
-						DeliveryDetails *struct {
-							Address initAddress `json:"address"`
+						Stops []struct {
+							Type    string `json:"type"`
 							Contact struct {
 								Name  string `json:"name"`
 								Phone string `json:"phone"`
 							} `json:"contact"`
-						} `json:"deliveryDetails"`
-						Stops []struct {
-							Type     string `json:"type"`
 							Location *struct {
-								ION struct {
+								Address initAddress `json:"address"`
+								ION     struct {
 									DesaKelurahan string `json:"desaKelurahan"`
 									Kelurahan     string `json:"kelurahan"` // release 1 name
 									Kecamatan     string `json:"kecamatan"`
@@ -70,28 +69,22 @@ func customerFromInit(payload json.RawMessage, bapID string) *dokusvc.Customer {
 		}
 	}
 
+delivery:
 	for _, perf := range contract.Performance {
-		dd := perf.Attributes.DeliveryDetails
-		if dd == nil {
-			continue
-		}
-		c.Name = firstNonEmpty(c.Name, dd.Contact.Name)
-		c.Phone = firstNonEmpty(c.Phone, dd.Contact.Phone)
-
-		var kelurahan, kecamatan string
 		for _, st := range perf.Attributes.Stops {
-			if st.Type == "END" && st.Location != nil {
-				kelurahan, kecamatan = firstNonEmpty(st.Location.ION.DesaKelurahan, st.Location.ION.Kelurahan), st.Location.ION.Kecamatan
-				break
+			if st.Type != "END" || st.Location == nil {
+				continue
 			}
+			c.Name = firstNonEmpty(c.Name, st.Contact.Name)
+			c.Phone = firstNonEmpty(c.Phone, st.Contact.Phone)
+			a, ion := st.Location.Address, st.Location.ION
+			c.Address = joinNonEmpty(", ", a.StreetAddress, a.ExtendedAddress, firstNonEmpty(ion.DesaKelurahan, ion.Kelurahan), ion.Kecamatan)
+			c.City = a.AddressLocality
+			c.State = a.AddressRegion
+			c.Postcode = a.PostalCode
+			c.Country = a.AddressCountry
+			break delivery
 		}
-		a := dd.Address
-		c.Address = joinNonEmpty(", ", a.StreetAddress, a.ExtendedAddress, kelurahan, kecamatan)
-		c.City = a.AddressLocality
-		c.State = a.AddressRegion
-		c.Postcode = a.PostalCode
-		c.Country = a.AddressCountry
-		break
 	}
 
 	c.Name, c.Email, c.Phone = strings.TrimSpace(c.Name), strings.TrimSpace(c.Email), strings.TrimSpace(c.Phone)
@@ -101,7 +94,8 @@ func customerFromInit(payload json.RawMessage, bapID string) *dokusvc.Customer {
 	return c
 }
 
-// initAddress is the Beckn (schema.org PostalAddress) address Init sends.
+// initAddress is the Beckn (schema.org PostalAddress) address Init sends
+// in the END stop.
 type initAddress struct {
 	StreetAddress   string `json:"streetAddress"`
 	ExtendedAddress string `json:"extendedAddress"`
