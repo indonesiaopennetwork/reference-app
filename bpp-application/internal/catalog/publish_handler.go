@@ -19,6 +19,7 @@ const (
 	msgIDPublishFailed  = 1002
 	msgIDUnpricedOffers = 1003
 	msgIDBadVariants    = 1004
+	msgIDBadPromotions  = 1005
 )
 
 // PublishHandler handles POST /v1/catalog/publish — the provider-facing catalog publish endpoint.
@@ -79,6 +80,14 @@ func (h *PublishHandler) Handle(c *gin.Context, _ *service.Service) {
 		h.lh.WithModule("catalog.handler").Warn().Error(err).Log("catalog publish refused")
 		c.JSON(http.StatusBadRequest, wscutils.NewResponse(wscutils.ErrorStatus, nil, []wscutils.ErrorMessage{
 			wscutils.BuildErrorMessage(msgIDBadVariants, "invalid", "resources.resourceAttributes", badVariants.Problems...),
+		}))
+		return
+	}
+	var badPromotions *PromotionError
+	if errors.As(err, &badPromotions) {
+		h.lh.WithModule("catalog.handler").Warn().Error(err).Log("catalog publish refused")
+		c.JSON(http.StatusBadRequest, wscutils.NewResponse(wscutils.ErrorStatus, nil, []wscutils.ErrorMessage{
+			wscutils.BuildErrorMessage(msgIDBadPromotions, "invalid", "offers.offerAttributes", badPromotions.Problems...),
 		}))
 		return
 	}

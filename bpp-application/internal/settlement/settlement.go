@@ -1021,3 +1021,16 @@ func Allocate(accounts []any, role, holderID string, amount float64) []any {
 	}
 	return out
 }
+
+// ActiveCommitments are the commitments still ordered (not CLOSED by a
+// cancellation or return).
+func ActiveCommitments(contract map[string]any) []map[string]any { return activeCommitments(contract) }
+
+// PriceAttrs are the considerationAttributes of the contract's first price
+// consideration in force (see priceConsiderations), or nil.
+func PriceAttrs(contract map[string]any) map[string]any {
+	if cs := priceConsiderations(contract); len(cs) > 0 {
+		return asMap(cs[0]["considerationAttributes"])
+	}
+	return nil
+}

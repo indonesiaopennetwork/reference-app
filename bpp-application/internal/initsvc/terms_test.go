@@ -67,7 +67,7 @@ func decode(t *testing.T, raw json.RawMessage) map[string]any {
 func TestApplySellerTermsUsesTheStoredOfferTerms(t *testing.T) {
 	c := initContract("offer-1")
 	for i := 0; i < 2; i++ { // a resent init must not add the account twice
-		if err := applySellerTerms(context.Background(), store{}, &c, cfg); err != nil {
+		if err := applySellerTerms(context.Background(), store{}, nil, &c, cfg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +116,7 @@ func TestApplySellerTermsUsesTheStoredOfferTerms(t *testing.T) {
 
 func TestAnOfferWithoutStoredTermsGetsTheDefaults(t *testing.T) {
 	c := initContract("offer-gone")
-	if err := applySellerTerms(context.Background(), store{}, &c, cfg); err != nil {
+	if err := applySellerTerms(context.Background(), store{}, nil, &c, cfg); err != nil {
 		t.Fatal(err)
 	}
 	price := decode(t, c.Consideration[0].ConsiderationAttributes)
@@ -135,7 +135,7 @@ func TestApplySellerTermsKeepsAnIONPayment(t *testing.T) {
 		Settlements: []json.RawMessage{json.RawMessage(`{"id": "s", "settlementAttributes": {"@type": "ion:IONPayment",
 		  "settlementAccounts": [{"holderRole": "BAP", "bankCode": "MANDIRI", "accountNumber": "1"}]}}`)},
 	}
-	if err := applySellerTerms(context.Background(), store{}, &c, cfg); err != nil {
+	if err := applySellerTerms(context.Background(), store{}, nil, &c, cfg); err != nil {
 		t.Fatal(err)
 	}
 	attrs := decode(t, c.Settlements[0])["settlementAttributes"].(map[string]any)

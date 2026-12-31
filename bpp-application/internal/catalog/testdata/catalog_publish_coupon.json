@@ -1,0 +1,91 @@
+{
+  "_meta": {
+    "description": "Storefront catalog_publish — seller publishes a coupon offer: code HEMAT20 gives 20% off, capped at IDR 25,000, on baskets of at least IDR 75,000.",
+    "pattern": "storefront",
+    "step": "publish_catalog",
+    "sent_by": "BPP",
+    "received_by": "ION Catalog Service",
+    "schemaPacks": [
+      "schema/extension/trade/TradeOffer/v1"
+    ]
+  },
+  "context": {
+    "action": "catalog/publish",
+    "version": "2.0.0",
+    "bppId": "sellerapp.ion.id",
+    "bppUri": "https://sellerapp.ion.id/beckn",
+    "networkId": "ion.id",
+    "transactionId": "9712bc21-2be1-42d1-bc76-202ae6e277a2",
+    "messageId": "msg-catalog-coupon-001",
+    "timestamp": "2026-12-10T11:00:00.000+07:00",
+    "ttl": "PT30S"
+  },
+  "message": {
+    "catalogs": [
+      {
+        "id": "CATALOG-HOME-ESSENTIALS",
+        "descriptor": {
+          "name": "Home Essentials Catalog"
+        },
+        "provider": {
+          "id": "PROVIDER-HOME-ESSENTIALS",
+          "descriptor": {
+            "name": "Rumah Nyaman Store"
+          }
+        },
+        "resources": [
+          {
+            "id": "RESOURCE-BEDDING-SET",
+            "descriptor": {
+              "name": "Cotton Bedding Set",
+              "shortDesc": "Queen-size cotton bedding set."
+            }
+          }
+        ],
+        "offers": [
+          {
+            "id": "OFFER-BEDDING-HEMAT20",
+            "descriptor": {
+              "name": "HEMAT20 coupon offer"
+            },
+            "resourceIds": [
+              "RESOURCE-BEDDING-SET"
+            ],
+            "offerAttributes": {
+              "@context": "https://schema.ion.id/release2/schema/extension/trade/TradeOffer/v1/context.jsonld",
+              "@type": "ion:IONTradeOffer",
+              "offerType": "VOUCHER",
+              "price": {
+                "currency": "IDR",
+                "value": 100000,
+                "components": [
+                  {
+                    "type": "UNIT",
+                    "currency": "IDR",
+                    "value": 100000
+                  }
+                ]
+              },
+              "mechanics": {
+                "voucher": {
+                  "code": "HEMAT20",
+                  "discount": {
+                    "type": "PERCENT",
+                    "value": 20,
+                    "cap": 25000
+                  },
+                  "minBasketAmount": 75000
+                }
+              },
+              "validity": {
+                "@type": "beckn:TimePeriod",
+                "schema:startDate": "2026-12-10T00:00:00+07:00",
+                "schema:endDate": "2026-12-31T23:59:59+07:00"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

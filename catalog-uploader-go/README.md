@@ -91,3 +91,21 @@ phone case.
 ./catalog-uploader --file phones-variants.csv --catalog-id cat-phones-01 \
   --catalog-name "Phones" --provider-id provider-phones-01 --provider-name "Nusa Store"
 ```
+
+## Promotions (Release 2, ION-R2-TRD-0008)
+
+Optional columns turn a row's offer into a promotion offer (offerAttributes
+`offerType` + `mechanics`). Buyers get it by ordering with that offer; the
+seller app checks it at checkout and puts the discount in the quote.
+
+| Column | Meaning | Example |
+|---|---|---|
+| `offer_type` | `VOUCHER` (coupon), `DISCOUNT` (basket discount) or `FREE_DELIVERY`. Empty for an ordinary offer. | `VOUCHER` |
+| `coupon_code` | The coupon code (VOUCHER). | `HEMAT20` |
+| `discount_type` | `PERCENT` (default) or `AMOUNT`. | `PERCENT` |
+| `discount_value` | The percentage (at most 100) or the amount. | `20` |
+| `discount_cap` | Most a PERCENT discount takes off. Optional; not allowed with AMOUNT. | `25000` |
+| `min_basket` | Minimum basket. Optional for VOUCHER, required for DISCOUNT and FREE_DELIVERY. | `75000` |
+
+The seller app refuses a catalog whose promotions break the TradeOffer schema
+or ION-R2-TRD-0008.

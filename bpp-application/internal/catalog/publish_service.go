@@ -82,6 +82,10 @@ func (s *PublishService) Publish(ctx context.Context, req *ProviderPublishReques
 	if err = CheckVariants(req.Catalogs...); err != nil {
 		return nil, err
 	}
+	// Release 2: promotion offers follow the TradeOffer schema and ION-R2-TRD-0008.
+	if err = CheckPromotions(req.Catalogs...); err != nil {
+		return nil, err
+	}
 
 	if err = s.saveToDB(ctx, req); err != nil {
 		return nil, fmt.Errorf("save catalogs to DB: %w", err)

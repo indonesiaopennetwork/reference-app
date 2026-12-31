@@ -278,6 +278,14 @@ func main() {
 				},
 			},
 		}
+		promo, err := promotionAttrs(getValue)
+		if err != nil {
+			fmt.Printf("Error in row %s: %v\n", offerID, err)
+			os.Exit(1)
+		}
+		for k, v := range promo {
+			offer["offerAttributes"].(map[string]any)[k] = v
+		}
 
 		offers = append(offers, offer)
 	}

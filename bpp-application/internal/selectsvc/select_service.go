@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/ion/winroom/bpp/internal/config"
 	"github.com/ion/winroom/bpp/internal/httpclient"
 	"github.com/ion/winroom/bpp/internal/offerterms"
+	"github.com/ion/winroom/bpp/internal/promotion"
 	"github.com/ion/winroom/bpp/internal/settlement"
 )
 
@@ -167,6 +169,7 @@ func (s *SelectService) enrichContract(ctx context.Context, req *SelectRequest) 
 	// offer was published without them), and the commission the quote comes
 	// to on the price.
 	if err := offerterms.ApplyTo(ctx, q, bppID, offerterms.FromConfig(s.cfg), &contract, func(m map[string]any) {
+		s.quotePromotions(ctx, m)
 		settlement.Refresh(m)
 	}); err != nil {
 		s.lh.WithModule("selectsvc").Warn().Error(err).Log("settlement terms not applied to the quote")
@@ -174,6 +177,38 @@ func (s *SelectService) enrichContract(ctx context.Context, req *SelectRequest) 
 
 	return contract
 }
+
+// quotePromotions applies the promotions the order's lines asked for (a
+// line priced with a VOUCHER, basket DISCOUNT, BUY_X_GET_Y or FREE_DELIVERY
+// offer) to the quote: a DISCOUNT line each and appliedVouchers, or -- when
+// one does not apply (validity, minimum basket, stacking, usage limit) --
+// the quote without it, logging why.
+func (s *SelectService) quotePromotions(ctx context.Context, contract map[string]any) {
+	cons := slice(contract["consideration"])
+	if len(cons) == 0 {
+		return
+	}
+	priceAttrs := asMap(asMap(cons[0])["considerationAttributes"])
+	if priceAttrs == nil {
+		return
+	}
+	var lines []map[string]any
+	for _, c := range slice(contract["commitments"]) {
+		cm := asMap(c)
+		if cm == nil || asMap(asMap(cm["status"])["descriptor"])["code"] == "UNAVAILABLE" {
+			continue
+		}
+		lines = append(lines, cm)
+	}
+	used := promotion.UsedBy(ctx, s.pool, s.cfg.BppID, promotion.BuyerID(contract))
+	res := promotion.Quote(priceAttrs, lines, time.Now(), used)
+	for _, sk := range res.Skipped {
+		s.lh.WithModule("selectsvc").Info().Log(fmt.Sprintf("promotion %s (%s) not applied: %s", sk.OfferID, sk.Code, sk.Reason))
+	}
+}
+
+func asMap(v any) map[string]any { m, _ := v.(map[string]any); return m }
+func slice(v any) []any          { s, _ := v.([]any); return s }
 
 // toOfferConsiderations maps the offer's stored catalog prices to
 // Offer.considerations[].
@@ -325,12 +360,16 @@ func nonEmptyArray(raw json.RawMessage) json.RawMessage {
 }
 
 // unitBreakup returns an offer consideration's per-unit breakup: its BASE_PRICE
-// and TAX lines, or -- for offers priced before breakups carried tax -- a
-// single BASE_PRICE line of totalAmount.
+// and TAX lines and any item DISCOUNT (negative), or -- for offers priced
+// before breakups carried tax -- a single BASE_PRICE line of totalAmount.
 func unitBreakup(attrs dbConsiderationAttrs) []breakupItem {
 	var lines []breakupItem
 	for _, b := range attrs.Breakup {
-		if b.Type == "BASE_PRICE" || b.Type == "TAX" {
+		switch b.Type {
+		case "BASE_PRICE", "TAX":
+			lines = append(lines, b)
+		case "DISCOUNT":
+			b.Amount = -math.Abs(b.Amount)
 			lines = append(lines, b)
 		}
 	}

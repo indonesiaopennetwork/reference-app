@@ -290,6 +290,11 @@ func (h *Handler) HandleUpdateOffer(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "offer name and at least one resource are required"})
 		return
 	}
+	req.ID = oid
+	if err := catalog.CheckPromotions(catalog.Catalog{Offers: []catalog.Offer{req}}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if !h.editableCatalog(c, catalogID) {
 		return
 	}

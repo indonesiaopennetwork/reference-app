@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/ion/winroom/bpp/internal/promotion"
 	"github.com/ion/winroom/bpp/internal/settlement"
 )
 
@@ -64,6 +65,11 @@ type Request struct {
 	// ReturnPerformance is the RETURN performance the CN added to request the
 	// return; Apply records it on the contract as Return_Approved.
 	ReturnPerformance map[string]any
+
+	// BySeller marks the seller's short supply: the lines still ordered keep
+	// their promotion allocations (the buyer keeps the discount) instead of
+	// the promotions being decided again on what is left.
+	BySeller bool
 }
 
 // ErrReturnRejected is returned when the offer's return policy refuses a return.
@@ -151,7 +157,7 @@ func Apply(contract map[string]any, items []Item, req Request, now time.Time) (*
 			if err := ReturnBlocked(cm, stage, req.DeliveredAt, now); err != nil {
 				return nil, fmt.Errorf("%w: %v (commitment %s)", ErrReturnRejected, err, str(cm["id"]))
 			}
-			fee += restockingFee(cm, unitTotal(cm)*t.qty)
+			fee += restockingFee(cm, netValue(cm, t.qty))
 		} else if cancellationForbidden(cm) {
 			return nil, fmt.Errorf("%w (commitment %s)", ErrNotAllowed, str(cm["id"]))
 		}
@@ -165,7 +171,7 @@ func Apply(contract map[string]any, items []Item, req Request, now time.Time) (*
 			if allowed := allowedReasons(cm); len(allowed) > 0 && !allowed[req.ReasonCode] {
 				return nil, fmt.Errorf("%w: reason %s is not in the offer's allowedReasons (commitment %s)", ErrNotAllowed, req.ReasonCode, str(cm["id"]))
 			}
-			fee += cancellationFee(cm, unitTotal(cm)*t.qty)
+			fee += cancellationFee(cm, netValue(cm, t.qty))
 		}
 		qty := commitmentQty(cm)
 		for _, r := range slice(cm["resources"]) {
@@ -187,6 +193,7 @@ func Apply(contract map[string]any, items []Item, req Request, now time.Time) (*
 			repl["id"] = replID
 			setCommitmentStatus(repl, "ACTIVE", "")
 			setCommitmentQty(repl, remaining)
+			promotion.ScaleAllocations(repl, remaining/qty)
 			commitments = append(commitments, repl)
 			linkPerformance(c, str(cm["id"]), replID)
 		}
@@ -219,6 +226,17 @@ func Apply(contract map[string]any, items []Item, req Request, now time.Time) (*
 			"@context": priceAttrs["@context"], "@type": priceAttrs["@type"],
 			"currency": res.Currency, "breakup": breakup, "totalAmount": total,
 		}
+		// Promotions on what is left: a seller's short supply keeps the
+		// allocations; otherwise they are decided again (minimum basket,
+		// cap, stacking -- validity and usage were settled when ordering) and
+		// allocated afresh. The refund below follows from the new total.
+		if req.BySeller {
+			promotion.Keep(attrs, remaining)
+		} else {
+			promotion.Quote(attrs, remaining, time.Time{}, nil)
+			promotion.SetAllocations(remaining, promotion.Quoted(attrs, remaining))
+		}
+		newTotal = num(attrs["totalAmount"])
 		if pm, ok := priceAttrs["paymentMethods"]; ok {
 			attrs["paymentMethods"] = pm
 		}
@@ -553,8 +571,19 @@ func activeCommitments(commitments []any) []map[string]any {
 	return out
 }
 
+// netValue is what qty units of a commitment come to after its promotion
+// allocations (its share of them for part of the quantity).
+func netValue(cm map[string]any, qty float64) float64 {
+	v := unitTotal(cm) * qty
+	if all := commitmentQty(cm); all > 0 {
+		v -= promotion.Allocated(cm) * qty / all
+	}
+	return round2(math.Max(v, 0))
+}
+
 // unitLines is a commitment's per-unit price: its offer consideration's
-// BASE_PRICE and TAX lines, or a single BASE_PRICE from the commitment price.
+// BASE_PRICE and TAX lines and any item DISCOUNT, or a single BASE_PRICE from
+// the commitment price.
 func unitLines(cm map[string]any) []map[string]any {
 	offer := asMap(cm["offer"])
 	name := str(asMap(offer["descriptor"])["name"])
@@ -563,10 +592,13 @@ func unitLines(cm map[string]any) []map[string]any {
 		attrs := asMap(asMap(cons[0])["considerationAttributes"])
 		for _, b := range slice(attrs["breakup"]) {
 			bm := asMap(b)
-			if t := str(bm["type"]); t == "BASE_PRICE" || t == "TAX" {
+			if t := str(bm["type"]); t == "BASE_PRICE" || t == "TAX" || t == "DISCOUNT" {
 				line, _ := deepCopyMap(bm)
 				if t == "BASE_PRICE" && name != "" {
 					line["title"] = name
+				}
+				if t == "DISCOUNT" {
+					line["amount"] = -math.Abs(num(bm["amount"]))
 				}
 				lines = append(lines, line)
 			}

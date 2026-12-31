@@ -623,6 +623,12 @@ func (h *Handler) HandleAddProduct(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if req.Offer != nil {
+		if err := catalog.CheckPromotions(catalog.Catalog{Offers: []catalog.Offer{*req.Offer}}); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
 	ctx := c.Request.Context()
 	providerID := auth.ProviderIDFromContext(c)
 
@@ -1003,6 +1009,10 @@ func (h *Handler) publishCatalogToCDS(ctx context.Context, catalogID string, for
 	}
 	// Release 2 (ION-R2-TRD-0003): variant families must be consistent.
 	if err := catalog.CheckVariants(becknCat); err != nil {
+		return publishResult{http.StatusBadRequest, gin.H{"error": err.Error()}}
+	}
+	// Release 2: promotion offers follow the TradeOffer schema and ION-R2-TRD-0008.
+	if err := catalog.CheckPromotions(becknCat); err != nil {
 		return publishResult{http.StatusBadRequest, gin.H{"error": err.Error()}}
 	}
 
@@ -1589,6 +1599,11 @@ func (h *Handler) HandleAddOffer(c *gin.Context) {
 	}
 	if req.ID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "offer id is required"})
+		return
+	}
+	// Release 2: a promotion offer follows the TradeOffer schema and ION-R2-TRD-0008.
+	if err := catalog.CheckPromotions(catalog.Catalog{Offers: []catalog.Offer{req}}); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()

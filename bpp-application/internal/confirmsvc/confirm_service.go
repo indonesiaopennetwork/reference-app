@@ -21,6 +21,7 @@ import (
 	"github.com/ion/winroom/bpp/internal/config"
 	"github.com/ion/winroom/bpp/internal/httpclient"
 	"github.com/ion/winroom/bpp/internal/offerterms"
+	"github.com/ion/winroom/bpp/internal/promotion"
 	"github.com/ion/winroom/bpp/internal/settlement"
 )
 
@@ -234,6 +235,12 @@ func withSettlementTerms(ctx context.Context, store offerterms.Store, c *Confirm
 		return nil
 	}
 	return offerterms.ApplyTo(ctx, store, cfg.BppID, offerterms.FromConfig(cfg), c, func(contract map[string]any) {
+		// Each promotion discount on the agreed price is recorded on the lines
+		// it covers (commitmentAttributes.promotionAllocations).
+		if priceAttrs := settlement.PriceAttrs(contract); priceAttrs != nil {
+			lines := settlement.ActiveCommitments(contract)
+			promotion.SetAllocations(lines, promotion.Quoted(priceAttrs, lines))
+		}
 		settlement.Normalize(contract)
 		settlement.Refresh(contract)
 	})

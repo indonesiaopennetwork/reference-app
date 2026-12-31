@@ -136,6 +136,114 @@ function takeGuestCart() {
 
 /* ─────────────────────────── helpers ────────────────────────────────────── */
 
+// The price, currency and per-unit breakup of an offer: its consideration,
+// else its Release 2 offerAttributes.price (UNIT list price plus a negative
+// DISCOUNT amount component, value being the selling price).
+function offerPricing(offer, name) {
+  const pa = offer.offerAttributes?.price || {};
+  const cons = offer.considerations?.[0]?.considerationAttributes || {};
+  const price = cons.totalAmount ?? pa.value ?? 0;
+  const currency = cons.currency || pa.currency || 'IDR';
+  let breakup = cons.breakup || [];
+  if (!breakup.length && pa.value != null) {
+    const unit = (pa.components || []).find(c => c.type === 'UNIT');
+    const discount = (pa.components || []).find(c => c.type === 'DISCOUNT');
+    breakup = [{ title: name || tNow('Item price'), amount: unit?.value ?? pa.value, type: 'BASE_PRICE' }];
+    if (discount?.value) breakup.push({ title: tNow('Discount'), amount: -Math.abs(discount.value), type: 'DISCOUNT' });
+  }
+  return { price, currency, breakup };
+}
+
+// A Release 2 promotion offer's terms (offerAttributes offerType +
+// mechanics), or null for an ordinary offer.
+function promotionOf(offer) {
+  const a = offer?.offerAttributes || {};
+  const m = a.mechanics;
+  if (!m || !a.offerType || ['LIST_PRICE', 'AUCTION'].includes(a.offerType)) return null;
+  const v = a.validity || offer.validity || {};
+  const pick = (...keys) => keys.map(k => v[k]).find(Boolean) || '';
+  const group = m.voucher || m.discount || m.freeDelivery || m.buyXGetY || m.bundle || m.cashback || {};
+  return {
+    offerType: a.offerType,
+    code: m.voucher?.code || '',
+    discount: m.voucher?.discount || m.discount?.discount || null,
+    appliesTo: m.discount?.appliesTo || '',
+    minBasket: group.minBasketAmount ?? null,
+    buy: m.buyXGetY?.buyQuantity, get: m.buyXGetY?.getQuantity,
+    maxDelivery: m.freeDelivery?.maxDiscountAmount ?? null,
+    validFrom: pick('schema:startDate', 'startDate'), validTo: pick('schema:endDate', 'endDate'),
+    usageLimit: a.usageLimitPerUser || null,
+  };
+}
+
+// What a promotion gives and needs, in words: "20% off (up to Rp 25.000)",
+// "min. basket Rp 75.000", "until 31 Dec 2026".
+function promotionTerms(p, currency, t) {
+  if (!p) return { benefit: '', conditions: [] };
+  const d = p.discount;
+  const off = d ? (d.type === 'PERCENT'
+    ? (d.cap ? t('{pct}% off (up to {cap})', { pct: d.value, cap: fmt(d.cap, currency) }) : t('{pct}% off', { pct: d.value }))
+    : t('{amount} off', { amount: fmt(d.value, currency) })) : '';
+  let benefit = off;
+  if (p.offerType === 'FREE_DELIVERY') benefit = p.maxDelivery ? t('Free delivery (up to {cap})', { cap: fmt(p.maxDelivery, currency) }) : t('Free delivery');
+  if (p.offerType === 'BUY_X_GET_Y') benefit = t('Buy {buy} get {get} free', { buy: p.buy, get: p.get });
+  if (p.offerType === 'DISCOUNT' && p.appliesTo === 'BASKET') benefit = t('{off} the whole order', { off });
+  const conditions = [];
+  if (p.minBasket) conditions.push(t('min. order {amount}', { amount: fmt(p.minBasket, currency) }));
+  if (p.validTo) conditions.push(t('until {date}', { date: fmtDay(p.validTo) }));
+  if (p.usageLimit) conditions.push(t('{n} use(s) per buyer', { n: p.usageLimit }));
+  return { benefit, conditions };
+}
+
+// The product as ordered with one of its promotion offers (a coupon), or as
+// it is when promo is null.
+function withPromotion(product, promo) {
+  if (!promo) return product;
+  return {
+    ...product, offerId: promo.offerId, offerName: promo.offerName, offerAttr: promo.offerAttr,
+    offerConsiderations: promo.offerConsiderations, price: promo.price, currency: promo.currency,
+    breakup: promo.breakup, promotion: promo,
+  };
+}
+
+/* ─────────────────────────── CouponPicker ─────────────────────────────── */
+// The product's coupons and promotions (Release 2 promotion offers): the
+// buyer picks one, or none; the seller decides at checkout whether it
+// applies and the quote shows the discount.
+function CouponPicker({ product, value, onChange }) {
+  const { t } = useI18n();
+  const promos = product.promotions || [];
+  const own = product.promotion && !promos.some(p => p.offerId === product.offerId) ? product.promotion : null;
+  if (!promos.length && !own) return null;
+  const row = (key, p, label, checked, onPick) => {
+    const { benefit, conditions } = promotionTerms(p, product.currency, t);
+    return (
+      <label key={key} className={`flex items-start gap-2 px-3 py-2 rounded-lg border cursor-pointer ${checked ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-white/10 hover:bg-white/[0.03]'}`}>
+        {onPick && <input type="radio" className="mt-1 accent-emerald-500" checked={checked} onChange={onPick} />}
+        <span className="text-xs">
+          <span className="font-semibold text-slate-200">{label}</span>
+          {benefit && <span className="text-emerald-400"> · {benefit}</span>}
+          {conditions.length > 0 && <span className="block text-[11px] text-slate-500">{conditions.join(' · ')}</span>}
+        </span>
+      </label>
+    );
+  };
+  const labelOf = p => (p.code ? t('Coupon {code}', { code: p.code }) : t(p.offerType));
+  return (
+    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 space-y-2">
+      <p className="text-xs font-semibold text-slate-300 flex items-center gap-1.5"><Tag className="w-3.5 h-3.5 text-emerald-400" />{t('Coupons & promotions')}</p>
+      {own && row('own', own, labelOf(own), true, null)}
+      {promos.length > 0 && (
+        <>
+          {!own && row('none', null, t('No coupon'), !value, () => onChange(''))}
+          {promos.map(p => row(p.offerId, p, labelOf(p), value === p.offerId, () => onChange(p.offerId)))}
+        </>
+      )}
+      <p className="text-[10px] text-slate-600">{t('The seller checks the coupon at checkout; the quote shows whether it applies.')}</p>
+    </div>
+  );
+}
+
 function parseCatalogs(data) {
   // Use a Map keyed by "bppId::resourceId" so that duplicate resources from
   // overlapping discover results (re-indexing, multiple catalogs from the same
@@ -155,33 +263,24 @@ function parseCatalogs(data) {
         (o.considerations?.[0]?.considerationAttributes?.totalAmount != null) ||
         (o.offerAttributes?.price?.value != null);
       const matchingOffers = (cat.offers || []).filter(o => o.resourceIds?.includes(res.id));
-      const offer = matchingOffers.find(offerHasPrice) || matchingOffers[0] || null;
+      // Release 2 promotion offers (offerType + mechanics, e.g. a VOUCHER)
+      // are coupons the buyer may choose; the product shows its ordinary
+      // offer, or the promotion offer when that is the only one.
+      const priced = matchingOffers.filter(offerHasPrice);
+      const ordinary = priced.filter(o => !promotionOf(o));
+      const offer = ordinary[0] || priced[0] || matchingOffers[0] || null;
 
       // Resources with no offer have no price — skip them to avoid blank cards.
       if (!offer) return;
 
       const oa = offer.offerAttributes || {};
-      const pa = oa.price || {};
+      const { price, currency, breakup } = offerPricing(offer, res.descriptor?.name);
       const cons = offer.considerations?.[0]?.considerationAttributes || {};
-
-      // Price: prefer considerations.totalAmount, fallback to offerAttributes.price.value
-      let price = cons.totalAmount ?? pa.value ?? 0;
-      let currency = cons.currency || pa.currency || 'IDR';
-
-      // Price breakup: prefer considerations.breakup, build from price.components if needed
-      let breakup = cons.breakup || [];
-      if (!breakup.length && pa.value) {
-        breakup = [{ title: res.descriptor?.name || tNow('Item price'), amount: pa.value, type: 'BASE_PRICE' }];
-        if (pa.components?.length) {
-          pa.components.forEach(c => {
-            if (c.type === 'DISCOUNT') {
-              breakup.push({ title: tNow('Discount ({pct}%)', { pct: c.value }), amount: -(pa.value * c.value / 100), type: 'DISCOUNT' });
-            }
-          });
-          const discountAmt = pa.components.filter(c => c.type === 'DISCOUNT').reduce((s, c) => s + (pa.value * c.value / 100), 0);
-          price = pa.value - discountAmt;
-        }
-      }
+      const promotions = priced.filter(o => o !== offer && promotionOf(o)).map(o => ({
+        ...promotionOf(o), ...offerPricing(o, res.descriptor?.name),
+        offerId: o.id, offerName: o.descriptor?.name || '',
+        offerAttr: o.offerAttributes || {}, offerConsiderations: o.considerations || [],
+      }));
 
       // Seller / provider
       const provider = offer.provider || cat.provider || res.provider || {};
@@ -246,6 +345,10 @@ function parseCatalogs(data) {
           values: res.resourceAttributes.variantValues || [],
         } : null,
         breakup,
+        // The coupons / promotions the buyer may choose (see CouponPicker),
+        // and the promotion of the offer shown when it is one itself.
+        promotions,
+        promotion: promotionOf(offer),
         sellerAddress,
         returnPolicy: policies.returns,
         cancelPolicy: policies.cancellation,
@@ -421,7 +524,37 @@ function parseOnSelectContract(contract) {
         name: c.resources?.[0]?.descriptor?.name || c.offer?.descriptor?.name || c.resources?.[0]?.id || c.offer?.id,
       })),
     unpriced: !consideration,
+    // Coupons the seller applied (IONTradeConsideration appliedVouchers),
+    // and the coupons asked for (a line ordered with a VOUCHER offer) that it
+    // did not apply -- the quote is then without them.
+    appliedVouchers: ca.appliedVouchers || [],
+    couponsNotApplied: (contract.commitments || [])
+      .filter(c => (c.status?.descriptor?.code || c.status?.code) !== 'CLOSED')
+      .map(c => promotionOf(c.offer))
+      .filter((p, i, all) => p?.code && all.findIndex(q => q?.code === p.code) === i
+        && !(ca.appliedVouchers || []).some(v => v.code === p.code)),
   };
+}
+
+// Shown with a quote when a coupon the buyer chose was not applied by the
+// seller (e.g. the order is below its minimum), with the coupon's terms.
+function CouponNotAppliedNote({ quote }) {
+  const { t } = useI18n();
+  const missing = quote?.couponsNotApplied || [];
+  if (!missing.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 space-y-1">
+      {missing.map(p => {
+        const { conditions } = promotionTerms(p, quote.currency, t);
+        return (
+          <p key={p.code} className="text-xs text-amber-300">
+            {t('Coupon {code} was not applied by the seller; the total is without it.', { code: p.code })}
+            {conditions.length > 0 && <span className="block text-[11px] text-amber-400/80">{t('Coupon terms: {terms}', { terms: conditions.join(' · ') })}</span>}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 // An order can't go ahead when any item is unavailable or nothing is priced.
@@ -726,6 +859,7 @@ function ConfirmedQuotePanel({ quote, onInit, isLoading, nameOf }) {
               <span className="text-emerald-300 text-lg">{fmt(total, currency)}</span>
             </div>
             <FinderFeeRow amount={finderFee} currency={currency} />
+            <CouponNotAppliedNote quote={quote} />
           </div>
         )}
         <div className="flex flex-wrap gap-1.5 pt-1">
@@ -799,6 +933,10 @@ function ProductModal({ product: card, transaction, onClose, onSelect, onInit, o
   // the SKU shown (price, availability, images) and the one ordered.
   const [skuId, setSkuId] = useState(card.id);
   const product = card.variants?.find(v => v.id === skuId) || card;
+  // The coupon (promotion offer) the buyer picked, if any: the product is
+  // ordered with that offer.
+  const [promoId, setPromoId] = useState('');
+  const ordered = withPromotion(product, (product.promotions || []).find(p => p.offerId === promoId) || null);
   const soldOut = Boolean(card.variants) && ['OUT_OF_STOCK', 'DISCONTINUED'].includes(product.availability);
   const isThisProduct = transaction?.product?.id === product.id;
   const status = isThisProduct ? transaction.status : null;
@@ -905,7 +1043,7 @@ function ProductModal({ product: card, transaction, onClose, onSelect, onInit, o
                   )}
                 </div>
                 {onAddToCart && (
-                  <button type="button" disabled={soldOut} onClick={() => onAddToCart(product)}
+                  <button type="button" disabled={soldOut} onClick={() => onAddToCart(ordered)}
                     className="flex items-center gap-1 px-3.5 py-2 rounded-xl text-xs font-bold text-white transition-all active:scale-95 shadow disabled:opacity-40"
                     style={{ background: 'linear-gradient(135deg,#00b8e6,#1e2fa0)' }}>
                     <Plus className="w-3.5 h-3.5" /> {t('Add to cart')}
@@ -916,13 +1054,14 @@ function ProductModal({ product: card, transaction, onClose, onSelect, onInit, o
           )}
 
           {/* ── Offer info from catalog (always shown) ───────────────── */}
-          <OfferInfoPanel product={product} />
+          <CouponPicker product={product} value={promoId} onChange={setPromoId} />
+          <OfferInfoPanel product={ordered} />
 
           {/* ── Action area ─────────────────────────────────────────── */}
 
           {/* No transaction yet — show Select button */}
           {!status && (
-            <button onClick={() => onSelect(product)} disabled={isLoading || soldOut}
+            <button onClick={() => onSelect(ordered)} disabled={isLoading || soldOut}
               className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
               {isLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Getting a quote…')}</>
@@ -944,7 +1083,7 @@ function ProductModal({ product: card, transaction, onClose, onSelect, onInit, o
           {/* The seller answered with an error */}
           {FAILED_STATUSES.includes(status) && <CheckoutErrorNote transaction={transaction} />}
           {status === 'QUOTE_FAILED' && (
-            <button onClick={() => onSelect(product)} disabled={isLoading}
+            <button onClick={() => onSelect(ordered)} disabled={isLoading}
               className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-3.5 rounded-2xl font-bold text-sm transition-all active:scale-[0.98] shadow-lg shadow-emerald-600/30">
               {isLoading
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> {t('Getting a quote…')}</>
@@ -1187,6 +1326,7 @@ function CheckoutFlow({ cart, cartTotal, transaction, billing, setBilling, isLoa
                     </div>
                   )}
                   <FinderFeeRow amount={confirmedQuote.finderFee} currency={currency} />
+                  <CouponNotAppliedNote quote={confirmedQuote} />
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {confirmedQuote.codAvailable && (
                       <span className="text-[10px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-2 py-0.5 rounded-full flex items-center gap-1">
@@ -3387,7 +3527,8 @@ export default function App() {
 
   const addToCart = p => setCart(prev => {
     const ex = prev.some(i => i.id === p.id);
-    return ex ? prev.map(i => i.id === p.id ? { ...i, qty: i.qty + 1 } : i) : [...prev, { ...p, qty: 1 }];
+    // Adding again keeps the latest offer chosen (e.g. a coupon picked now).
+    return ex ? prev.map(i => i.id === p.id ? { ...i, ...p, qty: i.qty + 1 } : i) : [...prev, { ...p, qty: 1 }];
   });
 
   const addAllToCart = products => setCart(prev => [

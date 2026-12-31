@@ -1718,6 +1718,144 @@ const RETURN_METHODS = ['SELLER_PICKUP', 'BUYER_SHIP', 'DROP_OFF']
 // RetailOffer 2.1 policies.returns.restockingFee.type enum.
 const FEE_TYPES = ['PERCENTAGE', 'FIXED']
 
+// Promotion fields of the offer form (Release 2 IONTradeOffer offerType +
+// mechanics). promo_type '' is an ordinary offer.
+const EMPTY_PROMOTION = () => ({
+  promo_type: '', promo_code: '', promo_discount_type: 'PERCENT', promo_value: '', promo_cap: '',
+  promo_min_basket: '', promo_buy: '2', promo_get: '1', promo_max_delivery: '',
+  promo_stacking_group: '', promo_usage_limit: '',
+})
+const PROMOTION_TYPES = ['', 'VOUCHER', 'DISCOUNT', 'FREE_DELIVERY', 'BUY_X_GET_Y']
+const STACKING_GROUPS = ['', 'SELLER', 'PLATFORM', 'PAYMENT', 'BRAND', 'SHIPPING', 'CASHBACK']
+
+// offerType + mechanics (+ stackingGroup, usageLimitPerUser) for the form's
+// promotion, or {} for an ordinary offer. A DISCOUNT here is a basket
+// discount (an item discount belongs in the price itself).
+function buildPromotion(o) {
+  if (!o.promo_type) return {}
+  const n = v => (v === '' || v == null ? undefined : Number(v))
+  const discount = () => {
+    const d = { type: o.promo_discount_type || 'PERCENT', value: n(o.promo_value) }
+    if (d.type === 'PERCENT' && n(o.promo_cap)) d.cap = n(o.promo_cap)
+    return d
+  }
+  const min = n(o.promo_min_basket)
+  let mechanics
+  switch (o.promo_type) {
+    case 'VOUCHER':
+      mechanics = { voucher: { code: (o.promo_code || '').trim().toUpperCase(), discount: discount(), ...(min ? { minBasketAmount: min } : {}) } }
+      break
+    case 'DISCOUNT':
+      mechanics = { discount: { discount: discount(), appliesTo: 'BASKET', minBasketAmount: min } }
+      break
+    case 'FREE_DELIVERY':
+      mechanics = { freeDelivery: { minBasketAmount: min, ...(n(o.promo_max_delivery) ? { maxDiscountAmount: n(o.promo_max_delivery) } : {}) } }
+      break
+    case 'BUY_X_GET_Y':
+      mechanics = { buyXGetY: { buyQuantity: n(o.promo_buy), getQuantity: n(o.promo_get), rewardScope: 'SAME_RESOURCE', rewardDiscount: { type: 'PERCENT', value: 100 } } }
+      break
+    default:
+      return {}
+  }
+  return {
+    offerType: o.promo_type, mechanics,
+    ...(o.promo_stacking_group ? { stackingGroup: o.promo_stacking_group } : {}),
+    ...(n(o.promo_usage_limit) ? { usageLimitPerUser: n(o.promo_usage_limit) } : {}),
+  }
+}
+
+// Reverse of buildPromotion: a stored offer's offerAttributes back into the
+// form's promotion fields.
+function promotionToForm(a) {
+  const blank = EMPTY_PROMOTION()
+  const m = a?.mechanics || {}
+  const s = v => (v == null ? '' : String(v))
+  const fromDiscount = d => d ? { promo_discount_type: d.type || 'PERCENT', promo_value: s(d.value), promo_cap: s(d.cap) } : {}
+  const common = { promo_stacking_group: a?.stackingGroup || '', promo_usage_limit: s(a?.usageLimitPerUser) }
+  if (m.voucher) return { ...blank, ...common, promo_type: 'VOUCHER', promo_code: m.voucher.code || '', ...fromDiscount(m.voucher.discount), promo_min_basket: s(m.voucher.minBasketAmount) }
+  if (m.discount) return { ...blank, ...common, promo_type: 'DISCOUNT', ...fromDiscount(m.discount.discount), promo_min_basket: s(m.discount.minBasketAmount) }
+  if (m.freeDelivery) return { ...blank, ...common, promo_type: 'FREE_DELIVERY', promo_min_basket: s(m.freeDelivery.minBasketAmount), promo_max_delivery: s(m.freeDelivery.maxDiscountAmount) }
+  if (m.buyXGetY) return { ...blank, ...common, promo_type: 'BUY_X_GET_Y', promo_buy: s(m.buyXGetY.buyQuantity), promo_get: s(m.buyXGetY.getQuantity) }
+  return blank
+}
+
+// The offer form's promotion section: a coupon (VOUCHER), a basket
+// discount, free delivery or buy X get Y, checked by the BPP at select.
+function PromotionFields({ offer, onChange, labelCls, inputCls }) {
+  const { t } = useI18n()
+  const type = offer.promo_type || ''
+  const cur = offer.currency || 'IDR'
+  const hasDiscount = type === 'VOUCHER' || type === 'DISCOUNT'
+  return (
+    <div className="p-3 rounded-lg bg-slate-800/50 border border-white/[0.06] space-y-2">
+      <p className="text-xs font-semibold text-slate-300">🏷️ {t('Promotion')}</p>
+      <div><label className={labelCls}>{t('Promotion type')}</label>
+        <select className={inputCls} value={type} onChange={e => onChange('promo_type', e.target.value)}>
+          {PROMOTION_TYPES.map(p => <option key={p} value={p}>{p ? t(p) : t('None (ordinary offer)')}</option>)}
+        </select>
+      </div>
+      {type === 'VOUCHER' && (
+        <div><label className={labelCls}>{t('Coupon code *')}</label>
+          <input className={inputCls} value={offer.promo_code || ''} maxLength={128}
+            onChange={e => onChange('promo_code', e.target.value.toUpperCase())} placeholder="HEMAT20" />
+        </div>
+      )}
+      {hasDiscount && (
+        <div className="grid grid-cols-3 gap-2">
+          <div><label className={labelCls}>{t('Discount')}</label>
+            <select className={inputCls} value={offer.promo_discount_type} onChange={e => onChange('promo_discount_type', e.target.value)}>
+              <option value="PERCENT">%</option>
+              <option value="AMOUNT">{cur}</option>
+            </select>
+          </div>
+          <div><label className={labelCls}>{t('Value *')}</label>
+            <input className={inputCls} type="number" min="0" max={offer.promo_discount_type === 'PERCENT' ? 100 : undefined}
+              value={offer.promo_value} onChange={e => onChange('promo_value', e.target.value)} placeholder={offer.promo_discount_type === 'PERCENT' ? '20' : '10000'} />
+          </div>
+          {offer.promo_discount_type === 'PERCENT' && (
+            <div><label className={labelCls}>{t('Cap ({currency})', { currency: cur })}</label>
+              <input className={inputCls} type="number" min="0" value={offer.promo_cap} onChange={e => onChange('promo_cap', e.target.value)} placeholder="25000" />
+            </div>
+          )}
+        </div>
+      )}
+      {(hasDiscount || type === 'FREE_DELIVERY') && (
+        <div><label className={labelCls}>{type === 'VOUCHER' ? t('Minimum basket ({currency})', { currency: cur }) : t('Minimum basket ({currency}) *', { currency: cur })}</label>
+          <input className={inputCls} type="number" min="0" value={offer.promo_min_basket} onChange={e => onChange('promo_min_basket', e.target.value)} placeholder="75000" />
+        </div>
+      )}
+      {type === 'FREE_DELIVERY' && (
+        <div><label className={labelCls}>{t('Most taken off delivery ({currency})', { currency: cur })}</label>
+          <input className={inputCls} type="number" min="0" value={offer.promo_max_delivery} onChange={e => onChange('promo_max_delivery', e.target.value)} placeholder={t('Empty: all of it')} />
+        </div>
+      )}
+      {type === 'BUY_X_GET_Y' && (
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className={labelCls}>{t('Buy')}</label>
+            <input className={inputCls} type="number" min="1" step="1" value={offer.promo_buy} onChange={e => onChange('promo_buy', e.target.value)} />
+          </div>
+          <div><label className={labelCls}>{t('Get free')}</label>
+            <input className={inputCls} type="number" min="1" step="1" value={offer.promo_get} onChange={e => onChange('promo_get', e.target.value)} />
+          </div>
+        </div>
+      )}
+      {type && (
+        <div className="grid grid-cols-2 gap-2">
+          <div><label className={labelCls}>{t('Stacking group')}</label>
+            <select className={inputCls} value={offer.promo_stacking_group} onChange={e => onChange('promo_stacking_group', e.target.value)}>
+              {STACKING_GROUPS.map(g => <option key={g} value={g}>{g || t('None')}</option>)}
+            </select>
+          </div>
+          <div><label className={labelCls}>{t('Uses per buyer')}</label>
+            <input className={inputCls} type="number" min="1" step="1" value={offer.promo_usage_limit} onChange={e => onChange('promo_usage_limit', e.target.value)} placeholder={t('Empty: no limit')} />
+          </div>
+        </div>
+      )}
+      {type && <p className="text-[10px] text-slate-600">{t('Buyers get this when they order with this offer. Your app checks the dates, minimum basket, cap and limits at checkout and shows the discount in the quote.')}</p>}
+    </div>
+  )
+}
+
 const EMPTY_OFFER = () => ({
   id: '', name: '', short_desc: '', resource_ids: '', price: '', currency: 'IDR', delivery_fee: '',
   // tax (price is pre-tax; see buildPriceBreakup)
@@ -1737,6 +1875,8 @@ const EMPTY_OFFER = () => ({
   // payment & serviceability
   cod_available: true,
   max_distance: '15', distance_unit: 'KM',
+  // Release 2 promotion (offerAttributes.offerType + mechanics); '' = none
+  ...EMPTY_PROMOTION(),
 })
 
 const CATALOG_TYPES = ['', 'regular']
@@ -2141,6 +2281,7 @@ function offerToForm(o) {
     cod_available: !!a.paymentConstraints?.codAvailable,
     max_distance: svc.distanceConstraint?.maxDistance != null ? String(svc.distanceConstraint.maxDistance) : '',
     distance_unit: svc.distanceConstraint?.unit || 'KM',
+    ...promotionToForm(a),
   }
 }
 
@@ -2170,6 +2311,7 @@ function buildOfferAttrs(o) {
     }
   }
   if (hasPayment) attrs.paymentConstraints = { codAvailable: true }
+  Object.assign(attrs, buildPromotion(o))
 
   if (hasServiceability) {
     attrs.serviceability = {}
@@ -2599,6 +2741,7 @@ function PublishPage({ onNav }) {
                     <div className="mt-3 space-y-4">
                       <SettlementTermsFields offer={o} onChange={(k, v) => setOfferField(i, k, v)} labelCls={labelCls} inputCls={inputCls} />
                       <DeliveryFeeField offer={o} onChange={(k, v) => setOfferField(i, k, v)} labelCls={labelCls} inputCls={inputCls} />
+                      <PromotionFields offer={o} onChange={(k, v) => setOfferField(i, k, v)} labelCls={labelCls} inputCls={inputCls} />
                       {/* Returns */}
                       <div className="p-3 rounded-lg border border-white/[0.06]" style={{ background: 'rgba(0,184,230,0.04)' }}>
                         <div className="flex items-center justify-between mb-2">
@@ -4495,6 +4638,7 @@ function OfferForm({ off, oSet, offOpen, setOffOpen, catalogId, lockId, showReso
         <div className="mt-3 space-y-3">
           <SettlementTermsFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
           <DeliveryFeeField offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
+          <PromotionFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {/* Returns */}
             <div className="p-3 rounded-lg bg-slate-800/50 border border-white/[0.06] space-y-2">
@@ -5155,6 +5299,7 @@ function VariantFamilyPage({ onNav, catalogId }) {
             <div className="mt-3 space-y-3">
               <SettlementTermsFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
               <DeliveryFeeField offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
+              <PromotionFields offer={off} onChange={oSet} labelCls={labelCls} inputCls={inputCls} />
             </div>
           )}
           <p className="mt-3 text-[10px] text-slate-600">{t('Return, cancellation and other terms use the usual defaults; edit any version\'s offer afterwards to change them.')}</p>
